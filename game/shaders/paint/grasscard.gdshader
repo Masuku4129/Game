@@ -6,7 +6,7 @@ render_mode cull_disabled;
 uniform sampler2D strokes_tex : filter_linear_mipmap, repeat_disable;
 uniform vec3 col_root = vec3(0.28, 0.38, 0.13);
 uniform vec3 col_tip = vec3(0.5, 0.56, 0.22);
-uniform float wind = 0.5;
+uniform float wind = 0.0;
 uniform float snow = 0.0;
 uniform float dry = 0.0;
 uniform float grass_r = 38.0;
@@ -20,10 +20,7 @@ uniform float grass_now = 0.0;
 void vertex() {
 	vec3 w = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
 	hgt = 1.0 - UV.y;
-	float t = TIME * 1.4 + w.x * 0.3 + w.z * 0.25;
-	float k = 0.07 * (0.5 + wind) * hgt;
-	VERTEX.x += sin(t) * k;
-	VERTEX.z += cos(t * 0.9) * k * 0.7;
+	// Wind animation intentionally disabled: preserve static grass as requested.
 	vec2 dv = w.xz - hero_pos.xz;
 	float d = length(dv);
 	float near = (1.0 - smoothstep(0.2, 0.8, d)) * step(abs(w.y - hero_pos.y + 1.0), 1.5);
