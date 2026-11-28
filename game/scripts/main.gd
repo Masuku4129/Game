@@ -1619,6 +1619,7 @@ func _scatter_all(progress_label: Label = null) -> void:
 		["mushroom", 14, Vector2(0.8, 1.4), 30.0, false, "under"],
 		["anthill", 1, Vector2(0.8, 1.2), 50.0, true, "under"],
 	]
+	var tree_count := 0
 	var cache := {}
 	var cache_lod := {}
 	for r in rules:
@@ -1637,6 +1638,9 @@ func _scatter_all(progress_label: Label = null) -> void:
 			var z0 := cz * CELL - SIZE * 0.5
 			for r in rules:
 				var vars: Array = cache[r[0]]
+				if vars.is_empty():
+					push_warning("Scatter skipped species with no mesh variants: " + String(r[0]))
+					continue
 				var per_var := []
 				for v in vars:
 					per_var.append([])
@@ -1661,6 +1665,8 @@ func _scatter_all(progress_label: Label = null) -> void:
 						var tilt := atan2(h1 - h0, 5.0)
 						b = Basis(ax0.cross(Vector3.UP).normalized(), tilt) * b
 					per_var[vi].append(Transform3D(b, Vector3(x, height(x, z) - 0.05, z)))
+					if r[0] in TREE_KINDS:
+						tree_count += 1
 					var by: float = height(x, z) - 0.05
 					if r[0] == "rock":
 						# камень — твёрдый купол: на него можно встать или залезть
@@ -1725,6 +1731,47 @@ func _scatter_all(progress_label: Label = null) -> void:
 							pk = "amanita"
 						for i in xs.size():
 							_add_pick(xs[i].origin, pk, mm, i)
+
+	# Fail-safe: if biome/zone filters leave the starting area empty, place a small visible grove around spawn.
+	# This only activates when the whole map scatter produced fewer than 12 tree placements.
+	if tree_count < 12:
+		var start := _find_start()
+		var fallback := cache.get("spruce", [])
+		if fallback.is_empty():
+			fallback = []
+			for i in 6:
+				fallback.append(pv.spruce(88000 + i))
+		var grouped := []
+		for v in fallback:
+			grouped.append([])
+		var frng := RandomNumberGenerator.new()
+		frng.seed = map_seed + 887766
+		for i in 24:
+			var a := TAU * float(i) / 24.0 + frng.randf_range(-0.12, 0.12)
+			var radius := frng.randf_range(13.0, 32.0)
+			var x := start.x + cos(a) * radius
+			var z := start.z + sin(a) * radius
+			if height(x, z) < water_level(x, z) + 0.3:
+				continue
+			var vi := frng.randi() % grouped.size()
+			var scale := frng.randf_range(0.85, 1.25)
+			var basis := Basis(Vector3.UP, frng.randf() * TAU).scaled(Vector3(scale, scale, scale))
+			grouped[vi].append(Transform3D(basis, Vector3(x, height(x, z) - 0.05, z)))
+		for vi in grouped.size():
+			if grouped[vi].is_empty() or fallback[vi].size() < 2 or not (fallback[vi][0] is Mesh):
+				continue
+			var mm := MultiMesh.new()
+			mm.transform_format = MultiMesh.TRANSFORM_3D
+			mm.mesh = fallback[vi][0]
+			mm.instance_count = grouped[vi].size()
+			for j in grouped[vi].size():
+				mm.set_instance_transform(j, grouped[vi][j])
+			var mmi := MultiMeshInstance3D.new()
+			mmi.multimesh = mm
+			mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+			add_child(mmi)
+			print("SCATTER_START_GROVE variant=", vi, " instances=", mm.instance_count)
+		print("SCATTER_TREE_TOTAL=", tree_count, " fallback_grove=", tree_count < 12)
 
 func _split_cell(xs: Array, x0: float, z0: float, fine: bool) -> Array:
 	if not fine:
