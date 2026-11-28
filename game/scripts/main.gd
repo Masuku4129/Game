@@ -1736,7 +1736,7 @@ func _scatter_all(progress_label: Label = null) -> void:
 	# This only activates when the whole map scatter produced fewer than 12 tree placements.
 	if tree_count < 12:
 		var start := _find_start()
-		var fallback := cache.get("spruce", [])
+		var fallback: Array = cache.get("spruce", [])
 		if fallback.is_empty():
 			fallback = []
 			for i in 6:
