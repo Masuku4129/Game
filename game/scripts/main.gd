@@ -1597,85 +1597,27 @@ func _chunk_seed(cx: int, cz: int) -> int:
 func _scatter_all(progress_label: Label = null) -> void:
 	# вид, попыток на клетку 32 м, масштаб, дальность видимости, тень, правило
 	var rules := [
-		["spruce", 43, Vector2(0.95, 1.45), 110.0, true, "spruce_t"],
-		["pine", 23, Vector2(1.05, 1.45), 115.0, true, "pine_t"],
-		["birch", 25, Vector2(1.0, 1.4), 115.0, true, "birch_t"],
-		["birch", 5, Vector2(1.0, 1.4), 115.0, true, "edge"],
-		["birch", 22, Vector2(0.22, 0.4), 70.0, false, "burnt_z"],
-		["bare", 3, Vector2(0.9, 1.3), 110.0, true, "edge"],
-		["spruce_dead", 2, Vector2(0.9, 1.3), 110.0, true, "tree"],
-		["spruce", 8, Vector2(0.18, 0.35), 75.0, true, "under"],
-		["bush", 48, Vector2(0.8, 1.5), 75.0, false, "under"],
-		["fern", 90, Vector2(0.7, 1.2), 62.0, false, "fern"],
-		["reeds", 20, Vector2(0.8, 1.4), 110.0, false, "reed"],
-		["twig", 90, Vector2(0.8, 1.3), 45.0, false, "under"],
-		["pebble", 40, Vector2(0.15, 0.45), 55.0, false, "pebble"],
-		["rock", 12, Vector2(0.5, 2.2), 115.0, true, "rock"],
-		["rock", 14, Vector2(1.8, 4.6), 125.0, true, "boulder"],
-		["rock", 45, Vector2(0.6, 2.4), 115.0, true, "rocky_z"],
-		["slab", 20, Vector2(1.2, 2.6), 110.0, true, "rocky_z"],
-		["stump", 3, Vector2(0.8, 1.2), 75.0, true, "under"],
-		["fallen0", 2, Vector2(0.9, 1.2), 100.0, true, "under"],
-		["fallen1", 2, Vector2(0.9, 1.2), 100.0, true, "under"],
-		["fallen0", 9, Vector2(0.9, 1.2), 100.0, true, "windfall_z"],
-		["fallen1", 7, Vector2(0.9, 1.2), 100.0, true, "windfall_z"],
-		["windfall", 2, Vector2(0.9, 1.2), 85.0, true, "under"],
-		["windfall", 10, Vector2(0.9, 1.3), 85.0, true, "windfall_z"],
-		["snag", 3, Vector2(0.9, 1.2), 100.0, true, "tree"],
-		["snag", 8, Vector2(0.9, 1.3), 100.0, true, "windfall_z"],
-		["snag_b", 26, Vector2(0.9, 1.4), 105.0, true, "burnt_z"],
-		["fallen1", 4, Vector2(0.9, 1.2), 100.0, true, "burnt_z"],
-		["fireweed", 60, Vector2(0.8, 1.3), 70.0, false, "burnt_z"],
-		["fireweed", 8, Vector2(0.8, 1.2), 70.0, false, "meadow"],
-		["larch", 11, Vector2(1.05, 1.45), 115.0, true, "larch_t"],
-		["aspen", 11, Vector2(1.0, 1.4), 115.0, true, "edge"],
-		["berry", 25, Vector2(0.7, 1.3), 55.0, false, "under"],
-		["bilberry", 42, Vector2(0.9, 1.5), 55.0, false, "under"],
-		["mushroom", 14, Vector2(0.8, 1.4), 40.0, false, "under"],
-		["moss", 105, Vector2(0.75, 1.25), 48.0, false, "under"],
-		["flower", 18, Vector2(0.75, 1.25), 52.0, false, "meadow"],
-		["fir", 15, Vector2(1.05, 1.45), 110.0, true, "fir_t"],
-		["cedar", 8, Vector2(1.05, 1.5), 110.0, true, "cedar_t"],
-		["willow", 22, Vector2(0.8, 1.3), 75.0, true, "river"],
-		["alder", 18, Vector2(0.9, 1.4), 80.0, true, "river"],
-		["cherry", 4, Vector2(0.9, 1.3), 90.0, true, "river"],
-		["cherry", 2, Vector2(0.9, 1.3), 90.0, true, "edge"],
-		["rose", 12, Vector2(0.8, 1.2), 65.0, false, "edge"],
-		["horsetail", 30, Vector2(0.8, 1.3), 45.0, false, "bank"],
-		["horsetail", 42, Vector2(0.8, 1.3), 48.0, false, "bog_z"],
-		["hummock", 76, Vector2(0.9, 1.7), 52.0, false, "bog_z"],
-		["sedge", 58, Vector2(0.9, 1.4), 48.0, false, "bog_z"],
-		["reeds", 24, Vector2(0.9, 1.4), 14.0, false, "bog_z"],
-		["juniper", 10, Vector2(0.7, 1.2), 60.0, false, "rocky"],
-		["stlanik", 16, Vector2(0.8, 1.3), 80.0, true, "rocky_z"],
-		["rowan", 4, Vector2(0.9, 1.3), 90.0, true, "edge"],
-		["anthill", 1, Vector2(0.8, 1.2), 65.0, true, "under"],
-		["mossrock", 9, Vector2(0.6, 1.6), 100.0, true, "under"],
-		["split_rock", 1, Vector2(1.2, 2.2), 110.0, true, "rock"],
-		["outcrop", 3, Vector2(1.5, 2.8), 110.0, true, "rocky"],
-		["scree", 10, Vector2(0.8, 1.4), 60.0, false, "rocky_z"],
-		["stump_rot", 4, Vector2(0.8, 1.2), 70.0, true, "under"],
-		["stump_mush", 3, Vector2(0.8, 1.1), 60.0, true, "under"],
-		["fungus_snag", 2, Vector2(0.9, 1.2), 100.0, true, "tree"],
-		["birch_dead", 2, Vector2(0.9, 1.2), 100.0, true, "edge"],
-		["mosslog", 5, Vector2(0.9, 1.2), 90.0, true, "under"],
-		["ledum", 48, Vector2(0.8, 1.3), 48.0, false, "bog_z"],
-		["ledum", 6, Vector2(0.8, 1.2), 45.0, false, "under"],
-		["cloudberry", 38, Vector2(0.8, 1.3), 42.0, false, "bog_z"],
-		["cranberry", 40, Vector2(0.8, 1.3), 42.0, false, "bog_z"],
-		["cotton", 34, Vector2(0.8, 1.3), 48.0, false, "bog_z"],
-		["lingon", 32, Vector2(0.8, 1.4), 40.0, false, "under"],
-		["ernik", 40, Vector2(0.7, 1.2), 58.0, false, "bog_z"],
-		["raspberry", 30, Vector2(0.8, 1.2), 60.0, false, "burnt_z"],
-		["raspberry", 5, Vector2(0.8, 1.2), 60.0, false, "edge"],
-		["currant", 8, Vector2(0.8, 1.2), 60.0, false, "river"],
-		["bells", 14, Vector2(0.8, 1.2), 40.0, false, "meadow"],
-		["daisy", 14, Vector2(0.8, 1.2), 40.0, false, "meadow"],
-		["angelica", 10, Vector2(0.8, 1.2), 60.0, false, "bank"],
-		["brushpile", 4, Vector2(0.8, 1.2), 60.0, false, "burnt_z"],
-		["chanterelle", 8, Vector2(0.8, 1.3), 35.0, false, "under"],
-		["cones", 30, Vector2(0.8, 1.2), 30.0, false, "under"],
-		["bones", 1, Vector2(0.9, 1.1), 40.0, false, "under"],
+		["spruce", 30, Vector2(0.75, 1.15), 80.0, true, "spruce_t"],
+		["pine", 14, Vector2(0.85, 1.15), 80.0, true, "pine_t"],
+		["birch", 16, Vector2(0.8, 1.15), 80.0, true, "birch_t"],
+		["birch", 5, Vector2(0.8, 1.15), 80.0, true, "edge"],
+		["bare", 3, Vector2(0.8, 1.2), 80.0, true, "edge"],
+		["spruce_dead", 2, Vector2(0.7, 1.0), 80.0, true, "tree"],
+		["spruce", 8, Vector2(0.18, 0.35), 60.0, true, "under"],
+		["bush", 30, Vector2(0.8, 1.5), 60.0, false, "under"],
+		["fern", 70, Vector2(0.7, 1.2), 45.0, false, "fern"],
+		["reeds", 14, Vector2(0.8, 1.4), 80.0, false, "reed"],
+		["twig", 60, Vector2(0.8, 1.3), 40.0, false, "under"],
+		["pebble", 40, Vector2(0.15, 0.45), 40.0, false, "pebble"],
+		["rock", 12, Vector2(0.5, 2.2), 85.0, true, "rock"],
+		["rock", 14, Vector2(1.8, 4.6), 95.0, true, "boulder"],
+		["stump", 3, Vector2(0.8, 1.2), 60.0, true, "under"],
+		["log", 2, Vector2(0.9, 1.1), 70.0, true, "under"],
+		["larch", 8, Vector2(0.85, 1.15), 80.0, true, "larch_t"],
+		["aspen", 8, Vector2(0.8, 1.15), 80.0, true, "edge"],
+		["berry", 25, Vector2(0.7, 1.3), 40.0, false, "under"],
+		["mushroom", 14, Vector2(0.8, 1.4), 30.0, false, "under"],
+		["anthill", 1, Vector2(0.8, 1.2), 50.0, true, "under"],
 	]
 	var cache := {}
 	var cache_lod := {}
@@ -1686,14 +1628,11 @@ func _scatter_all(progress_label: Label = null) -> void:
 				pv.lod = true
 				cache_lod[r[0]] = _variants(r[0])
 				pv.lod = false
-	_cliff_rocks(cache["rock"])
 	var cells := int(SIZE / CELL)
-	var progress_total := cells * cells * rules.size()
-	var progress_done := 0
 	for cz in cells:
 		for cx in cells:
 			var rng := RandomNumberGenerator.new()
-			rng.seed = _chunk_seed(cx, cz)
+			rng.seed = cz * 1000 + cx
 			var x0 := cx * CELL - SIZE * 0.5
 			var z0 := cz * CELL - SIZE * 0.5
 			for r in rules:
@@ -1702,10 +1641,10 @@ func _scatter_all(progress_label: Label = null) -> void:
 				for v in vars:
 					per_var.append([])
 				var pick_kind: String = r[0] if r[0] in PICK else ""
-				var attempt_multiplier := 4
+				var attempts := int(r[1]) * 4
 				if r[0] in FOREST_DENSITY_SPECIES:
-					attempt_multiplier = int(round(4.0 * FOREST_DENSITY_MULTIPLIER))
-				for k in int(r[1]) * attempt_multiplier:
+					attempts = int(round(float(attempts) * FOREST_DENSITY_MULTIPLIER))
+				for k in attempts:
 					var x := x0 + rng.randf() * CELL
 					var z := z0 + rng.randf() * CELL
 					if not _accept(r[5], x, z, rng):
@@ -1713,151 +1652,82 @@ func _scatter_all(progress_label: Label = null) -> void:
 					var vi := rng.randi() % vars.size()
 					var sc: Vector2 = r[2]
 					var s := rng.randf_range(sc.x, sc.y)
-					var kind: String = r[0]
 					var b := Basis(Vector3.UP, rng.randf() * TAU).scaled(Vector3(s, s * rng.randf_range(0.9, 1.1), s))
-					if kind == "slab":
-						b = b.scaled(Vector3(1.0, 0.35, 1.0))
-					# место занято (ствол, камень, поваленное дерево) — не ставим
-					var occ_r := _occ_radius(kind, vars[vi], s)
-					var by: float = height(x, z) - 0.05
-					var o := Vector3(x, by, z)
-					# широкие вещи не висят над склоном: опора — самая низкая точка под ними
-					var foot: float = FOOT_R.get(kind, 0.0) * s
-					if kind in ROCKISH:
-						var rv: Vector3 = _rock_half_extents(vars[vi])
-						foot = (rv.x + rv.z) * 0.35 * s
-					if foot > 0.0:
-						var hm := by + 0.05
-						for k2 in 6:
-							var a2 := TAU * k2 / 6.0
-							hm = minf(hm, height(x + cos(a2) * foot, z + sin(a2) * foot))
-						o.y = hm - 0.05
-					# плоские мелочи ложатся по склону
-					if kind in HUG:
-						var nrm := normal_at(x, z)
-						if nrm.y < 0.999:
-							b = Basis(Quaternion(Vector3.UP, nrm)) * b
-					var fall_len := 0.0
-					if kind == "fallen0" or kind == "fallen1":
-						var fv: Array = vars[vi]
-						fall_len = float(fv[1]) * s
+					if r[0] == "log":
+						# наклон по рельефу: концы лежат на земле
 						var ax0: Vector3 = b.x.normalized()
-						var x0f: float = float(fv[4]) * s
-						var pr := o + ax0 * x0f
-						var pt := o + ax0 * (x0f + fall_len)
-						if not _occ_free_line(pr, pt, float(fv[2]) * s + 0.3):
-							continue
-						var hr := height(pr.x, pr.z)
-						var ht := height(pt.x, pt.z)
-						b = Basis(ax0.cross(Vector3.UP).normalized(), atan2(ht - hr, fall_len)) * b
-						o.y = hr - 0.05
-					elif kind == "mosslog":
-						var hl: float = float(vars[vi][1]) * 0.5 * s
-						var axm: Vector3 = b.x.normalized()
-						if not _occ_free_line(o - axm * hl, o + axm * hl, float(vars[vi][2]) * s + 0.3):
-							continue
-						var ha := height(o.x - axm.x * hl, o.z - axm.z * hl)
-						var hb2 := height(o.x + axm.x * hl, o.z + axm.z * hl)
-						b = Basis(axm.cross(Vector3.UP).normalized(), atan2(hb2 - ha, hl * 2.0)) * b
-						o.y = (ha + hb2) * 0.5 - 0.08
-					elif occ_r > 0.0:
-						if not _occ_free(x, z, occ_r):
-							continue
-						_occ_add(x, z, occ_r)
-					per_var[vi].append(Transform3D(b, o))
-					if kind in ROCKISH:
+						var h1 := height(x + ax0.x * 2.5, z + ax0.z * 2.5)
+						var h0 := height(x - ax0.x * 2.5, z - ax0.z * 2.5)
+						var tilt := atan2(h1 - h0, 5.0)
+						b = Basis(ax0.cross(Vector3.UP).normalized(), tilt) * b
+					per_var[vi].append(Transform3D(b, Vector3(x, height(x, z) - 0.05, z)))
+					var by: float = height(x, z) - 0.05
+					if r[0] == "rock":
 						# камень — твёрдый купол: на него можно встать или залезть
-						var rsc: Vector3 = _rock_half_extents(vars[vi])
-						var hr2: float = (rsc.x + rsc.z) * 0.6 * s
-						var ht2: float = rsc.y * 0.9 * b.y.length()
-						if ht2 > 0.12:
-							_add_solid([0, o, Vector3.ZERO, hr2, ht2])
-						# высокий камень (выше пояса) — преграда для людей и зверей; низкий можно перешагнуть
-						if ht2 > 0.85:
-							_add_blocker(o.x, o.z, maxf(hr2 * 0.96 + 0.12, 0.55))
-					elif kind == "stump":
-						_add_solid([2, o, Vector3.ZERO, 0.45 * s, 0.75 * s])
-						_add_seat(Vector3(x, height(x, z) + 0.7 * s, z), rng.randf() * TAU)
-					elif kind == "stump_rot" or kind == "stump_mush":
-						var sh: float = float(vars[vi][1]) * s
-						_add_solid([2, o, Vector3.ZERO, 0.42 * s, sh])
-						_add_seat(Vector3(x, height(x, z) + sh - 0.05, z), rng.randf() * TAU)
-					elif kind == "mosslog":
-						# колода: по ней можно пройти и на неё сесть
-						var xl := Transform3D(b, o)
-						var hl2: float = float(vars[vi][1]) * 0.5
-						var rl: float = float(vars[vi][2])
-						var la := xl * Vector3(-hl2, rl * 0.8, 0)
-						var lb := xl * Vector3(hl2, rl * 0.7, 0)
-						_add_solid([1, la, lb, rl * s * 0.95, 0.0])
-						_occ_add_line(la, lb, rl * s + 0.2)
-						var lm := la.lerp(lb, 0.5)
-						var axl: Vector3 = b.x.normalized()
-						_add_seat(Vector3(lm.x, solid_top(lm.x, lm.z), lm.z), atan2(axl.z, -axl.x))
-					elif fall_len > 0.0:
-						# по стволу можно пройти: две капсулы (комель толще), сиденье у комля
-						var fv2: Array = vars[vi]
-						var xf := Transform3D(b, o)
-						var r0: float = float(fv2[2]) * s
-						var yb: float = float(fv2[3])
-						var x0b: float = float(fv2[4])
-						var Lm: float = float(fv2[1])
-						var pa := xf * Vector3(x0b, yb - r0 / s * 0.2, 0)
-						var pm := xf * Vector3(x0b + Lm * 0.5, r0 / s * 0.9 + 0.08 - r0 / s * 0.2, 0)
-						var pe := xf * Vector3(x0b + Lm * 0.85, 0.12, 0)
-						_add_solid([1, pa, pm, r0 * 0.95, 0.0])
-						_add_solid([1, pm, pe, r0 * 0.55, 0.0])
-						_occ_add_line(pa, pe, r0 + 0.2)
-						var ax: Vector3 = b.x.normalized()
-						_add_blocker(pa.x - ax.x * 0.3, pa.z - ax.z * 0.3, 1.0 if kind == "fallen0" else 0.5)
-						var ps := xf * Vector3(x0b + Lm * 0.3, 0, 0)
-						_add_seat(Vector3(ps.x, solid_top(ps.x, ps.z), ps.z), atan2(ax.z, -ax.x))
+						var rsc: Vector3 = vars[vi][2]
+						var hr: float = (rsc.x + rsc.z) * 0.45 * s
+						var ht: float = rsc.y * 0.9 * s
+						if ht > 0.12:
+							_add_solid([0, Vector3(x, by, z), Vector3.ZERO, hr, ht])
+					elif r[0] == "stump":
+						_add_solid([2, Vector3(x, by, z), Vector3.ZERO, 0.45 * s, 0.75 * s])
+					elif r[0] == "log":
+						var ax1: Vector3 = b.x
+						var o := Vector3(x, by, z)
+						_add_solid([1, o - ax1 * 2.3 + b.y * 0.3, o + ax1 * 2.3 + b.y * 0.28, 0.31 * s, 0.0])
 					else:
-						var br: float = BLOCK_R.get(kind, 0.0)
-						if br > 0.0 and not (kind in ["spruce", "birch"] and s < 0.5):
+						var br: float = BLOCK_R.get(r[0], 0.0)
+						if br > 0.0 and not (r[0] == "spruce" and r[5] == "under"):
 							_add_blocker(x, z, br * s)
-				# мелочь у земли — не больше двух вариантов в клетке: каждый вариант это отдельные
-				# вызовы отрисовки, а различие мелких кустиков в кадре почти не видно
-				# (камни и прочее — не больше четырёх)
-				var nv: int = 2 if float(r[3]) <= 66.0 else 4
-				if pick_kind == "" and not cache_lod.has(r[0]) and vars.size() > nv:
-					for vi in range(nv, vars.size()):
-						per_var[vi % nv].append_array(per_var[vi])
-						per_var[vi] = []
+					if r[0] == "log":
+						var ax: Vector3 = b.x.normalized()
+						var yaw := atan2(ax.z, -ax.x)
+						for t in [-1.2, 1.2]:
+							var sx: float = x + ax.x * t
+							var sz: float = z + ax.z * t
+							_add_seat(Vector3(sx, height(sx, sz) + 0.62 * s, sz), yaw)
+					if r[0] == "stump":
+						_add_seat(Vector3(x, height(x, z) + 0.7 * s, z), rng.randf() * TAU)
 				for vi in vars.size():
-					if per_var[vi].is_empty():
+					var xs: Array = per_var[vi]
+					if xs.is_empty():
 						continue
+					var mm := MultiMesh.new()
+					mm.transform_format = MultiMesh.TRANSFORM_3D
 					var is_tree: bool = cache_lod.has(r[0])
-					# мелочь — клетками 32 м (лучше отсекается камерой), деревья — 64 м (меньше вызовов)
-					var fine: bool = true
-					# мелочь у земли (дальность по правилу до 66 м) тает к 44 м: дальше её не разглядеть,
-					# а при низкой камере там уже дымка; так в кадре вдвое меньше клеток мелочи
-					# всё остальное тает к 95 м — там уже сплошная дымка (fog_depth_end ≤ 100)
-					# кусты и стланик (до 85 м) — к 62 м
-					var far: float = minf(float(r[3]), 125.0) if is_tree else (minf(float(r[3]), 95.0) if float(r[3]) > 85.0 else (minf(float(r[3]), 62.0) if float(r[3]) > 66.0 else minf(float(r[3]), 44.0)))
-					for xs: Array in _split_cell(per_var[vi], x0, z0, fine):
-						var mm := _vis_multimesh(cache_lod[r[0]][vi][0] if is_tree else vars[vi][0], xs, far, is_tree)
-						var mmi := MultiMeshInstance3D.new()
-						mmi.multimesh = mm
-						# клетка видна, пока хоть один её экземпляр может быть виден; каждый экземпляр
-						# растворяется сам по своей дальности (шейдер), поэтому клетки не «щёлкают»
-						mmi.visibility_range_end = far + (34.0 if is_tree else (23.0 if fine else 46.0))
-						# тени только у крупного (деревья, валуны, стволы); мелочь без теней — вдвое меньше вызовов
-						# у деревьев тень бросает детальная ближняя модель (_update_near), дальняя — нет:
-						# дальше NEAR_R теней всё равно нет (directional_shadow_max_distance)
-						var shadow: bool = r[4] and float(r[3]) > 80.0 and not is_tree
-						mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON if shadow else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-						add_child(mmi)
-						_place_cell_records(mm, xs, r, vi, vars, is_tree, pick_kind)
-				progress_done += 1
-				if progress_label != null and is_instance_valid(progress_label):
-					var progress_pct := int(float(progress_done) * 100.0 / float(progress_total))
-					progress_label.text = "TAIGA\nСоздание леса и растительности… %d%%" % progress_pct
-				# Каждая группа вида/чанка отдаёт кадр; иначе один чанк с десятками
-				# видов растений надолго блокирует главный поток даже при async _ready().
-				await get_tree().process_frame
+					mm.mesh = cache_lod[r[0]][vi][0] if is_tree else vars[vi][0]
+					mm.instance_count = xs.size()
+					for i in xs.size():
+						mm.set_instance_transform(i, xs[i])
+					var mmi := MultiMeshInstance3D.new()
+					mmi.multimesh = mm
+					mmi.visibility_range_end = r[3]
+					mmi.visibility_range_end_margin = 14.0
+					mmi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
+					mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON if r[4] else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+					add_child(mmi)
+					if progress_label != null and is_instance_valid(progress_label):
+						progress_label.text = "TAIGA\\nВосстановление леса…"
+					if progress_label.has_method("set"):
+						pass
+					await get_tree().process_frame
+					if is_tree:
+						var key: String = r[0] + str(vi)
+						near_mesh[key] = vars[vi][0]
+						for i in xs.size():
+							var o: Vector3 = xs[i].origin
+							var gk := Vector2i(floori(o.x / 16.0), floori(o.z / 16.0))
+							if not tree_grid.has(gk):
+								tree_grid[gk] = []
+							_tree_id += 1
+							tree_grid[gk].append([mm, i, xs[i], key, _tree_id])
+					if pick_kind != "":
+						var pk := pick_kind
+						if pk == "mushroom" and vi < 2:
+							pk = "amanita"
+						for i in xs.size():
+							_add_pick(xs[i].origin, pk, mm, i)
 
-## Разбить экземпляры клетки 64 м на четыре клетки 32 м (fine) или оставить одной группой.
 func _split_cell(xs: Array, x0: float, z0: float, fine: bool) -> Array:
 	if not fine:
 		return [xs]
