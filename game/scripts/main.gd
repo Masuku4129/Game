@@ -1771,7 +1771,7 @@ func _scatter_all(progress_label: Label = null) -> void:
 			mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
 			add_child(mmi)
 			print("SCATTER_START_GROVE variant=", vi, " instances=", mm.instance_count)
-		print("SCATTER_TREE_TOTAL=", tree_count, " fallback_grove=", tree_count < 12)
+	print("SCATTER_TREE_TOTAL=", tree_count, " fallback_grove=", tree_count < 12)
 
 func _split_cell(xs: Array, x0: float, z0: float, fine: bool) -> Array:
 	if not fine:
