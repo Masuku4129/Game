@@ -1708,8 +1708,6 @@ func _scatter_all(progress_label: Label = null) -> void:
 					add_child(mmi)
 					if progress_label != null and is_instance_valid(progress_label):
 						progress_label.text = "TAIGA\\nВосстановление леса…"
-					if progress_label.has_method("set"):
-						pass
 					await get_tree().process_frame
 					if is_tree:
 						var key: String = r[0] + str(vi)
