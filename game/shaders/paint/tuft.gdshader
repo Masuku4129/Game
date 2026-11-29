@@ -2,8 +2,8 @@ shader_type spatial;
 render_mode cull_disabled;
 #include "res://shaders/paint/paint.gdshaderinc"
 // Кочка травы: широкие мазки-листья, цвет от корня к кончику, ветер, приминание у героя.
-uniform vec3 col_root = vec3(0.17, 0.26, 0.09);
-uniform vec3 col_tip = vec3(0.42, 0.52, 0.18);
+uniform vec3 col_root = vec3(0.11, 0.17, 0.07);
+uniform vec3 col_tip = vec3(0.27, 0.34, 0.13);
 uniform float wind = 0.5;
 uniform float snow = 0.0;
 uniform float dry = 0.0;

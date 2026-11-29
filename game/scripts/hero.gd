@@ -374,13 +374,21 @@ func _can_walk(p: Vector3) -> bool:
 		return false
 	# обрыв вниз: шагнуть можно — дальше герой падает
 	if y < position.y - 0.6 or airborne:
-		return not main.blocked(p.x, p.z, 0.32)
+		return _free_at(p)
 	var n: Vector3 = main.ground_normal(p.x, p.z)
 	# Проходимые скальные склоны не должны превращаться в невидимую стену.
 	# Почти отвесные участки остаются зоной отдельного лазания.
 	if n.y < 0.25:
 		return false
-	return not main.blocked(p.x, p.z, 0.32)
+	return _free_at(p)
+
+## Точка свободна от препятствий. Если герой уже внутри препятствия (на него поставили
+## кровать, рядом выросла постройка), шаги, уменьшающие проникновение, разрешены: выход всегда есть.
+func _free_at(p: Vector3) -> bool:
+	if not main.blocked(p.x, p.z, 0.32):
+		return true
+	var cur: float = main.block_pen(position.x, position.z, 0.32)
+	return cur > 0.0 and main.block_pen(p.x, p.z, 0.32) < cur - 0.0001
 
 ## Приземление: от скорости удара зависит, присядет ли герой, потеряет ли силы.
 func _land(impact: float) -> void:
@@ -575,6 +583,7 @@ func _process_main(delta: float) -> void:
 		swamp_sink = maxf(0.0, swamp_sink - delta * 0.045)
 		if swamp_sink < 0.35:
 			swamp_escape_progress = 0.0
+	_wade_fx(delta, mag)
 	var n: Vector3 = main.ground_normal(position.x, position.z)
 	var down := Vector3(n.x, 0, n.z)
 	var slope := down.length() / maxf(n.y, 0.01)
@@ -625,6 +634,14 @@ func _process_main(delta: float) -> void:
 		target *= 0.2
 	vel = vel.move_toward(target, accel * delta)
 	vel.y = 0.0
+	# Герой внутри препятствия (вещь поставили на него, постройка выросла рядом): плавно выталкиваем
+	# наружу, пока не освободится, — иначе все шаги внутрь блокировки запрещены и он стоит намертво.
+	if not airborne and main.blocked(position.x, position.z, 0.32):
+		var bp: Vector3 = main.block_push(position.x, position.z, 0.32)
+		if bp.z > 0.0:
+			var out_step := minf(bp.z + 0.02, 2.5 * delta)
+			position.x += bp.x * out_step
+			position.z += bp.y * out_step
 	var step := vel * delta
 	var p := position
 	if step.length() > 0.00001:
@@ -1479,3 +1496,54 @@ func _pk_modify(sk: Skeleton3D) -> void:
 	if wlook > 0.01 and fwd.dot(look) > -0.5:
 		var q := Quaternion(fwd, look)
 		_pk_rot(sk, hb, Quaternion.IDENTITY.slerp(q, wlook))
+
+
+## Бредёт по трясине: тёмные комья и мутные круги у ног, видно, что это топь.
+var _wade_p: CPUParticles3D = null
+var _wade_ring: MeshInstance3D = null
+func _wade_fx(delta: float, mag: float) -> void:
+	var on := swamp_depth > 0.22 and not airborne
+	if on and _wade_p == null:
+		_wade_p = CPUParticles3D.new()
+		_wade_p.amount = 28
+		_wade_p.lifetime = 0.7
+		_wade_p.emitting = false
+		_wade_p.direction = Vector3.UP
+		_wade_p.spread = 55.0
+		_wade_p.initial_velocity_min = 0.9
+		_wade_p.initial_velocity_max = 2.0
+		_wade_p.gravity = Vector3(0, -7.0, 0)
+		_wade_p.scale_amount_min = 0.5
+		_wade_p.scale_amount_max = 1.2
+		var pm := SphereMesh.new()
+		pm.radius = 0.06; pm.height = 0.12; pm.radial_segments = 6; pm.rings = 3
+		var mm := StandardMaterial3D.new()
+		mm.albedo_color = Color(0.12, 0.10, 0.06)
+		mm.roughness = 0.4
+		pm.material = mm
+		_wade_p.mesh = pm
+		add_child(_wade_p)
+		_wade_ring = MeshInstance3D.new()
+		var tm := TorusMesh.new()
+		tm.inner_radius = 0.42; tm.outer_radius = 0.5; tm.rings = 16; tm.ring_segments = 4
+		var rm := StandardMaterial3D.new()
+		rm.albedo_color = Color(0.10, 0.14, 0.09, 0.55)
+		rm.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		rm.roughness = 0.2
+		tm.material = rm
+		_wade_ring.mesh = tm
+		_wade_ring.scale = Vector3(1, 0.12, 1)
+		add_child(_wade_ring)
+	if _wade_p == null:
+		return
+	var moving_in := on and mag > 0.12
+	_wade_p.emitting = moving_in
+	_wade_p.position = Vector3(0, 0.05 - swamp_sink * 0.3, 0)
+	_wade_ring.visible = on
+	if on:
+		var t := Time.get_ticks_msec() * 0.001
+		var k := fmod(t * (0.6 + mag), 1.0)
+		var sc := 1.0 + k * 1.4
+		_wade_ring.scale = Vector3(sc, 0.12, sc)
+		_wade_ring.position = Vector3(0, 0.04, 0)
+		(_wade_ring.mesh.material as StandardMaterial3D).albedo_color.a = 0.55 * (1.0 - k) * clampf(swamp_depth / 0.5, 0.3, 1.0)

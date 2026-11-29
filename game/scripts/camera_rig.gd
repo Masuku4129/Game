@@ -26,8 +26,46 @@ func _process(delta: float) -> void:
 		position.y = lerpf(position.y, tp.y, 1.0 - exp(-3.0 * delta))
 	_update()
 
+## Фактическая дистанция: камера приближается к герою, если между ними склон, скала или ствол.
+var _eff := -1.0
+const MIN_DIST := 4.0
+const RAY_STEPS := 18
+
+func _free_distance(world: Node, want: float) -> float:
+	if world == null:
+		return want
+	var sp := sin(deg_to_rad(pitch))
+	var cp := cos(deg_to_rad(pitch))
+	var yaw := Basis(Vector3.UP, rotation.y)
+	var head := global_position + Vector3(0, 1.2, 0)
+	var dir: Vector3 = yaw * Vector3(0, sp, cp)
+	var ok := want
+	for i in range(1, RAY_STEPS + 1):
+		var d := want * float(i) / float(RAY_STEPS)
+		var q: Vector3 = global_position + dir * d
+		q.y += 0.0
+		var margin := 0.45
+		var ground: float = world.ground_at(q.x, q.z)
+		var solid: float = world.solid_top(q.x, q.z)
+		var hit: bool = q.y < ground + margin or q.y < solid + margin
+		if not hit and q.y < ground + 1.6 and d > 2.0 and world.blocked(q.x, q.z, 0.25):
+			hit = true
+		if hit:
+			ok = maxf(MIN_DIST, want * float(i - 1) / float(RAY_STEPS) - 0.35)
+			break
+	return ok
+
 func _update() -> void:
-	cam.position = Vector3(0, sin(deg_to_rad(pitch)) * distance, cos(deg_to_rad(pitch)) * distance)
+	var want := distance
+	var w: Node = target.get("main") if target != null else null
+	var free := _free_distance(w, want)
+	if _eff < 0.0:
+		_eff = free
+	var dt := get_process_delta_time()
+	# к герою — быстро (чтобы стена не успела закрыть экран), обратно — плавно
+	_eff = lerpf(_eff, free, 1.0 - exp(-(22.0 if free < _eff else 3.5) * dt))
+	var d := minf(_eff, want)
+	cam.position = Vector3(0, sin(deg_to_rad(pitch)) * d, cos(deg_to_rad(pitch)) * d)
 	cam.look_at(global_position + Vector3(0, 1.0, 0), Vector3.UP)
 
 func _unhandled_input(e: InputEvent) -> void:

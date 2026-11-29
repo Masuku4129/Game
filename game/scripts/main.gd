@@ -365,6 +365,45 @@ func blocked(x: float, z: float, rad: float) -> bool:
 					return true
 	return false
 
+## Глубина проникновения точки в самое глубокое препятствие, м (0 — свободно).
+## Нужна, чтобы увязший в препятствии (кровать поставили на героя) мог выйти, а не стоял намертво.
+func block_pen(x: float, z: float, rad: float) -> float:
+	var c := Vector2i(floori(x / 8.0), floori(z / 8.0))
+	var best := 0.0
+	for dz in range(-1, 2):
+		for dx in range(-1, 2):
+			var k := Vector2i(c.x + dx, c.y + dz)
+			if not blockers.has(k):
+				continue
+			for b in blockers[k]:
+				var ddx: float = b.x - x
+				var ddz: float = b.y - z
+				var rr: float = b.z + rad
+				var d2 := ddx * ddx + ddz * ddz
+				if d2 < rr * rr:
+					best = maxf(best, rr - sqrt(d2))
+	return best
+
+## Куда вытолкнуть точку из самого глубокого препятствия: (dx, dz — единичное направление, глубина).
+func block_push(x: float, z: float, rad: float) -> Vector3:
+	var c := Vector2i(floori(x / 8.0), floori(z / 8.0))
+	var best := Vector3.ZERO
+	for dz in range(-1, 2):
+		for dx in range(-1, 2):
+			var k := Vector2i(c.x + dx, c.y + dz)
+			if not blockers.has(k):
+				continue
+			for b in blockers[k]:
+				var ddx: float = x - b.x
+				var ddz: float = z - b.y
+				var rr: float = b.z + rad
+				var d2 := ddx * ddx + ddz * ddz
+				if d2 < rr * rr:
+					var d := sqrt(d2)
+					if rr - d > best.z:
+						best = Vector3(ddx / d, ddz / d, rr - d) if d > 0.001 else Vector3(1.0, 0.0, rr)
+	return best
+
 func _resolve_world_seed() -> void:
 	# Новый мир получает собственный seed; продолжение читает seed до генерации рельефа.
 	if FileAccess.file_exists(PENDING_SEED_PATH):
@@ -461,7 +500,8 @@ func zone(x: float, z: float) -> int:
 	var y := height(x, z)
 	if v < -0.86:
 		return 1
-	if (v < -0.64 and y < WATER_Y + 4.0) or (y > WATER_Y + 0.1 and y < WATER_Y + 3.0 and wet_k(x, z, y) > 0.3):
+	# болото — отдельная местность в низине, а не полоса по любому берегу
+	if v < -0.5 and y < WATER_Y + 4.5:
 		return 2
 	if v > 0.2 and v < 0.3:
 		return 4
@@ -610,7 +650,7 @@ func _update_sky() -> void:
 	var max_elev := lerpf(34.0, 64.0, summer)
 	var elev := clampf(e, 0.0, 1.0) * max_elev + 5.0
 	sun.rotation_degrees = Vector3(-elev, 40.0 + (t_hours - 12.0) * 15.0, 0)
-	sun.light_energy = 1.4 * smoothstep(-0.03, 0.2, e) * (1.0 - cl * 0.7) * (1.0 - fogv * 0.3)
+	sun.light_energy = 1.3 * smoothstep(-0.03, 0.2, e) * (1.0 - cl * 0.7) * (1.0 - fogv * 0.3)
 	var noon := Color(1.0, 0.95, 0.86).lerp(Color(0.95, 0.96, 1.0), winter * 0.6)
 	sun.light_color = Color(1.0, 0.52, 0.27).lerp(Color(1.0, 0.76, 0.52), smoothstep(0.0, 0.2, e)).lerp(noon, smoothstep(0.18, 0.5, e))
 	sun.visible = e > -0.02
@@ -618,8 +658,8 @@ func _update_sky() -> void:
 	sun.shadow_opacity = clampf(1.0 - cl * 0.55 - fogv * 0.3, 0.3, 1.0)
 	moon.light_energy = 0.32 * (1.0 - d) * (1.0 - cl * 0.6)
 	moon.visible = d < 0.98
-	var day_top := Color(0.40, 0.56, 0.74).lerp(Color(0.52, 0.6, 0.7), winter * 0.5)
-	var day_hor := Color(0.74, 0.79, 0.8)
+	var day_top := Color(0.31, 0.41, 0.53).lerp(Color(0.42, 0.48, 0.56), winter * 0.5)
+	var day_hor := Color(0.58, 0.62, 0.64)
 	var night_top := Color(0.012, 0.022, 0.055)
 	var night_hor := Color(0.04, 0.06, 0.11)
 	var top := night_top.lerp(day_top, d).lerp(Color(0.28, 0.3, 0.46), dusk * 0.55)
@@ -641,11 +681,11 @@ func _update_sky() -> void:
 	var amb_day := top.lerp(hor, 0.45).lerp(Color(0.5, 0.58, 0.42), 0.18)
 	var amb_night := Color(0.16, 0.2, 0.34)
 	env.ambient_light_color = amb_night.lerp(amb_day, d)
-	env.ambient_light_energy = lerpf(0.78, 1.7, d) * (1.0 + cl * 0.2)
+	env.ambient_light_energy = lerpf(0.8, 1.6, d) * (1.0 + cl * 0.2)
 	# цветокоррекция: осень теплее и насыщеннее, зима и дождь — приглушённее, ночь — бледнее
-	env.adjustment_saturation = clampf(0.96 + autumn * 0.02 + summer * 0.03 - winter * 0.12 - wet_air * 0.14 - fogv * 0.1 - (1.0 - d) * 0.2, 0.6, 1.2)
-	env.adjustment_contrast = 1.04 + lowsun * d * 0.04 - fogv * 0.05
-	env.adjustment_brightness = 1.0 + (1.0 - d) * 0.06
+	env.adjustment_saturation = clampf(0.86 + autumn * 0.02 + summer * 0.03 - winter * 0.12 - wet_air * 0.14 - fogv * 0.1 - (1.0 - d) * 0.2, 0.6, 1.2)
+	env.adjustment_contrast = 1.10 + lowsun * d * 0.04 - fogv * 0.05
+	env.adjustment_brightness = 0.98 + (1.0 - d) * 0.06
 	env.glow_intensity = 0.0
 	if weather != null:
 		# глубинная дымка: в тумане и дождь начинается ближе и гуще

@@ -1,0 +1,154 @@
+extends SceneTree
+## Снимки игры без телефона (xvfb + программный OpenGL):
+##   xvfb-run -a godot --rendering-driver opengl3 --resolution 1280x720 --script res://tests/scene_shot.gd
+## SHOT_DIR — куда класть png (по умолчанию /tmp/shots), SHOT_SCENES — список через запятую:
+## ground, cabin_out, cabin_in, swamp, rocks. Не входит в обязательный набор проверок CI.
+
+var main: Node3D
+var out_dir := "/tmp/shots"
+
+func _initialize() -> void:
+	OS.set_environment("SAVE_AUTO", "new")
+	call_deferred("_run")
+
+func _run() -> void:
+	var d := OS.get_environment("SHOT_DIR")
+	if d != "":
+		out_dir = d
+	DirAccess.make_dir_recursive_absolute(out_dir)
+	var scene: Node = load("res://scenes/main.tscn").instantiate()
+	root.add_child(scene)
+	main = scene
+	var w := 0
+	while not main.boot_done and w < 4000:
+		await process_frame
+		w += 1
+	for i in 30:
+		await process_frame
+	var names := OS.get_environment("SHOT_SCENES").split(",", false)
+	if names.is_empty():
+		names = PackedStringArray(["ground", "cabin_out", "cabin_in", "swamp", "rocks"])
+	for n in names:
+		await call("_scene_" + n)
+	quit(0)
+
+func _frames(n: int) -> void:
+	for i in n:
+		await process_frame
+
+func _shot(name: String) -> void:
+	await _frames(6)
+	var img := root.get_viewport().get_texture().get_image()
+	img.save_png("%s/%s.png" % [out_dir, name])
+	print("SHOT ", name, " ", img.get_size())
+
+func _put_hero(p: Vector3, yaw: float = 0.0, dist: float = 9.0) -> void:
+	p.y = main.ground_at(p.x, p.z)
+	main.hero.position = p
+	main.rig.position = p
+	main.rig.rotation.y = yaw
+	main.rig.distance = dist
+
+func _scene_ground() -> void:
+	_put_hero(main.hero.position, 0.6, 9.0)
+	await _shot("ground_a")
+	_put_hero(main.hero.position + Vector3(25, 0, 10), 2.2, 11.0)
+	await _shot("ground_b")
+
+func _find_flat(near: Vector3) -> Vector3:
+	for r in range(6, 60, 4):
+		for k in 16:
+			var a := TAU * k / 16.0
+			var p := near + Vector3(cos(a), 0, sin(a)) * r
+			if main.ground_normal(p.x, p.z).y > 0.97 and main.height(p.x, p.z) > main.WATER_Y + 1.0 and not main.blocked(p.x, p.z, 4.5):
+				return p
+	return near
+
+func _make_cabin() -> Dictionary:
+	var p := _find_flat(main.hero.position)
+	p.y = main.height(p.x, p.z)
+	var s: Dictionary = main.camp.place("cabin", p, 0.0)
+	s["stage"] = "done"
+	s["prog"] = 1.0
+	s["stove_lit"] = true
+	main.camp._rebuild(s)
+	main.camp._register(s)
+	return s
+
+func _scene_cabin_out() -> void:
+	var s := _make_cabin()
+	var p: Vector3 = s["pos"]
+	_put_hero(p + Vector3(0, 0, 6.5), 0.0, 10.0)
+	await _shot("cabin_out_front")
+	_put_hero(p + Vector3(5, 0, 5), 0.8, 12.0)
+	await _shot("cabin_out_side")
+	_put_hero(p + Vector3(0, 0, 3.8), 0.0, 6.0)
+	await _shot("cabin_out_near")
+
+func _scene_cabin_in() -> void:
+	var s: Dictionary = {}
+	for c in main.camp.list:
+		if String(c["type"]) == "cabin":
+			s = c
+	if s.is_empty():
+		s = _make_cabin()
+	var cc = main.camp.cabin_ctl
+	cc.enter(s)
+	await _frames(10)
+	await _shot("cabin_in_empty")
+	# поставить кровать там, где стоит герой, и проверить, что он не застрянет
+	var lp: Vector3 = (cc._xf(s) as Transform3D).affine_inverse() * main.hero.position
+	s["furn"].append({"kind": "bed", "x": lp.x, "z": lp.z, "rot": 0})
+	cc._finish_place()
+	await _frames(10)
+	var before: Vector3 = main.hero.position
+	print("CABIN blocked_after_place=", main.blocked(before.x, before.z, 0.32), " hero_local=", (cc._xf(s) as Transform3D).affine_inverse() * before)
+	# проверка выхода из препятствия: герой в самом центре кровати, без выталкивания
+	var bed: Dictionary = s["furn"][s["furn"].size() - 1]
+	var w: Vector3 = (cc._xf(s) as Transform3D) * Vector3(bed["x"], 0, bed["z"])
+	main.hero.position = Vector3(w.x, main.hero.position.y, w.z)
+	var inside: bool = main.blocked(w.x, w.z, 0.32)
+	var p0: Vector3 = main.hero.position
+	main.hero.move_vec = Vector2(0, 1)
+	await _frames(90)
+	main.hero.move_vec = Vector2.ZERO
+	print("CABIN_STUCK_CHECK inside_bed=", inside, " moved=", p0.distance_to(main.hero.position), " still_blocked=", main.blocked(main.hero.position.x, main.hero.position.z, 0.32))
+	await _shot("cabin_in_bed")
+	cc.leave()
+
+func _scene_swamp() -> void:
+	var best := Vector3.INF
+	var bd := 0.0
+	for gx in range(-220, 220, 6):
+		for gz in range(-220, 220, 6):
+			var dd: float = main.swamp_depth_at(gx, gz)
+			if dd > bd and main.height(gx, gz) > main.WATER_Y + 0.2:
+				bd = dd
+				best = Vector3(gx, 0, gz)
+	print("SWAMP best depth=", bd, " at ", best)
+	if best == Vector3.INF:
+		return
+	_put_hero(best, 0.5, 8.0)
+	await _shot("swamp_a")
+	_put_hero(best + Vector3(30, 0, 0), 2.0, 12.0)
+	await _shot("swamp_b")
+
+func _scene_rocks() -> void:
+	var best := Vector3.INF
+	var bs := 0
+	for gx in range(-200, 200, 10):
+		for gz in range(-200, 200, 10):
+			var c := 0
+			for dx in range(-8, 9, 4):
+				for dz in range(-8, 9, 4):
+					var n: Vector3 = main.ground_normal(gx + dx, gz + dz)
+					if n.y < 0.8:
+						c += 1
+			if c > bs:
+				bs = c
+				best = Vector3(gx, 0, gz)
+	print("ROCKS best=", bs, " at ", best)
+	if best == Vector3.INF:
+		return
+	_put_hero(best, 1.0, 10.0)
+	await _shot("rocks_a")

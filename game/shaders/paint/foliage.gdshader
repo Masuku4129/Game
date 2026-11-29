@@ -3,9 +3,9 @@ render_mode cull_disabled;
 #include "res://shaders/paint/paint.gdshaderinc"
 #include "res://shaders/fade.gdshaderinc"
 // Крона пятнами: цвет от тени к свету по высоте и нормали, мазки, лёгкое покачивание.
-uniform vec3 col_dark = vec3(0.18, 0.26, 0.16);
-uniform vec3 col_mid = vec3(0.36, 0.52, 0.24);
-uniform vec3 col_light = vec3(0.70, 0.78, 0.38);
+uniform vec3 col_dark = vec3(0.12, 0.18, 0.11);
+uniform vec3 col_mid = vec3(0.23, 0.35, 0.16);
+uniform vec3 col_light = vec3(0.45, 0.52, 0.25);
 uniform float sway = 0.04;
 uniform float wind = 0.5;
 uniform float snow = 0.0;

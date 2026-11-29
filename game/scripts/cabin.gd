@@ -64,8 +64,10 @@ func enter(s: Dictionary) -> void:
 	hero.vel = Vector3.ZERO
 	_set_cut(true)
 	_prev_cam = get_viewport().get_camera_3d()
-	cam.global_transform = Transform3D(Basis(), xf * Vector3(0.0, 6.2, 5.0))
-	cam.look_at(xf * Vector3(0, 0.6, -0.4), Vector3.UP)
+	# камера отодвигается пропорционально размеру избы, чтобы в кадр входила вся комната
+	var k := GEO.CD / 4.4
+	cam.global_transform = Transform3D(Basis(), xf * Vector3(0.0, 6.2 * k, 5.0 * k))
+	cam.look_at(xf * Vector3(0, 0.6, -0.4 * k), Vector3.UP)
 	cam.current = true
 	for p in [main.weather.rain, main.weather.flakes]:
 		if p != null:
@@ -293,6 +295,34 @@ func _finish_place() -> void:
 		_ghost = null
 	furnish(cur)
 	camp._register(cur)
+	_unstick_hero()
+
+## Вещь могли поставить прямо на героя: выставить его в ближайшую свободную точку комнаты.
+func _unstick_hero() -> void:
+	var hero: Node3D = main.hero
+	if not main.blocked(hero.position.x, hero.position.z, 0.32):
+		return
+	var xf := _xf(cur)
+	var inv := xf.affine_inverse()
+	var lp: Vector3 = inv * hero.position
+	var ih := GEO.inner_half()
+	var best := Vector3.INF
+	var best_d := INF
+	var gx := -ih.x + 0.3
+	while gx <= ih.x - 0.3:
+		var gz := -ih.y + 0.3
+		while gz <= ih.y - 0.3:
+			var w: Vector3 = xf * Vector3(gx, lp.y, gz)
+			if not main.blocked(w.x, w.z, 0.32):
+				var d := Vector2(gx - lp.x, gz - lp.z).length()
+				if d < best_d:
+					best_d = d
+					best = w
+			gz += 0.2
+		gx += 0.2
+	if best != Vector3.INF:
+		hero.position = best
+		hero.vel = Vector3.ZERO
 
 func remove_piece(f: Dictionary) -> void:
 	cur["furn"].erase(f)

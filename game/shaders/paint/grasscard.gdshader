@@ -4,8 +4,8 @@ render_mode cull_disabled;
 #include "res://shaders/fade.gdshaderinc"
 // Пучок травы мазками: перекрещенные карточки с текстурой штрихов, без одиночных волосков.
 uniform sampler2D strokes_tex : filter_linear_mipmap, repeat_disable;
-uniform vec3 col_root = vec3(0.28, 0.38, 0.13);
-uniform vec3 col_tip = vec3(0.5, 0.56, 0.22);
+uniform vec3 col_root = vec3(0.17, 0.25, 0.09);
+uniform vec3 col_tip = vec3(0.32, 0.38, 0.15);
 uniform float wind = 0.0;
 uniform float snow = 0.0;
 uniform float dry = 0.0;

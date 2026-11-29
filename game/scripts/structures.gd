@@ -161,8 +161,10 @@ static func footprint(type: String) -> Array:
 		"chop_block":
 			return [Vector3(0, 0, 0.4), Vector3(-0.45, 0.75, 0.35), Vector3(0.45, 0.75, 0.35)]
 		"cabin":
-			var a := _rect(2.55, 2.75, 0.0)
-			a.append(Vector3(0, 2.95, 0.6))
+			var a := _rect(GEO.CW * 0.5 + 0.55, GEO.CD * 0.5 + 0.55, 0.0)
+			a.append(Vector3(0, GEO.CD * 0.5 + 0.75, 0.6))
+			# поляна со стороны входа: сюда встаёт камера интерьера, ни ствол, ни крона не закрывают комнату
+			a.append(Vector3(0, GEO.CD * 0.5 + 3.4, 2.6))
 			return a
 	return [Vector3(0, 0, 1.0)]
 
