@@ -150,8 +150,11 @@ func is_active() -> bool:
 func _new_wander() -> void:
 	# Pick a destination that is reachable from the local terrain. The former
 	# single random point could repeatedly land inside rocks, water or steep faces.
+	# Дорогая проверка проходимости (сотни проб на отрезок) делается только для лучших кандидатов:
+	# сначала дешёвые отбраковки и оценка, затем кандидаты по убыванию оценки — первый проходимый
+	# и есть лучший из достижимых. Результат тот же, что при проверке всех, но в десятки раз дешевле.
 	var chosen := Vector3.INF
-	var chosen_score := -INF
+	var cands: Array = []
 	for attempt in range(18):
 		var a := rng.randf() * TAU
 		var r := rng.randf_range(5.0, 25.0)
@@ -165,17 +168,13 @@ func _new_wander() -> void:
 			continue
 		if main.blocked(candidate.x, candidate.z, maxf(0.35, _obstacle_radius() * 0.6)):
 			continue
-		if not _can_move_segment(position, candidate):
-			continue
-		var score := _habitat_score(candidate) + rng.randf_range(-0.18, 0.18)
-		if score > chosen_score:
-			chosen = candidate
-			chosen_score = score
+		cands.append([_habitat_score(candidate) + rng.randf_range(-0.18, 0.18), candidate])
+	chosen = _best_reachable(cands)
 	if chosen == Vector3.INF:
 		# Fallback probes stay close to the animal and use the same habitat,
 		# slope and obstacle rules, preventing short random targets from trapping
 		# the animal inside a blocker or on a sharp terrain edge.
-		var fallback_score := -INF
+		cands = []
 		for fallback_attempt in range(14):
 			var fallback_angle := rng.randf() * TAU
 			var fallback_radius := rng.randf_range(1.5, 5.0)
@@ -187,18 +186,14 @@ func _new_wander() -> void:
 				continue
 			if main.blocked(fallback.x, fallback.z, maxf(0.35, _obstacle_radius() * 0.6)):
 				continue
-			if not _can_move_segment(position, fallback):
-				continue
-			var score := _habitat_score(fallback) + rng.randf_range(-0.1, 0.1)
-			if score > fallback_score:
-				chosen = fallback
-				fallback_score = score
+			cands.append([_habitat_score(fallback) + rng.randf_range(-0.1, 0.1), fallback])
+		chosen = _best_reachable(cands)
 		if chosen == Vector3.INF:
 			# Final recovery is a validated probe, never a random point inside
 			# a trunk, rock, steep slope or deep bog. If no exit is reachable,
 			# keep the current position and let the next stuck-recovery tick retry.
-			var recovery_score := -INF
 			var recovery_point := position
+			cands = []
 			for radius in [0.7, 1.2, 1.8, 2.6, 3.6, 4.8, 6.2]:
 				for probe_i in range(36):
 					var probe_angle := TAU * float(probe_i) / 36.0
@@ -210,14 +205,12 @@ func _new_wander() -> void:
 						continue
 					if main.blocked(probe.x, probe.z, maxf(0.35, _obstacle_radius() * 0.6)):
 						continue
-					if not _can_move_segment(position, probe):
-						continue
-					var score: float = _habitat_score(probe) - float(radius) * 0.035
-					if score > recovery_score:
-						recovery_score = score
-						recovery_point = probe
-				if recovery_point != position and radius >= 3.6:
-					break
+					cands.append([_habitat_score(probe) - float(radius) * 0.035, probe])
+				if radius >= 3.6:
+					var rp := _best_reachable(cands)
+					if rp != Vector3.INF:
+						recovery_point = rp
+						break
 			chosen = recovery_point
 	target = chosen
 	# цель на другом ярусе уступа или в реке (для тех, кто не плавает) — ближе к дому
@@ -252,6 +245,14 @@ func _new_wander() -> void:
 	state = "wander"
 	attack_lane_locked = false
 	state_t = rng.randf_range(8.0, 20.0)
+
+## Лучший по оценке кандидат из достижимых: [оценка, точка], проверка пути — по убыванию оценки.
+func _best_reachable(cands: Array) -> Vector3:
+	cands.sort_custom(func(x: Array, y: Array) -> bool: return x[0] > y[0])
+	for c: Array in cands:
+		if _can_move_segment(position, c[1]):
+			return c[1]
+	return Vector3.INF
 
 ## Видовые предпочтения биотопа влияют на выбор направления блуждания.
 func _habitat_score(p: Vector3) -> float:
@@ -945,16 +946,31 @@ func tick(delta: float) -> void:
 			var min_sep: float = (body_len + float(other.parts.get("L", 1.0))) * 0.22
 			var group_weight: float = 0.55 if group >= 0 and group == other.group else 1.4
 			steering_neighbors.append(Vector4(other.position.x, other.position.z, min_sep, group_weight))
+		# Все штрафы ниже только уменьшают оценку (кроме бонуса укрытия), поэтому «геометрическая»
+		# оценка плюс максимум бонуса — верхняя граница. Направления перебираются по убыванию
+		# границы, и как только найденный лучший не меньше границы следующего — остальные
+		# проверять не нужно: итог тот же, что при полном переборе 16 направлений, но обычно
+		# проверяется 1–3 (каждая проверка — десятки проб местности).
+		var to_n := to.normalized()
+		var bonus_max := shelter_need * shelter_factor if shelter_factor > 0.05 else 0.0
+		var order: Array = []
+		var base_angle := lerp_angle(heading, desired, 0.35)
 		for off in offsets:
-			var candidate: float = lerp_angle(heading, desired, 0.35) + float(off)
-			var cd := Vector3(sin(candidate), 0.0, cos(candidate))
+			var cand_angle: float = base_angle + float(off)
+			var cdir := Vector3(sin(cand_angle), 0.0, cos(cand_angle))
+			var base_score: float = cdir.dot(to_n) - absf(wrapf(cand_angle - heading, -PI, PI)) * 0.10
+			order.append([base_score + bonus_max, cand_angle, cdir, base_score])
+		order.sort_custom(func(u: Array, v: Array) -> bool: return u[0] > v[0])
+		for entry: Array in order:
+			if found and best_score >= float(entry[0]):
+				break
+			var candidate: float = entry[1]
+			var cd: Vector3 = entry[2]
 			var probe: Vector3 = position + cd * probe_len
 			# Sample the full route, not only its endpoint, so rocks and trunks cannot trap the steering probe.
 			if not _can_move_segment(position, probe, flying):
 				continue
-			var align := cd.dot(to.normalized())
-			var turn_cost := absf(wrapf(candidate - heading, -PI, PI)) * 0.10
-			var score := align - turn_cost
+			var score: float = entry[3]
 			# Prefer stable, dry footing when several routes are equally viable.
 			# This reduces animals skirting sharp rock ledges and entering deep bog
 			# pockets that pass endpoint checks but are poor corridors for their bodies.
@@ -1051,16 +1067,33 @@ func _obstacle_radius() -> float:
 
 ## Путь выхода из застревания: пока зверь внутри препятствия, первые отсчёты занятые — это
 ## нормально; но как только путь стал свободным, вновь упереться в стену уже нельзя.
+## Число проб вдоль отрезка. Шаг проб не больше половины поперечника самого узкого препятствия
+## вместе с корпусом зверя (там не меньше 0,8 м), поэтому ствол или камень не проскочить.
+## Раньше шаг был 6–13 см и дальняя проба в 25 м стоила сотни проверок (до 90 мс на тик бобра).
+const SEG_SPACING_MIN := 0.12
+const SEG_SPACING_MAX := 0.3
+const SEG_STEPS_MAX := 96
+func _segment_steps(distance: float) -> int:
+	var spacing := clampf(_obstacle_radius() * 0.4, SEG_SPACING_MIN, SEG_SPACING_MAX)
+	return clampi(ceili(distance / spacing), 1, SEG_STEPS_MAX)
+
+func _rc_commit() -> void:
+	_rc_pos = _rc_next_pos
+	_rc_depth = _rc_next_depth
+	_rc_bog = _rc_next_bog
+	_rc_g0 = _rc_next_g0
+
 func _can_escape_segment(from: Vector3, to: Vector3) -> bool:
 	var distance := Vector2(to.x - from.x, to.z - from.z).length()
-	var spacing := clampf(_obstacle_radius() * 0.28, 0.06, 0.13)
-	var steps := maxi(1, ceili(distance / spacing))
+	var steps := _segment_steps(distance)
 	var previous := from
+	_rc_pos = Vector3.INF
 	var seen_free := false
 	for i in range(1, steps + 1):
 		var sample := from.lerp(to, float(i) / float(steps))
 		if _can_step(sample, false, previous):
 			seen_free = true
+			_rc_commit()
 		elif seen_free:
 			return false
 		previous = sample
@@ -1070,41 +1103,53 @@ func _can_move_segment(from: Vector3, to: Vector3, flying: bool = false) -> bool
 	var distance := Vector2(to.x - from.x, to.z - from.z).length()
 	# Adaptive sampling: large-bodied species use tighter collision sweeps;
 	# tiny wildlife retains a cheaper pass without skipping narrow obstacles.
-	var radius := _obstacle_radius()
-	var sample_spacing := clampf(radius * 0.28, 0.06, 0.13)
-	var steps := maxi(1, ceili(distance / sample_spacing))
+	var steps := _segment_steps(distance)
 	var previous := from
+	_rc_pos = Vector3.INF
 	for i in range(1, steps + 1):
 		var sample := from.lerp(to, float(i) / float(steps))
 		if not _can_step(sample, flying, previous):
 			return false
+		_rc_commit()
 		previous = sample
 	return true
+
+## Значения предыдущей пробы вдоль отрезка: следующая проба берёт их как «исходные» и не пересчитывает
+## глубину воды, топь и высоту опоры в той же точке (это была почти половина стоимости пробы).
+const BOG_LIMIT := {"squirrel": 0.18, "hare": 0.22, "capercaillie": 0.2, "fox": 0.38, "lynx": 0.42, "muskdeer": 0.62, "roe": 0.68, "deer": 0.78, "moose": 1.05, "bear": 0.95, "boar": 0.72, "wolf": 0.7, "wolverine": 0.65, "beaver": 1.4}
+var _rc_pos := Vector3.INF
+var _rc_depth := 0.0
+var _rc_bog := 0.0
+var _rc_g0 := 0.0
+var _rc_next_pos := Vector3.INF
+var _rc_next_depth := 0.0
+var _rc_next_bog := 0.0
+var _rc_next_g0 := 0.0
 
 func _can_step(p: Vector3, flying: bool = false, from_pos: Vector3 = Vector3.INF) -> bool:
 	var reference := position if from_pos == Vector3.INF else from_pos
 	if main.blocked(p.x, p.z, _obstacle_radius()):
 		return false
 	var base_y: float = main.grid_height(p.x, p.z)
+	var cached := _rc_pos == reference
 	# Неплавающие виды обходят глубокую воду, включая подпруженные бобрами участки.
 	# Если зверь уже оказался в воде, разрешаем только шаги без увеличения глубины,
 	# чтобы восстановление маршрута могло вывести его обратно на сушу.
 	var water_depth := maxf(0.0, main.water_level(p.x, p.z) - base_y)
-	var current_depth := maxf(0.0, main.water_level(reference.x, reference.z) - main.grid_height(reference.x, reference.z))
+	var current_depth := _rc_depth if cached else maxf(0.0, main.water_level(reference.x, reference.z) - main.grid_height(reference.x, reference.z))
 	if not swimmer():
 		var water_limit := 0.16 if kind in ["squirrel", "hare", "capercaillie"] else (0.28 if kind in ["fox", "lynx", "muskdeer", "wolverine"] else 0.38)
 		if water_depth > water_limit and water_depth > current_depth + 0.025:
 			return false
 	# Избегаем непроходимых окон трясины, если зверь ещё на твёрдой почве.
 	# Если уже оказался внутри — разрешаем шаги наружу, чтобы не создать soft-lock.
-	if main.has_method("swamp_depth_at"):
-		var bog_here: float = main.swamp_depth_at(p.x, p.z)
-		var bog_current: float = main.swamp_depth_at(reference.x, reference.z)
-		var bog_limit := float({"squirrel": 0.18, "hare": 0.22, "capercaillie": 0.2, "fox": 0.38, "lynx": 0.42, "muskdeer": 0.62, "roe": 0.68, "deer": 0.78, "moose": 1.05, "bear": 0.95, "boar": 0.72, "wolf": 0.7, "wolverine": 0.65, "beaver": 1.4}.get(kind, 0.65))
-		# Не позволяем войти в непроходимую трясину или углубиться в неё;
-		# уже увязшее животное может двигаться только к более мелкому месту.
-		if bog_here > bog_limit and bog_here > bog_current + 0.02:
-			return false
+	var bog_here: float = main.swamp_depth_at(p.x, p.z)
+	var bog_current: float = _rc_bog if cached else main.swamp_depth_at(reference.x, reference.z)
+	var bog_limit := float(BOG_LIMIT.get(kind, 0.65))
+	# Не позволяем войти в непроходимую трясину или углубиться в неё;
+	# уже увязшее животное может двигаться только к более мелкому месту.
+	if bog_here > bog_limit and bog_here > bog_current + 0.02:
+		return false
 	var solid_y: float = main.solid_top(p.x, p.z)
 	# Высота поверхности валуна над землёй не является высотой ступени:
 	# при движении по склону камня сравниваем соседние точки опоры ниже.
@@ -1112,7 +1157,11 @@ func _can_step(p: Vector3, flying: bool = false, from_pos: Vector3 = Vector3.INF
 	var gy: float = maxf(base_y, solid_y)
 	# Сравниваем высоту с предыдущей точкой маршрута, а не с исходной
 	# позицией зверя: длинный probe должен проходить по плавному склону.
-	var g0: float = maxf(main.grid_height(reference.x, reference.z), main.solid_top(reference.x, reference.z))
+	var g0: float = _rc_g0 if cached else maxf(main.grid_height(reference.x, reference.z), main.solid_top(reference.x, reference.z))
+	_rc_next_pos = p
+	_rc_next_depth = water_depth
+	_rc_next_bog = bog_here
+	_rc_next_g0 = gy
 	if gy < main.WATER_Y - 0.3 and not swimmer() and not flying:
 		return false
 	if swimmer() and kind != "beaver" and not flying and swim_k < 0.2 and not cross and not (state in ["flee", "chase", "charge"]):
