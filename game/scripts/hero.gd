@@ -997,6 +997,9 @@ var m_ap: AnimationPlayer
 var m_cur := ""
 var _last_pos := Vector3.ZERO
 var _hspeed := 0.0
+var _lean_x := 0.0
+var _lean_z := 0.0
+var _lean_yaw := 0.0
 
 ## Герой внутри избы (отдельная локация): только ходьба, мир не трогаем.
 func _in_cabin() -> bool:
@@ -1122,6 +1125,16 @@ func _animate_model(delta: float) -> void:
 		_play("Walk", clampf(_hspeed / 1.6, 0.6, 1.25))
 	else:
 		_play("Idle")
+	# наклон корпуса вперёд на бегу и крен на поворотах: тело «входит» в движение, а не скользит прямым
+	var yaw_now: float = body.rotation.y
+	var yaw_rate: float = wrapf(yaw_now - _lean_yaw, -PI, PI) / maxf(delta, 0.001)
+	_lean_yaw = yaw_now
+	var want_x: float = clampf((_hspeed - 1.0) / 5.5, 0.0, 1.0) * 0.13
+	var want_z: float = clampf(yaw_rate * 0.025, -0.1, 0.1) * clampf(_hspeed / 3.0, 0.0, 1.0)
+	var kl: float = minf(1.0, delta * 6.0)
+	_lean_x = lerpf(_lean_x, want_x, kl)
+	_lean_z = lerpf(_lean_z, want_z, kl)
+	model.rotation = Vector3(_lean_x, yaw_now, _lean_z)
 
 
 # ---------- короб: снять со спины, поставить перед собой, открыть; обратно — закинуть на плечи ----------

@@ -33,7 +33,7 @@ jobs:
           cd game
           if [ "$(sed -n 2p ../.github/scene-shots-now | tr -d ' \r')" = "1" ]; then
             mkdir -p /tmp/ct
-            COMBAT_TEST=/tmp/ct timeout 1200 xvfb-run -a -s "-screen 0 1280x720x24" godot --rendering-driver opengl3 --resolution 1280x720 res://scenes/main.tscn 2>&1 | tee /tmp/ct/log.txt | grep -E "COMBAT|ERROR|SCRIPT" | head -80
+            SAVE_AUTO=new COMBAT_TEST=/tmp/ct timeout 900 xvfb-run -a -s "-screen 0 1280x720x24" godot --rendering-driver opengl3 --resolution 1280x720 res://scenes/main.tscn 2>&1 | tee /tmp/ct/log.txt | grep -E "CT |COMBAT|ERROR|SCRIPT" | head -120
           fi
       - uses: actions/upload-artifact@v4
         if: always()

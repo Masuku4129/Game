@@ -560,11 +560,21 @@ func _animate_cabin_glow(s: Dictionary, n: Node3D, t: float) -> void:
 	var stove_on: bool = bool(s.get("stove_lit", false))
 	var flick := 1.0 + 0.08 * sin(t * 11.0) + 0.05 * sin(t * 27.0)
 	var wg: Node3D = cb.get_node_or_null("window_glow")
+	var wnd := stove_on and not inside and dark > 0.08
 	if wg != null:
-		wg.visible = stove_on and not inside and dark > 0.08
+		wg.visible = wnd
+	for nm: String in ["window_halo", "window_light"]:
+		var wn: Node3D = cb.get_node_or_null(nm)
+		if wn != null:
+			wn.visible = wnd
+			if wn is OmniLight3D:
+				(wn as OmniLight3D).light_energy = 1.6 * flick
 	var lg: Node3D = cb.get_node_or_null("lantern_glow")
 	if lg != null:
 		lg.visible = dark > 0.3 and not inside
+	var lh: Node3D = cb.get_node_or_null("lantern_halo")
+	if lh != null:
+		lh.visible = dark > 0.3 and not inside
 	var pl: OmniLight3D = cb.get_node_or_null("porch_light")
 	if pl != null:
 		pl.visible = dark > 0.3 and not inside

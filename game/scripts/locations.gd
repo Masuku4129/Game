@@ -13,9 +13,11 @@ extends Node3D
 ##        berry_meadow — ягодная поляна: малина, черника, смородина;
 ##        cedar_grove — кедровая роща: могучие кедры, шишки, лисички;
 ##        birch_grove — берёзовая роща: белые стволы, ромашки, грибы;
-##        stone_ring — каменный круг: валуны, плиты, мшистые останцы, можжевельник.
+##        juniper_heath — можжевеловая пустошь: заросли можжевельника и круглоплодника;
+##        clearcut — старая вырубка: пни, брёвна, иван-чай, малина;
+##        mushroom_glade — грибная поляна: лисички, сыроежки, мухоморы.
 
-const KINDS := ["elk_glade", "homestead", "cedar_grove", "hunter_camp", "berry_meadow", "birch_grove", "stone_ring", "elk_glade", "cedar_grove", "hunter_camp"]
+const KINDS := ["elk_glade", "homestead", "cedar_grove", "hunter_camp", "berry_meadow", "birch_grove", "juniper_heath", "clearcut", "elk_glade", "mushroom_glade", "cedar_grove", "hunter_camp", "clearcut", "mushroom_glade", "juniper_heath"]
 const NAMES := {
 	"homestead": "Заброшенная заимка",
 	"hunter_camp": "Старая стоянка охотников",
@@ -23,11 +25,13 @@ const NAMES := {
 	"berry_meadow": "Ягодная поляна",
 	"cedar_grove": "Кедровая роща",
 	"birch_grove": "Берёзовая роща",
-	"stone_ring": "Каменный круг",
+	"juniper_heath": "Можжевеловая пустошь",
+	"clearcut": "Старая вырубка",
+	"mushroom_glade": "Грибная поляна",
 }
 ## радиус влияния и радиус расчистки (доля от радиуса): расчищаем лес только на полянах и стоянках
-const RADIUS := {"homestead": 26.0, "hunter_camp": 16.0, "elk_glade": 38.0, "berry_meadow": 32.0, "cedar_grove": 30.0, "birch_grove": 30.0, "stone_ring": 26.0}
-const CLEARS := ["homestead", "hunter_camp", "elk_glade", "berry_meadow", "stone_ring"]
+const RADIUS := {"homestead": 26.0, "hunter_camp": 16.0, "elk_glade": 38.0, "berry_meadow": 32.0, "cedar_grove": 30.0, "birch_grove": 30.0, "juniper_heath": 28.0, "clearcut": 24.0, "mushroom_glade": 22.0}
+const CLEARS := ["homestead", "hunter_camp", "elk_glade", "berry_meadow", "juniper_heath", "clearcut"]
 
 var main: Node3D
 var sites: Array = []        # [{id, name, kind, pos: Vector3, r: float, yaw: float, seen: bool}]
@@ -133,14 +137,12 @@ func accept(kind: String, x: float, z: float, rng: RandomNumberGenerator) -> boo
 			return rng.randf() < (in_site("elk_glade", x, z) + in_site("homestead", x, z) * 0.5) * 0.9
 		"g_berry":
 			return rng.randf() < in_site("berry_meadow", x, z) * 0.9
-		"g_stone":
-			# кольцо валунов на 0.35–0.6 радиуса
-			var d := in_site("stone_ring", x, z, 0.3, 0.62)
-			return d > 0.0 and rng.randf() < 0.35
-		"g_stone_inner":
-			return rng.randf() < in_site("stone_ring", x, z, 0.0, 0.3) * 0.6
 		"g_stone_juniper":
-			return rng.randf() < in_site("stone_ring", x, z) * 0.7
+			return rng.randf() < in_site("juniper_heath", x, z) * 0.8
+		"g_clearcut":
+			return rng.randf() < in_site("clearcut", x, z) * 0.9
+		"g_mush":
+			return rng.randf() < in_site("mushroom_glade", x, z) * 0.9
 	return false
 
 func site_at(p: Vector3) -> Dictionary:
@@ -249,12 +251,13 @@ func build_props() -> void:
 				_build_homestead(s, rng)
 			"hunter_camp":
 				_build_camp(s, rng)
-			"elk_glade":
-				var c: Vector3 = s["pos"]
-				# два замшелых валуна и выбитая лосями лысина — по краю поляны
-				for k in 2:
+			"clearcut":
+				# несколько брёвен, оставшихся после рубки
+				var cc: Vector3 = s["pos"]
+				for k in 4:
 					var a := rng.randf() * TAU
-					pass   # валуны у поляны убраны
+					var q := cc + Vector3(cos(a), 0, sin(a)) * rng.randf_range(3.0, 14.0)
+					_log(q, rng.randf() * TAU, rng.randf_range(0.8, 1.1), 0.0, k % 2 == 0)
 	_flush()
 
 func _build_homestead(s: Dictionary, rng: RandomNumberGenerator) -> void:

@@ -1787,7 +1787,14 @@ func _scatter_all(progress_label: Label = null) -> void:
 		["bilberry", 24, Vector2(0.9, 1.3), 40.0, false, "g_berry"],
 		["currant", 10, Vector2(0.9, 1.3), 50.0, false, "g_berry"],
 		["berry", 14, Vector2(0.9, 1.3), 40.0, false, "g_berry"],
-		["juniper", 10, Vector2(0.9, 1.4), 60.0, false, "g_stone_juniper"],
+		["juniper", 40, Vector2(0.9, 1.5), 60.0, false, "g_stone_juniper"],
+		["ernik", 16, Vector2(0.8, 1.2), 55.0, false, "g_stone_juniper"],
+		["stump", 26, Vector2(0.7, 1.2), 60.0, true, "g_clearcut"],
+		["fireweed", 40, Vector2(0.8, 1.3), 40.0, false, "g_clearcut"],
+		["raspberry", 12, Vector2(0.9, 1.3), 50.0, false, "g_clearcut"],
+		["spruce", 10, Vector2(0.18, 0.35), 60.0, true, "g_clearcut"],
+		["mushroom", 36, Vector2(0.8, 1.3), 30.0, false, "g_mush"],
+		["chanterelle", 24, Vector2(0.8, 1.2), 30.0, false, "g_mush"],
 	]
 	var tree_count := 0
 	var cache := {}

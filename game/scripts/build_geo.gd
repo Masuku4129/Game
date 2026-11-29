@@ -930,6 +930,28 @@ func cabin(crowns: int, roof: float, gh: Array) -> Node3D:
 
 # ---------- избы: цоколь, крыльцо с навесом, ставни, дровник, бочка, фонарь, окна, ковёр, травы ----------
 
+static var _halo_sh: Shader = null
+
+## Мягкое свечение-ореол вокруг источника света (всегда повёрнут к камере).
+func _halo(parent: Node3D, nm: String, pos: Vector3, size: float, col: Color, k: float) -> MeshInstance3D:
+	if _halo_sh == null:
+		_halo_sh = Shader.new()
+		_halo_sh.code = "shader_type spatial;\nrender_mode unshaded, blend_add, cull_disabled, depth_draw_never;\nuniform vec3 col;\nuniform float k;\nvoid vertex() {\n\tMODELVIEW_MATRIX = VIEW_MATRIX * mat4(INV_VIEW_MATRIX[0], INV_VIEW_MATRIX[1], INV_VIEW_MATRIX[2], MODEL_MATRIX[3]);\n}\nvoid fragment() {\n\tfloat d = clamp(length(UV - 0.5) * 2.0, 0.0, 1.0);\n\tfloat a = pow(1.0 - d, 2.4);\n\tALBEDO = col * a * k;\n}\n"
+	var mi := MeshInstance3D.new()
+	mi.name = nm
+	var q := QuadMesh.new()
+	q.size = Vector2(size, size)
+	mi.mesh = q
+	var m := ShaderMaterial.new()
+	m.shader = _halo_sh
+	m.set_shader_parameter("col", Vector3(col.r, col.g, col.b))
+	m.set_shader_parameter("k", k)
+	mi.material_override = m
+	mi.position = pos
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	parent.add_child(mi)
+	return mi
+
 func _mat_glow(c: Color, e: float) -> StandardMaterial3D:
 	var m := StandardMaterial3D.new()
 	m.albedo_color = c * 0.3
@@ -1005,20 +1027,21 @@ func _cabin_extras(root: Node3D, built: int, roof: float, gh: Array) -> void:
 	var lg := MeshInstance3D.new()
 	lg.name = "lantern_glow"
 	var sm := SphereMesh.new()
-	sm.radius = 0.055
-	sm.height = 0.11
+	sm.radius = 0.075
+	sm.height = 0.15
 	sm.radial_segments = 8
 	sm.rings = 4
 	lg.mesh = sm
-	lg.material_override = _mat_glow(Color(1.0, 0.68, 0.3), 2.2)
+	lg.material_override = _mat_glow(Color(1.0, 0.68, 0.3), 3.2)
 	lg.position = lp + Vector3(0, -0.02, 0)
 	lg.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	root.add_child(lg)
+	_halo(root, "lantern_halo", lp + Vector3(0, -0.02, 0.05), 1.5, Color(1.0, 0.62, 0.26), 0.9)
 	var pl := OmniLight3D.new()
 	pl.name = "porch_light"
 	pl.light_color = Color(1.0, 0.66, 0.32)
-	pl.omni_range = 5.5
-	pl.light_energy = 1.1
+	pl.omni_range = 8.0
+	pl.light_energy = 2.2
 	pl.position = lp + Vector3(0, -0.05, 0.1)
 	root.add_child(pl)
 	# ставни у окна (на стене +X): крашеные, чуть приоткрыты; наличник «кокошник» уже есть
@@ -1053,6 +1076,15 @@ func _cabin_extras(root: Node3D, built: int, roof: float, gh: Array) -> void:
 	var wh := (y_hi - y_lo) * 0.5 - 0.05
 	var gx := hx + 0.015
 	var gm := _glow_quad(root, "window_glow", Vector3(gx, wy - wh, -ww), Vector3(gx, wy - wh, ww), Vector3(gx, wy + wh, ww), Vector3(gx, wy + wh, -ww), Color(1.0, 0.62, 0.28), 1.7)
+	var wl := OmniLight3D.new()
+	wl.name = "window_light"
+	wl.light_color = Color(1.0, 0.6, 0.28)
+	wl.omni_range = 7.0
+	wl.light_energy = 1.6
+	wl.position = Vector3(gx + 0.9, wy - 0.1, 0.0)
+	root.add_child(wl)
+	var wh_ := _halo(root, "window_halo", Vector3(gx + 0.03, wy, 0.0), 2.6, Color(1.0, 0.58, 0.24), 0.55)
+	wh_.rotation = Vector3.ZERO
 	# убранство внутри: ковёр, травы под потолком, занавески
 	_interior_decor(root)
 
