@@ -1,0 +1,46 @@
+name: Scene shots and combat test
+on:
+  workflow_dispatch:
+  push:
+    branches: [feature/world-survival-overhaul]
+    paths: [.github/scene-shots-now]
+concurrency:
+  group: taiga-scene-shots-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  shots:
+    runs-on: ubuntu-latest
+    timeout-minutes: 50
+    container:
+      image: barichello/godot-ci:4.3
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install virtual display
+        run: apt-get update -qq && apt-get install -y -qq xvfb libgl1-mesa-dri libglx-mesa0 mesa-vulkan-drivers > /dev/null
+      - name: Import project resources
+        continue-on-error: true
+        run: cd game && timeout 600 godot --headless --import > /tmp/import.log 2>&1 || true
+      - name: Scene shots
+        continue-on-error: true
+        run: |
+          cd game
+          scenes=$(sed -n 1p ../.github/scene-shots-now | tr -d ' \r')
+          mkdir -p /tmp/shots
+          SHOT_DIR=/tmp/shots SHOT_SCENES="$scenes" timeout 1500 xvfb-run -a -s "-screen 0 1280x720x24" godot --rendering-driver opengl3 --resolution 1280x720 --script res://tests/scene_shot.gd 2>&1 | tee /tmp/shots/log.txt | tail -60
+      - name: Combat test
+        continue-on-error: true
+        run: |
+          cd game
+          if [ "$(sed -n 2p ../.github/scene-shots-now | tr -d ' \r')" = "1" ]; then
+            mkdir -p /tmp/ct
+            COMBAT_TEST=/tmp/ct timeout 1200 xvfb-run -a -s "-screen 0 1280x720x24" godot --rendering-driver opengl3 --resolution 1280x720 res://scenes/main.tscn 2>&1 | tee /tmp/ct/log.txt | grep -E "COMBAT|ERROR|SCRIPT" | head -80
+          fi
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: taiga-scene-shots
+          path: |
+            /tmp/shots
+            /tmp/ct
+          if-no-files-found: warn
+          retention-days: 14
