@@ -1,0 +1,56 @@
+name: Mita Erniol Android build
+on:
+  workflow_dispatch:
+  push:
+    branches: [mita-erniol]
+    paths: ['mita/**', '.github/workflows/mita-android.yml']
+concurrency:
+  group: mita-android-${{ github.ref }}
+  cancel-in-progress: true
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    container:
+      image: barichello/godot-ci:4.3
+    env:
+      GODOT_VERSION: "4.3"
+    steps:
+      - uses: actions/checkout@v4
+      - name: Setup Godot export templates
+        run: |
+          mkdir -p ~/.local/share/godot/export_templates/ ~/.config/
+          cp -r /root/.config/godot ~/.config/godot || true
+          cp -r /root/.local/share/godot/export_templates/${GODOT_VERSION}.stable ~/.local/share/godot/export_templates/ || true
+      - name: Import project resources
+        run: |
+          cd mita
+          timeout 600 godot --headless --import 2>&1 | tee /tmp/import.log || true
+          ! grep -E "Parse Error|Failed loading resource" /tmp/import.log
+      - name: Scripts compile and main scene starts without script errors
+        run: |
+          cd mita
+          timeout 300 godot --headless --quit-after 300 res://scenes/main.tscn 2>&1 | tee /tmp/smoke.log || true
+          ! grep -E "SCRIPT ERROR|Parse Error|Invalid call|Nonexistent" /tmp/smoke.log
+      - name: Export Android APK
+        run: |
+          mkdir -p build
+          cd mita
+          godot --headless --export-debug "Android" ../build/mita.apk
+          test -s ../build/mita.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mita-erniol-apk
+          path: build/mita.apk
+          if-no-files-found: error
+          retention-days: 30
+      - name: Publish APK to release mita-latest
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: mita-latest
+          name: "Mita: Erniol (latest build)"
+          prerelease: true
+          target_commitish: ${{ github.sha }}
+          files: build/mita.apk
