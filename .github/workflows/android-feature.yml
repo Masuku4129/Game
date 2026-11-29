@@ -72,7 +72,7 @@ jobs:
       - name: "Сценарий: главная игровая сцена запускается без ошибок и scatter не прерывается"
         run: |
           cd game
-          timeout 300 godot --headless --quit-after 120 res://scenes/main.tscn 2>&1 | tee /tmp/smoke.log
+          timeout 400 godot --headless --quit-after 1500 res://scenes/main.tscn 2>&1 | tee /tmp/smoke.log
           if grep -E "SCRIPT ERROR|Parse Error|Invalid call|Nonexistent|Modulo by zero" /tmp/smoke.log; then exit 1; fi
           grep -q "SCATTER_TREE_TOTAL=" /tmp/smoke.log
       - name: "Сценарий: Android APK успешно собирается"

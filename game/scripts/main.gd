@@ -43,6 +43,11 @@ var blockers := {}
 var seats := {}
 var act_btn: Button
 var fps_lbl: Label
+## true, когда мир, герой и интерфейс полностью построены (загрузка завершена)
+var boot_done := false
+## Потоковое хранилище состояния чанков (read_state/write_state). Мир сейчас строится целиком,
+## поэтому оно не создаётся; world_tools проверяет его на null и работает через сохранение tools.hidden.
+var chunk_stream: Object = null
 var _fps_t := 0.0
 var weather
 var sfx
@@ -104,7 +109,7 @@ func _ready() -> void:
 	await _make_terrain()
 	_make_water()
 	boot_label.text = "TAIGA\nСоздание леса и растительности…"
-	_scatter_all(boot_label)
+	await _scatter_all(boot_label)
 	grass_mesh_vars = [pv.tuft(1500), pv.tuft(1503, 1.3), pv.tuft(1504, 0.8)]
 	hero = preload("res://scripts/hero.gd").new()
 	hero.main = self
@@ -243,6 +248,7 @@ func _ready() -> void:
 		pf.set("main", self)
 		add_child(pf)
 	boot_ui.queue_free()
+	boot_done = true
 
 
 func _find_start() -> Vector3:
@@ -1185,6 +1191,8 @@ func _variants(kind: String) -> Array:
 			for i in 4: out.append(pv.twig(1300 + i))
 		"stump":
 			out.append(pv.stump(1000))
+		"log":
+			for i in 3: out.append(pv.log_fallen(1100 + i))
 		"fallen0":
 			for i in 3: out.append(pv.fallen(3000 + i, 0))
 		"fallen1":
@@ -1594,6 +1602,8 @@ func _chunk_seed(cx: int, cz: int) -> int:
 	# Один детерминированный seed для каждого чанка, производный от общего seed карты.
 	return map_seed + cx * 73856093 + cz * 19349663
 
+const SCATTER_SLICE_USEC := 25000
+
 func _scatter_all(progress_label: Label = null) -> void:
 	# вид, попыток на клетку 32 м, масштаб, дальность видимости, тень, правило
 	var rules := [
@@ -1622,6 +1632,7 @@ func _scatter_all(progress_label: Label = null) -> void:
 	var tree_count := 0
 	var cache := {}
 	var cache_lod := {}
+	var _scatter_slice_t0 := Time.get_ticks_usec()
 	for r in rules:
 		if not cache.has(r[0]):
 			cache[r[0]] = _variants(r[0])
@@ -1675,6 +1686,9 @@ func _scatter_all(progress_label: Label = null) -> void:
 						var ht: float = rsc.y * 0.9 * s
 						if ht > 0.12:
 							_add_solid([0, Vector3(x, by, z), Vector3.ZERO, hr, ht])
+						# высокий камень (выше пояса) — преграда для людей и зверей; низкий можно перешагнуть
+						if ht > 0.85:
+							_add_blocker(x, z, maxf(hr * 0.96 + 0.12, 0.55))
 					elif r[0] == "stump":
 						_add_solid([2, Vector3(x, by, z), Vector3.ZERO, 0.45 * s, 0.75 * s])
 					elif r[0] == "log":
@@ -1712,9 +1726,13 @@ func _scatter_all(progress_label: Label = null) -> void:
 					mmi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
 					mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON if r[4] else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 					add_child(mmi)
-					if progress_label != null and is_instance_valid(progress_label):
-						progress_label.text = "TAIGA\\nВосстановление леса…"
-					await get_tree().process_frame
+					# Кадр уступаем только когда бюджет времени исчерпан: один кадр на каждую группу
+					# давал тысячи кадров загрузки; деревья регистрируются ниже без пропусков.
+					if Time.get_ticks_usec() - _scatter_slice_t0 > SCATTER_SLICE_USEC:
+						if progress_label != null and is_instance_valid(progress_label):
+							progress_label.text = "TAIGA\\nВосстановление леса… %d%%" % int(100.0 * float(cz * cells + cx) / float(cells * cells))
+						await get_tree().process_frame
+						_scatter_slice_t0 = Time.get_ticks_usec()
 					if is_tree:
 						var key: String = r[0] + str(vi)
 						near_mesh[key] = vars[vi][0]

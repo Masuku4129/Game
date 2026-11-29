@@ -6,7 +6,11 @@ func _initialize() -> void:
 func run_test() -> void:
 	var world = load("res://scenes/main.tscn").instantiate()
 	root.add_child(world)
-	await process_frame
+	# Мир строится по кадрам: ждём конца загрузки (не дольше ~3000 кадров).
+	var waited := 0
+	while not world.boot_done and waited < 3000:
+		await process_frame
+		waited += 1
 	await process_frame
 	var hidden_by_default: bool = not world.fps_lbl.visible
 	print("UI_DEBUG_OVERLAY_TEST hidden_by_default=", hidden_by_default)
