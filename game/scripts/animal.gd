@@ -1117,6 +1117,7 @@ func _can_move_segment(from: Vector3, to: Vector3, flying: bool = false) -> bool
 ## Значения предыдущей пробы вдоль отрезка: следующая проба берёт их как «исходные» и не пересчитывает
 ## глубину воды, топь и высоту опоры в той же точке (это была почти половина стоимости пробы).
 const BOG_LIMIT := {"squirrel": 0.18, "hare": 0.22, "capercaillie": 0.2, "fox": 0.38, "lynx": 0.42, "muskdeer": 0.62, "roe": 0.68, "deer": 0.78, "moose": 1.05, "bear": 0.95, "boar": 0.72, "wolf": 0.7, "wolverine": 0.65, "beaver": 1.4}
+var _has_swamp := -1
 var _rc_pos := Vector3.INF
 var _rc_depth := 0.0
 var _rc_bog := 0.0
@@ -1143,8 +1144,10 @@ func _can_step(p: Vector3, flying: bool = false, from_pos: Vector3 = Vector3.INF
 			return false
 	# Избегаем непроходимых окон трясины, если зверь ещё на твёрдой почве.
 	# Если уже оказался внутри — разрешаем шаги наружу, чтобы не создать soft-lock.
-	var bog_here: float = main.swamp_depth_at(p.x, p.z)
-	var bog_current: float = _rc_bog if cached else main.swamp_depth_at(reference.x, reference.z)
+	if _has_swamp < 0:
+		_has_swamp = 1 if main.has_method("swamp_depth_at") else 0
+	var bog_here: float = main.swamp_depth_at(p.x, p.z) if _has_swamp == 1 else 0.0
+	var bog_current: float = _rc_bog if cached else (main.swamp_depth_at(reference.x, reference.z) if _has_swamp == 1 else 0.0)
 	var bog_limit := float(BOG_LIMIT.get(kind, 0.65))
 	# Не позволяем войти в непроходимую трясину или углубиться в неё;
 	# уже увязшее животное может двигаться только к более мелкому месту.
