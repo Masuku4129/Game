@@ -555,7 +555,7 @@ func stab(p: Vector3, tip: Vector3, yaw: float) -> void:
 		return
 	var fwd := Vector3(sin(yaw), 0, cos(yaw))
 	var from := tip - fwd * 0.9
-	for a: Node3D in main.animals.near(p, 4.0):
+	for a: Node3D in main.animals.near(p, 4.0, 10.0):
 		if a.dead:
 			continue
 		var z: Array = _hit_zone(a, from, tip + fwd * 0.15, 0.08)
@@ -641,7 +641,7 @@ func _fly(delta: float) -> void:
 		var stop := false
 		# звери
 		if main.animals != null:
-			for a: Node3D in main.animals.near(t1, 5.0):
+			for a: Node3D in main.animals.near(t1, 5.0, 10.0):
 				if a.dead:
 					continue
 				var z: Array = _hit_zone(a, t0, t1, 0.0)

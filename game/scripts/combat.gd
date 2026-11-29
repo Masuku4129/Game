@@ -165,7 +165,7 @@ func melee_sweep(tool: String, segs: Array) -> bool:
 	var w: Node = main.get("tools_world")
 	if w == null or main.animals == null:
 		return false
-	for a: Node3D in main.animals.near(main.hero.position, 4.5):
+	for a: Node3D in main.animals.near(main.hero.position, 4.5, 10.0):
 		if a.dead or not a.visible:
 			continue
 		for sg: Array in segs:
@@ -181,7 +181,7 @@ func melee_assist(tool: String) -> bool:
 	var m: Dictionary = T.MELEE[tool]
 	var hp: Vector3 = main.hero.position
 	var yaw: float = main.hero.body.rotation.y
-	for a: Node3D in main.animals.near(hp, 4.5):
+	for a: Node3D in main.animals.near(hp, 4.5, 10.0):
 		if a.dead or not a.visible:
 			continue
 		var d: Vector3 = a.position - hp
@@ -420,7 +420,7 @@ func _simulate(k: float, mark: bool) -> Array:
 		var p1 := p + v * dt
 		var t1 := p1 + v.normalized() * tip
 		if mark and w != null and main.animals != null:
-			for a: Node3D in main.animals.near(t1, 5.0):
+			for a: Node3D in main.animals.near(t1, 5.0, 10.0):
 				if a.dead or not a.visible:
 					continue
 				if not (w._hit_zone(a, p + v.normalized() * tip, t1, 0.0) as Array).is_empty():

@@ -52,6 +52,12 @@ func run_test() -> void:
 	var mid_ok := mid_a.ticks >= 6 and mid_a.ticks <= near_a.ticks
 	var far_ok: bool = far_a.ticks <= 2 and not far_a.parts["ap"].active
 	print("WILDLIFE_SCHEDULER near=", near_a.ticks, " mid=", mid_a.ticks, " far=", far_a.ticks, " far_anim=", far_a.parts["ap"].active)
+	# устаревшая сетка: зверь убежал на 8 м после перестройки; попадание (стрела, удар) обязано его найти
+	manager._rebuild_grid()
+	near_a.position += Vector3(8.0, 0.0, 0.0)
+	var stale_miss: bool = manager.near(near_a.position, 1.0).has(near_a)
+	var stale_hit: bool = manager.near(near_a.position, 1.0, 10.0).has(near_a)
+	print("WILDLIFE_STALE_GRID plain_finds=", stale_miss, " with_slack_finds=", stale_hit)
 	manager.queue_free()
 	world.queue_free()
-	quit(0 if near_ok and mid_ok and far_ok else 1)
+	quit(0 if near_ok and mid_ok and far_ok and stale_hit else 1)

@@ -510,11 +510,14 @@ func _rebuild_grid() -> void:
 		cell.append(a)
 
 ## Звери в ячейках, перекрывающих круг радиуса r (без точной проверки расстояния).
-func near(p: Vector3, r: float) -> Array:
+func near(p: Vector3, r: float, slack: float = 0.0) -> Array:
+	# slack: запас на устаревание сетки (она перестраивается раз в 0,75 с, а бегущий зверь делает до 13 м/с);
+	# ячейки берём по r + slack, а точную проверку по текущей позиции — по r. Для попаданий ставить 10.
 	var out: Array = []
 	var r2 := r * r
-	for gz in range(floori((p.z - r) / GC), floori((p.z + r) / GC) + 1):
-		for gx in range(floori((p.x - r) / GC), floori((p.x + r) / GC) + 1):
+	var rc := r + slack
+	for gz in range(floori((p.z - rc) / GC), floori((p.z + rc) / GC) + 1):
+		for gx in range(floori((p.x - rc) / GC), floori((p.x + rc) / GC) + 1):
 			var k := Vector2i(gx, gz)
 			var cell: Array = grid.get(k, [])
 			if cell.is_empty():

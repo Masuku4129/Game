@@ -609,7 +609,7 @@ func _foe(r: float) -> Node3D:
 	var best: Node3D = null
 	var bd := r
 	var yaw: float = hero.body.rotation.y
-	for a: Node3D in hero.main.animals.near(hero.position, r + 1.0):
+	for a: Node3D in hero.main.animals.near(hero.position, r + 1.0, 10.0):
 		if a.dead or not a.visible:
 			continue
 		var d: Vector3 = a.position - hero.position
