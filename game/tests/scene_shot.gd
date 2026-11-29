@@ -288,6 +288,37 @@ func _scene_climb() -> void:
 	print("CLIMB t_down=", main.hero.climb_t, " state=", main.hero.state)
 
 ## Перепись животных рядом со стартом.
+## Витрина зверей: каждый вид отдельно, крупным планом, без симуляции.
+func _scene_zoo() -> void:
+	await _frames(30)
+	var kinds: Array = ["hare", "squirrel", "fox", "roe", "deer", "boar", "wolf", "bear", "moose", "lynx", "wolverine", "muskdeer", "capercaillie", "beaver", "tiger"]
+	var only := OS.get_environment("ZOO_KINDS")
+	if only != "":
+		kinds = only.split(",")
+	var base: Vector3 = main.hero.position + Vector3(0, 0, 0)
+	var row := 0
+	var group: Array = []
+	for k: String in kinds:
+		var p := base + Vector3(row * 3.2, 0, 0)
+		var a: Node3D = main.animals._spawn(k, p, 1.0, -1)
+		main.animals.list.erase(a)
+		a.heading = PI * 0.8
+		a.rotation.y = a.heading
+		a.visible = true
+		group.append(a)
+		row += 1
+		if row == 5 or k == kinds[-1]:
+			var c := base + Vector3((row - 1) * 1.6, 0, 0)
+			_put_hero(c, 0.0, 7.5)
+			main.rig.pitch = 22.0
+			await _frames(40)
+			await _shot("zoo_" + str(group[0].kind) + "_" + str(group[-1].kind))
+			for g in group:
+				g.queue_free()
+			group.clear()
+			base += Vector3(0, 0, 14)
+			row = 0
+
 func _scene_census() -> void:
 	await _frames(120)
 	var p: Vector3 = main.hero.position

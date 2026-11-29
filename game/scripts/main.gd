@@ -1723,8 +1723,6 @@ func _scatter_all(progress_label: Label = null) -> void:
 		["reeds", 14, Vector2(0.8, 1.4), 80.0, false, "reed"],
 		["twig", 60, Vector2(0.8, 1.3), 40.0, false, "under"],
 		["pebble", 40, Vector2(0.15, 0.45), 40.0, false, "pebble"],
-		["rock", 12, Vector2(0.5, 2.2), 85.0, true, "rock"],
-		["rock", 14, Vector2(1.8, 4.6), 95.0, true, "boulder"],
 		["stump", 3, Vector2(0.8, 1.2), 60.0, true, "under"],
 		["log", 2, Vector2(0.9, 1.1), 70.0, true, "under"],
 		["larch", 3, Vector2(0.85, 1.15), 80.0, true, "larch_t"],
@@ -1774,12 +1772,7 @@ func _scatter_all(progress_label: Label = null) -> void:
 		["fireweed", 14, Vector2(0.8, 1.3), 40.0, false, "burnt_z"],
 		["windfall", 4, Vector2(0.8, 1.2), 70.0, true, "windfall_z"],
 		["snag", 5, Vector2(0.8, 1.2), 70.0, true, "windfall_z"],
-		# камни: мшистые валуны, плиты, останцы, осыпи — только на склонах и крутизне
-		["mossrock", 6, Vector2(0.7, 1.7), 85.0, true, "rocky_z"],
-		["slab", 3, Vector2(0.9, 2.0), 85.0, true, "rocky_z"],
-		["outcrop", 2, Vector2(1.0, 2.2), 90.0, true, "rocky_z"],
-		["split_rock", 1, Vector2(1.0, 2.0), 90.0, true, "rocky_z"],
-		["scree", 3, Vector2(0.8, 1.4), 70.0, false, "rocky_z"],
+		# валуны, плиты и осыпи убраны из мира по просьбе игрока (остались мелкие речные камни и камни кострищ)
 		# локации (locations.gd)
 		["cedar", 40, Vector2(1.15, 1.55), 85.0, true, "g_cedar"],
 		["cones", 30, Vector2(0.8, 1.2), 30.0, false, "g_cone"],
@@ -1794,9 +1787,6 @@ func _scatter_all(progress_label: Label = null) -> void:
 		["bilberry", 24, Vector2(0.9, 1.3), 40.0, false, "g_berry"],
 		["currant", 10, Vector2(0.9, 1.3), 50.0, false, "g_berry"],
 		["berry", 14, Vector2(0.9, 1.3), 40.0, false, "g_berry"],
-		["rock", 5, Vector2(1.8, 3.0), 95.0, true, "g_stone"],
-		["slab", 3, Vector2(1.2, 2.2), 90.0, true, "g_stone_inner"],
-		["mossrock", 4, Vector2(1.0, 2.0), 90.0, true, "g_stone_inner"],
 		["juniper", 10, Vector2(0.9, 1.4), 60.0, false, "g_stone_juniper"],
 	]
 	var tree_count := 0

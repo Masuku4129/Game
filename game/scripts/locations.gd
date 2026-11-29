@@ -254,7 +254,7 @@ func build_props() -> void:
 				# два замшелых валуна и выбитая лосями лысина — по краю поляны
 				for k in 2:
 					var a := rng.randf() * TAU
-					_rock(c + Vector3(cos(a), 0, sin(a)) * rng.randf_range(10.0, 18.0), rng.randf_range(1.2, 2.0), rng)
+					pass   # валуны у поляны убраны
 	_flush()
 
 func _build_homestead(s: Dictionary, rng: RandomNumberGenerator) -> void:
