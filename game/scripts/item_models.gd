@@ -216,6 +216,192 @@ func _build(id: String) -> void:
 			g.lathe("paint", Vector3(0, 0.085, 0), [Vector2(0.0, 0.0), Vector2(0.04, 0.0)], C_TEA if id == "tea" else C_SOUP, 12)
 			if id == "tea":
 				g.frond(Vector3(0.02, 0.09, 0.0), Vector3(0.6, 1.0, 0.1), Vector3.FORWARD, 0.05, 0.025)
+		# ---------- таёжный набор: сырьё ----------
+		"resin":
+			# янтарная капля-наплыв на кусочке коры
+			g.box("wood", Transform3D(Basis(Vector3.UP, 0.3), Vector3(0, 0.01, 0)), Vector3(0.14, 0.02, 0.1), Color(0.34, 0.24, 0.16))
+			for k in 3:
+				g.stone_like("paint_f", Vector3(-0.03 + k * 0.03, 0.035 + (0.012 if k == 1 else 0.0), 0.0 + k * 0.01), Vector3(0.026 - k * 0.003, 0.03, 0.024), Basis(), Color(0.86, 0.6, 0.18))
+		"yarrow", "ivan":
+			var fl := Color(0.92, 0.9, 0.84) if id == "yarrow" else Color(0.74, 0.3, 0.52)
+			for k in 4:
+				var o := Vector3(-0.04 + k * 0.03, 0.0, (k % 2) * 0.03 - 0.015)
+				g.logp(o, o + Vector3(0.015 * (k - 1.5), 0.24 + k * 0.015, 0.01), 0.004, 0.003, Color(0.34, 0.5, 0.22), "paint", false, 5, 0.0)
+				var tp := o + Vector3(0.015 * (k - 1.5), 0.25 + k * 0.015, 0.01)
+				for j in 5:
+					var a7 := TAU * j / 5.0
+					g.stone_like("paint", tp + Vector3(cos(a7) * 0.02, 0.004, sin(a7) * 0.02), Vector3(0.013, 0.007, 0.013), Basis(), fl)
+				g.frond(o + Vector3(0, 0.07, 0), Vector3(1 if k % 2 == 0 else -1, 0.3, 0), Vector3.UP, 0.1, 0.03)
+		"cedar_nut":
+			for k in 7:
+				var a8 := k * 2.3
+				var d8 := 0.022 * sqrt(float(k))
+				g.stone_like("paint", Vector3(cos(a8) * d8, 0.01 + (0.008 if k > 4 else 0.0), sin(a8) * d8), Vector3(0.012, 0.01, 0.009), Basis(Vector3.UP, a8), Color(0.55, 0.36, 0.2))
+		"rosehip":
+			for k in 6:
+				var a9 := k * 1.9
+				var d9 := 0.026 * sqrt(float(k))
+				g.stone_like("paint", Vector3(cos(a9) * d9, 0.014, sin(a9) * d9), Vector3(0.012, 0.016, 0.012), Basis(), Color(0.78, 0.16, 0.1))
+			g.frond(Vector3(0, 0.03, 0), Vector3(1, 0.1, 0.3), Vector3.UP, 0.1, 0.04)
+		"leather":
+			# свёрнутая выделанная шкура
+			for k in 7:
+				var t1 := k / 7.0
+				var t2 := (k + 1) / 7.0
+				var a1 := t1 * PI * 1.8
+				var a2 := t2 * PI * 1.8
+				var r1 := 0.07 - t1 * 0.03
+				var r2 := 0.07 - t2 * 0.03
+				g.quad("paint", Vector3(cos(a1) * r1, 0.07 + sin(a1) * r1, -0.14), Vector3(cos(a2) * r2, 0.07 + sin(a2) * r2, -0.14), Vector3(cos(a2) * r2, 0.07 + sin(a2) * r2, 0.14), Vector3(cos(a1) * r1, 0.07 + sin(a1) * r1, 0.14), Color(0.55, 0.38, 0.22).darkened(0.05 * (k % 2)))
+			g.lashing(Vector3(0, 0.07, 0.0), Vector3.FORWARD, 0.075)
+		# ---------- снасти ----------
+		"hook":
+			g.logp(Vector3(0, 0.0, 0), Vector3(0, 0.09, 0), 0.004, 0.004, Color(0.42, 0.4, 0.38), "paint", true, 5, 0.0)
+			g.logp(Vector3(0, 0.0, 0), Vector3(0.025, -0.01, 0), 0.004, 0.003, Color(0.42, 0.4, 0.38), "paint", true, 5, 0.0)
+			g.logp(Vector3(0.025, -0.01, 0), Vector3(0.03, 0.025, 0), 0.003, 0.002, Color(0.5, 0.48, 0.45), "paint", true, 5, 0.0)
+			g.lashing(Vector3(0, 0.085, 0), Vector3.UP, 0.006)
+		"fishing_rod":
+			g.logp(Vector3(-0.8, 0.03, 0), Vector3(0.8, 0.1, 0.0), 0.02, 0.006, GEO.C_LOG, "bark", true, 8, 0.04)
+			g.lashing(Vector3(-0.6, 0.04, 0), Vector3.RIGHT, 0.022)
+			g.logp(Vector3(0.8, 0.1, 0), Vector3(0.82, -0.12, 0.0), 0.002, 0.002, GEO.C_FIBER, "paint", false, 4, 0.0)
+			g.logp(Vector3(0.82, -0.12, 0), Vector3(0.83, -0.16, 0.0), 0.003, 0.002, Color(0.45, 0.43, 0.4), "paint", false, 4, 0.0)
+		"fish_net":
+			# разложенная сеть: ячейки из лыка и поплавки
+			for i in 7:
+				g.logp(Vector3(-0.3, 0.01, -0.21 + i * 0.07), Vector3(0.3, 0.012, -0.21 + i * 0.07), 0.004, 0.004, GEO.C_FIBER, "paint", false, 4, 0.0)
+			for j in 9:
+				g.logp(Vector3(-0.3 + j * 0.075, 0.01, -0.21), Vector3(-0.3 + j * 0.075, 0.012, 0.21), 0.004, 0.004, GEO.C_FIBER, "paint", false, 4, 0.0)
+			for k in 4:
+				g.logp(Vector3(-0.2 + k * 0.14, 0.015, -0.22), Vector3(-0.2 + k * 0.14, 0.03, -0.22), 0.018, 0.014, GEO.C_LOG, "bark", true, 6, 0.0)
+		"flask":
+			# берестяной туесок: цилиндр с крышкой и лыковой ручкой
+			g.lathe("paint", Vector3.ZERO, [Vector2(0.0, 0.0), Vector2(0.05, 0.0), Vector2(0.056, 0.08), Vector2(0.05, 0.14), Vector2(0.0, 0.14)], Color(0.9, 0.86, 0.76), 14)
+			g.lathe("paint", Vector3(0, 0.14, 0), [Vector2(0.0, 0.0), Vector2(0.054, 0.0), Vector2(0.056, 0.016), Vector2(0.0, 0.02)], Color(0.62, 0.5, 0.34), 14)
+			for k in 3:
+				g.lathe("paint", Vector3(0, 0.03 + k * 0.04, 0), [Vector2(0.052, 0.0), Vector2(0.059, 0.003), Vector2(0.052, 0.006)], Color(0.22, 0.17, 0.12), 14)
+			g.logp(Vector3(-0.05, 0.12, 0), Vector3(0.0, 0.2, 0), 0.004, 0.004, GEO.C_FIBER, "paint", false, 4, 0.0)
+			g.logp(Vector3(0.0, 0.2, 0), Vector3(0.05, 0.12, 0), 0.004, 0.004, GEO.C_FIBER, "paint", false, 4, 0.0)
+		"water_skin":
+			g.lathe("paint", Vector3.ZERO, [Vector2(0.0, 0.0), Vector2(0.07, 0.015), Vector2(0.1, 0.09), Vector2(0.08, 0.17), Vector2(0.035, 0.22), Vector2(0.02, 0.27), Vector2(0.0, 0.27)], Color(0.55, 0.37, 0.22), 14)
+			g.lashing(Vector3(0, 0.25, 0), Vector3.UP, 0.025)
+			g.logp(Vector3(0, 0.26, 0), Vector3(0.0, 0.3, 0), 0.016, 0.01, Color(0.4, 0.28, 0.18), "paint", true, 6, 0.0)
+		# ---------- одежда ----------
+		"hide_cap", "hide_gloves", "fur_mittens":
+			var lc := Color(0.5, 0.35, 0.22) if id != "fur_mittens" else Color(0.5, 0.38, 0.27)
+			if id == "hide_cap":
+				g.lathe("paint", Vector3.ZERO, [Vector2(0.0, 0.0), Vector2(0.11, 0.0), Vector2(0.12, 0.05), Vector2(0.1, 0.11), Vector2(0.05, 0.15), Vector2(0.0, 0.16)], lc, 14)
+				g.lathe("paint", Vector3.ZERO, [Vector2(0.11, 0.0), Vector2(0.135, 0.0), Vector2(0.135, 0.03), Vector2(0.11, 0.03)], lc.darkened(0.2), 14)
+			else:
+				for sx2: float in [-0.065, 0.065]:
+					var fk := "fur" if id == "fur_mittens" else "paint"
+					g.logp(Vector3(sx2, 0.0, 0), Vector3(sx2, 0.1, 0), 0.04, 0.045, lc, fk, true, 10, 0.0)
+					g.stone_like(fk, Vector3(sx2, 0.13, 0), Vector3(0.045, 0.045, 0.035), Basis(), lc)
+					g.stone_like(fk, Vector3(sx2 + (0.036 if sx2 < 0 else -0.036), 0.1, 0.01), Vector3(0.016, 0.03, 0.016), Basis(), lc)
+					g.logp(Vector3(sx2, 0.0, 0), Vector3(sx2, 0.02, 0), 0.047, 0.047, Color(0.62, 0.52, 0.34), "paint", true, 10, 0.0)
+		"bast_shirt", "hide_jacket":
+			var jc := Color(0.7, 0.6, 0.38) if id == "bast_shirt" else Color(0.5, 0.34, 0.2)
+			g.lathe("paint", Vector3.ZERO, [Vector2(0.0, 0.0), Vector2(0.28, 0.0), Vector2(0.25, 0.4), Vector2(0.21, 0.7), Vector2(0.11, 0.78), Vector2(0.0, 0.78)], jc, 14)
+			for sx3: float in [-1.0, 1.0]:
+				g.logp(Vector3(sx3 * 0.2, 0.7, 0), Vector3(sx3 * 0.46, 0.3 if id == "hide_jacket" else 0.45, 0.05), 0.08, 0.065, jc * 0.95, "paint", true, 10, 0.0)
+			g.box("paint", Transform3D(Basis(), Vector3(0, 0.38, 0.235)), Vector3(0.025, 0.7, 0.02), jc.darkened(0.35))
+			if id == "hide_jacket":
+				for yy: float in [0.12, 0.28, 0.44, 0.6]:
+					g.lathe("paint", Vector3(0.0, yy, 0.25), [Vector2(0.0, 0.0), Vector2(0.014, 0.0), Vector2(0.014, 0.01), Vector2(0.0, 0.012)], Color(0.82, 0.74, 0.55), 8)
+			else:
+				for k in 6:
+					g.box("paint", Transform3D(Basis(), Vector3(0, 0.1 + k * 0.12, 0.257)), Vector3(0.3, 0.012, 0.012), jc.lightened(0.18))
+		"hide_pants", "fur_pants":
+			var pc := Color(0.48, 0.33, 0.2) if id == "hide_pants" else Color(0.45, 0.34, 0.24)
+			var pk := "paint" if id == "hide_pants" else "fur"
+			for sx4: float in [-0.1, 0.1]:
+				g.logp(Vector3(sx4, 0.08, 0), Vector3(sx4 * 1.25, 0.62, 0), 0.075, 0.1, pc, pk, true, 10, 0.0)
+			g.logp(Vector3(-0.2, 0.66, 0), Vector3(0.2, 0.66, 0), 0.1, 0.1, pc.darkened(0.15), "paint", true, 10, 0.0)
+			g.lashing(Vector3(0, 0.66, 0.0), Vector3.RIGHT, 0.11)
+		"bast_shoes", "hide_boots":
+			var bc := Color(0.7, 0.58, 0.34) if id == "bast_shoes" else Color(0.42, 0.28, 0.17)
+			for sx5: float in [-0.09, 0.09]:
+				var ht := 0.1 if id == "bast_shoes" else 0.26
+				g.logp(Vector3(sx5, 0.0, -0.02), Vector3(sx5, ht, -0.02), 0.058, 0.05, bc, "paint", true, 10, 0.0)
+				g.logp(Vector3(sx5, 0.035, -0.02), Vector3(sx5, 0.035, 0.15), 0.048, 0.04, bc * 0.9, "paint", true, 10, 0.0)
+				if id == "bast_shoes":
+					for k in 4:
+						g.box("paint", Transform3D(Basis(Vector3.UP, 0.4), Vector3(sx5, 0.02 + k * 0.022, 0.03)), Vector3(0.1, 0.008, 0.012), bc.lightened(0.15))
+				else:
+					g.logp(Vector3(sx5, ht, -0.02), Vector3(sx5, ht + 0.02, -0.02), 0.062, 0.062, Color(0.62, 0.5, 0.34), "paint", true, 10, 0.0)
+		"snowshoes":
+			for sx6: float in [-0.12, 0.12]:
+				# овальная рама из гнутой жерди и плетёная сетка
+				var pts6: Array = []
+				for i in 17:
+					var a6 := TAU * i / 16.0
+					pts6.append(Vector3(sx6 + cos(a6) * 0.09, 0.02, sin(a6) * 0.27 + (0.04 if sin(a6) > 0 else 0.0)))
+				for i in 16:
+					g.logp(pts6[i], pts6[i + 1], 0.012, 0.012, GEO.C_LOG, "bark", false, 5, 0.0)
+				for k in 7:
+					g.logp(Vector3(sx6 - 0.09, 0.02, -0.2 + k * 0.07), Vector3(sx6 + 0.09, 0.02, -0.2 + k * 0.07), 0.004, 0.004, GEO.C_FIBER, "paint", false, 4, 0.0)
+				g.logp(Vector3(sx6, 0.02, -0.27), Vector3(sx6, 0.02, 0.31), 0.006, 0.006, GEO.C_FIBER, "paint", false, 4, 0.0)
+		"skis":
+			for sx7: float in [-0.09, 0.09]:
+				g.box("wood", Transform3D(Basis(), Vector3(sx7, 0.02, 0)), Vector3(0.07, 0.025, 1.4), GEO.C_PLANK)
+				g.box("wood", Transform3D(Basis().rotated(Vector3.RIGHT, 0.5), Vector3(sx7, 0.05, 0.74)), Vector3(0.07, 0.025, 0.16), GEO.C_PLANK)
+				g.box("paint", Transform3D(Basis(), Vector3(sx7, 0.04, 0.0)), Vector3(0.075, 0.012, 0.18), Color(0.34, 0.22, 0.14))
+				g.lashing(Vector3(sx7, 0.045, 0.0), Vector3.RIGHT, 0.04)
+		# ---------- рюкзаки ----------
+		"pack_bark", "pack_hide", "pack_frame":
+			var kc := Color(0.9, 0.86, 0.76) if id == "pack_bark" else Color(0.5, 0.34, 0.2)
+			var kk := "paint"
+			var h7 := 0.4 if id != "pack_frame" else 0.3
+			if id == "pack_frame":
+				# рама из жердей и мешок поверх
+				for sx8: float in [-0.17, 0.17]:
+					g.logp(Vector3(sx8, 0.0, -0.05), Vector3(sx8, 0.62, -0.05), 0.016, 0.014, GEO.C_LOG, "bark", true, 6, 0.03)
+				for yy2: float in [0.05, 0.3, 0.58]:
+					g.logp(Vector3(-0.17, yy2, -0.05), Vector3(0.17, yy2, -0.05), 0.014, 0.014, GEO.C_LOG, "bark", true, 6, 0.0)
+			g.lathe(kk, Vector3(0, 0.02 if id != "pack_frame" else 0.14, 0), [Vector2(0.0, 0.0), Vector2(0.17, 0.0), Vector2(0.2, h7 * 0.5), Vector2(0.17, h7), Vector2(0.0, h7)], kc, 14)
+			g.lathe(kk, Vector3(0, (0.02 if id != "pack_frame" else 0.14) + h7, 0), [Vector2(0.0, 0.0), Vector2(0.17, 0.0), Vector2(0.15, 0.06), Vector2(0.0, 0.09)], kc.darkened(0.12), 14)
+			g.lashing(Vector3(0, h7 * 0.9 + (0.02 if id != "pack_frame" else 0.14), 0), Vector3.UP, 0.172)
+			for sx9: float in [-0.1, 0.1]:
+				g.logp(Vector3(sx9, h7 * 0.8 + 0.02, 0.17), Vector3(sx9, 0.05, 0.14), 0.014, 0.014, GEO.C_FIBER, "paint", false, 5, 0.0)
+		# ---------- лекарства ----------
+		"poultice":
+			g.stone_like("paint", Vector3(0, 0.03, 0), Vector3(0.06, 0.03, 0.05), Basis(), Color(0.34, 0.42, 0.2))
+			g.frond(Vector3(0.01, 0.05, 0), Vector3(1, 0.1, 0.2), Vector3.UP, 0.1, 0.04)
+			g.lashing(Vector3(0, 0.03, 0), Vector3.UP, 0.055)
+		"salve":
+			g.lathe("paint", Vector3.ZERO, [Vector2(0.0, 0.0), Vector2(0.045, 0.0), Vector2(0.05, 0.035), Vector2(0.045, 0.045), Vector2(0.0, 0.045)], C_CLAY_F, 12)
+			g.lathe("paint", Vector3(0, 0.043, 0), [Vector2(0.0, 0.0), Vector2(0.04, 0.0), Vector2(0.0, 0.01)], Color(0.62, 0.52, 0.18), 12)
+		"splint":
+			g.logp(Vector3(-0.3, 0.02, -0.02), Vector3(0.3, 0.02, -0.02), 0.014, 0.012, GEO.C_LOG, "bark", true, 6, 0.0)
+			g.logp(Vector3(-0.3, 0.02, 0.02), Vector3(0.3, 0.02, 0.02), 0.014, 0.012, GEO.C_LOG, "bark", true, 6, 0.0)
+			for k in 3:
+				g.lashing(Vector3(-0.2 + k * 0.2, 0.02, 0), Vector3.RIGHT, 0.028)
+		"herbal_tea", "rosehip_tea":
+			_cup(Vector3.ZERO, 0.045, 0.1, C_WOOD, "wood")
+			g.lathe("paint", Vector3(0, 0.085, 0), [Vector2(0.0, 0.0), Vector2(0.04, 0.0)], Color(0.7, 0.46, 0.14) if id == "herbal_tea" else Color(0.72, 0.22, 0.12), 12)
+			g.logp(Vector3(0.05, 0.03, 0), Vector3(0.075, 0.05, 0), 0.008, 0.008, C_WOOD_D, "wood", true, 6, 0.0)
+		"morse":
+			_cup(Vector3.ZERO, 0.045, 0.1, C_WOOD, "wood")
+			g.lathe("paint", Vector3(0, 0.085, 0), [Vector2(0.0, 0.0), Vector2(0.04, 0.0)], Color(0.6, 0.1, 0.16), 12)
+		# ---------- еда ----------
+		"baked_mushroom":
+			for k in 3:
+				g.lathe("paint", Vector3(-0.05 + k * 0.05, 0.0, (k % 2) * 0.04), [Vector2(0.014, 0), Vector2(0.012, 0.04), Vector2(0.0, 0.04)], Color(0.86, 0.78, 0.6), 8)
+				g.lathe("paint", Vector3(-0.05 + k * 0.05, 0.04, (k % 2) * 0.04), [Vector2(0.0, 0.0), Vector2(0.032, 0.002), Vector2(0.03, 0.014), Vector2(0.0, 0.026)], Color(0.45, 0.28, 0.14), 10)
+		"mushroom_soup":
+			g.lathe("paint", Vector3.ZERO, [Vector2(0.0, 0.0), Vector2(0.05, 0.0), Vector2(0.1, 0.04), Vector2(0.11, 0.065), Vector2(0.1, 0.065), Vector2(0.085, 0.03), Vector2(0.0, 0.012)], C_CLAY_F, 16)
+			g.lathe("paint", Vector3(0, 0.05, 0), [Vector2(0.0, 0.0), Vector2(0.098, 0.0)], Color(0.62, 0.5, 0.32), 16)
+			for k in 4:
+				var a10 := k * 1.6
+				g.stone_like("paint", Vector3(cos(a10) * 0.05, 0.055, sin(a10) * 0.05), Vector3(0.02, 0.01, 0.017), Basis(), Color(0.4, 0.26, 0.14))
+		"smoked_meat", "smoked_fish":
+			if id == "smoked_meat":
+				for k in 3:
+					g.box("paint", Transform3D(Basis(Vector3.UP, k * 0.35), Vector3(k * 0.04, 0.012 + k * 0.014, k * 0.02)), Vector3(0.22, 0.022, 0.06), Color(0.32, 0.16, 0.1))
+			else:
+				g.logp(Vector3(-0.18, 0.04, 0), Vector3(-0.02, 0.045, 0), 0.02, 0.04, Color(0.5, 0.34, 0.16), "paint", true, 10, 0.02)
+				g.logp(Vector3(-0.02, 0.045, 0), Vector3(0.15, 0.04, 0), 0.04, 0.012, Color(0.5, 0.34, 0.16), "paint", true, 10, 0.02)
+				g.tri("paint", Vector3(0.14, 0.04, 0), Vector3(0.22, 0.08, 0), Vector3(0.22, 0.0, 0), Color(0.4, 0.27, 0.12))
+				g.tri("paint", Vector3(0.14, 0.04, 0), Vector3(0.22, 0.0, 0), Vector3(0.22, 0.08, 0), Color(0.4, 0.27, 0.12))
 		_:
 			g.stone_like("paint", Vector3(0, 0.04, 0), Vector3(0.06, 0.04, 0.06), Basis(), Color(0.5, 0.42, 0.3))
 

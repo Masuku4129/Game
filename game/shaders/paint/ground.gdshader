@@ -163,7 +163,7 @@ void fragment() {
 	float ze = (s - 0.5) * 0.26 + (big - 0.5) * 0.16;
 	float kb = smoothstep(0.35, 0.65, zw.x + ze);
 	float kg = smoothstep(0.35, 0.65, zw.y + ze);
-	float kr = smoothstep(0.35, 0.65, zw.z + ze);
+	float swd = clamp(zw.z, 0.0, 1.0);   // реальная глубина трясины (main.swamp_depth_at / 1.45): цвет совпадает с опасностью
 	float kw = smoothstep(0.35, 0.65, zw.w + ze);
 	// гарь: обугленная земля, пепел лишь слегка высветляет её (раньше — контрастные чёрно-белые пятна)
 	vec3 ash = mix(lin(vec3(0.10, 0.09, 0.08)), lin(vec3(0.19, 0.18, 0.16)), smoothstep(0.25, 0.85, big * 0.7 + s * 0.3));
@@ -179,12 +179,25 @@ void fragment() {
 	bog = mix(bog, lin(vec3(0.08, 0.13, 0.10)), smoothstep(0.64, 0.78, big + bog_macro * 0.25) * 0.7);
 	// irregular, shallow standing-water pockets, edged by dark saturated peat
 	float bog_water_mask = smoothstep(0.5, 0.7, vnoise(wp.xz * 0.16 + vec2(29.0, 4.0))) * (1.0 - bog_moss * 0.7);
-	float bog_water = bog_water_mask * kg * (0.25 + wet * 0.75);
+	float bog_water = bog_water_mask * kg * (0.25 + wet * 0.75) * (1.0 - smoothstep(0.08, 0.2, swd));
 	bog = mix(bog, lin(vec3(0.10, 0.19, 0.20)), bog_water * 0.9);
+	// кочки: плотные моховые бугры там, где болото держит; топкий торф темнеет; «окна» — открытая чёрная вода
+	float safe_k = 1.0 - smoothstep(0.08, 0.2, swd);
+	float hum = smoothstep(0.52, 0.72, vnoise(wp.xz * 0.9 + vec2(3.0, 8.0)) * 0.7 + vnoise(wp.xz * 2.3) * 0.3);
+	bog = mix(bog, lin(vec3(0.50, 0.57, 0.24)) * (0.9 + fine * 0.2), hum * safe_k * 0.85);
+	bog = mix(bog, lin(vec3(0.17, 0.12, 0.07)), smoothstep(0.15, 0.4, swd) * 0.75);
+	float bog_win = smoothstep(0.42, 0.56, swd + (bog_macro - 0.5) * 0.14);
+	bog = mix(bog, lin(vec3(0.045, 0.095, 0.085)), bog_win * 0.96);
+	// пузыри газа поднимаются в топи и лопаются кольцами
+	vec2 bq = wp.xz * 1.15;
+	vec2 bcell = floor(bq);
+	vec2 bfr = fract(bq) - 0.5;
+	float bph = fract(TIME * 0.35 + h21(bcell));
+	float bon = step(0.7, h21(bcell + 7.7)) * smoothstep(0.3, 0.5, swd);
+	float bring = smoothstep(0.045, 0.0, abs(length(bfr) - bph * 0.42)) * (1.0 - bph) * bon;
+	bog = mix(bog, lin(vec3(0.62, 0.72, 0.6)), bring * 0.8);
+	bog_water = max(bog_water, bog_win);
 	c = mix(c, bog, kg);
-	vec3 kur = lin(vec3(0.31, 0.30, 0.27)) * (0.85 + fine * 0.2);
-	kur = mix(kur, lin(vec3(0.38, 0.38, 0.32)), smoothstep(0.55, 0.9, s) * 0.35);
-	c = mix(c, kur, kr * 0.85);
 	c = mix(c, lin(litter) * (0.8 + fine * 0.3), kw * 0.6);
 	// дно и берег: песок с округлыми камешками (только у воды)
 	float sh = smoothstep(water_y + 0.5, water_y - 0.1, wp.y);

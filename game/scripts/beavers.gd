@@ -81,6 +81,7 @@ void fragment() {
 var main: Node3D
 var colonies: Array = []
 var strip_mat: ShaderMaterial
+var strip_nodes: Array = []   # полосы воды у плотин: main.set_flood поднимает их вместе с гладью
 var mud_mat: ShaderMaterial
 var stick_mesh: CylinderMesh
 var stick_mat: ShaderMaterial
@@ -330,7 +331,8 @@ func _make_strip(c: Dictionary) -> void:
 	m.surface_set_material(0, strip_mat)
 	var mi := MeshInstance3D.new()
 	mi.mesh = m
-	mi.position.y = main.WATER_Y
+	mi.position.y = main.WATER_Y + main.flood_h
+	strip_nodes.append(mi)
 	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	var bb := m.get_aabb()
 	mi.custom_aabb = AABB(bb.position - Vector3(0, 1.5, 0), bb.size + Vector3(0, 3.0, 0))

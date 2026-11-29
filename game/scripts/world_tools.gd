@@ -22,6 +22,8 @@ const WOOD := Color(0.9, 0.76, 0.52)
 # что даёт куст ножом и руками
 const FIBRE_KINDS := ["willow", "alder", "bush", "rose", "ernik", "cherry", "fireweed"]
 const BERRY_KINDS := ["raspberry", "currant", "bilberry", "lingon", "cranberry", "cloudberry"]
+const HERB_KINDS := ["daisy", "bells", "angelica", "horsetail"]   # тысячелистник и лекарственные травы
+const RESIN_KINDS := ["spruce", "fir", "pine", "cedar", "larch"]   # хвойные: живица
 
 var main: Node3D
 var items: Array = []        # {"id", "node", "pos"} — копья, лопаты, брёвна на земле
@@ -460,10 +462,13 @@ func _hit_zone(a: Node3D, p0: Vector3, p1: Vector3, extra: float) -> Array:
 	var hd: float = a.heading
 	var fwd := Vector3(sin(hd), 0, cos(hd))
 	var base: Vector3 = a.position
-	var c := base + Vector3(0, H * 0.66, 0)
+	# лежащий зверь (отдых/сон/засада): корпус ниже, но капсула остаётся высокой и толстой —
+	# иначе выстрел «в центр» стоящего силуэта проходил выше лёжки (баг COMBAT_TEST: «мимо на 24 м»)
+	var lie: float = clampf(float(a.get("_lie_k")) if a.get("_lie_k") != null else 0.0, 0.0, 1.0)
+	var c := base + Vector3(0, H * lerpf(0.66, 0.56, lie), 0)
 	var ba := c - fwd * L * 0.42
 	var bb := c + fwd * L * 0.42
-	var rad := maxf(H * 0.27, 0.09) + extra
+	var rad := maxf(H * lerpf(0.3, 0.38, lie), 0.1) + extra
 	var cp := _closest_seg_seg(p0, p1, ba, bb)
 	var hp: Vector3 = cp[0]
 	var on_body := (cp[0] as Vector3).distance_to(cp[1]) < rad
@@ -556,7 +561,7 @@ func stab(p: Vector3, tip: Vector3, yaw: float) -> void:
 	var fwd := Vector3(sin(yaw), 0, cos(yaw))
 	var from := tip - fwd * 0.9
 	for a: Node3D in main.animals.near(p, 4.0, 10.0):
-		if a.dead:
+		if a.dead or not a.visible:
 			continue
 		var z: Array = _hit_zone(a, from, tip + fwd * 0.15, 0.08)
 		if not z.is_empty():
@@ -624,7 +629,14 @@ func _process(delta: float) -> void:
 		else:
 			a.tire = maxf(a.tire, float(w[1]))
 
+## Полёт шагами не длиннее ~1/90 с: траектория не зависит от частоты кадров и совпадает
+## с предсказанием дуги прицела (combat._simulate), а быстрая стрела не «перешагивает» зверя.
 func _fly(delta: float) -> void:
+	var n := clampi(ceili(delta / 0.0112), 1, 12)
+	for _s in n:
+		_fly_step(delta / n)
+
+func _fly_step(delta: float) -> void:
 	for i in range(flying.size() - 1, -1, -1):
 		var fl: Dictionary = flying[i]
 		var p0: Vector3 = fl["pos"]
@@ -642,7 +654,7 @@ func _fly(delta: float) -> void:
 		# звери
 		if main.animals != null:
 			for a: Node3D in main.animals.near(t1, 5.0, 10.0):
-				if a.dead:
+				if a.dead or not a.visible:   # спящий в берлоге медведь невидим — и неуязвим для стрел
 					continue
 				var z: Array = _hit_zone(a, t0, t1, 0.0)
 				if not z.is_empty():
@@ -749,11 +761,19 @@ func knife_target(p: Vector3) -> Dictionary:
 			return {"label": "Срезать жердь", "pos": tree_pos(t), "type": "young", "rec": t}
 		if kind_of(t) == "birch" and _spot_left("t%d" % int(t[4]), 2) > 0:
 			return {"label": "Снять бересту", "pos": tree_pos(t), "type": "bark", "key": "t%d" % int(t[4])}
+		if kind_of(t) in RESIN_KINDS and _spot_left("r%d" % int(t[4]), 2) > 0:
+			return {"label": "Собрать смолу", "pos": tree_pos(t), "type": "resin", "key": "r%d" % int(t[4])}
 	# --- core: мох ножом с замшелых камней, пней и валежин ---
 	var ms := _res_near(p, 1.8, MOSS_KINDS)
 	if not ms.is_empty() and _spot_left(_key(ms[0]), 3) > 0:
 		return {"label": "Срезать мох", "pos": ms[0], "type": "moss", "key": _key(ms[0])}
 	# --- /core ---
+	var hs := _res_near(p, 1.5, HERB_KINDS)
+	if not hs.is_empty() and _spot_left(_key(hs[0]), 3) > 0:
+		return {"label": "Собрать травы", "pos": hs[0], "type": "herb", "key": _key(hs[0])}
+	var cs := _res_near(p, 1.6, ["cones"])
+	if not cs.is_empty() and _spot_left(_key(cs[0]), 3) > 0:
+		return {"label": "Собрать шишки", "pos": cs[0], "type": "cones", "key": _key(cs[0])}
 	var fs := _res_near(p, 1.5, FIBRE_KINDS)
 	if not fs.is_empty() and _spot_left(_key(fs[0]), 3) > 0:
 		var lbl := "Нарезать лыко" if fs[1] in ["willow", "alder", "fireweed"] else "Нарезать прутья"
@@ -768,6 +788,12 @@ func hand_target(p: Vector3) -> Dictionary:
 	var bs := _res_near(p, 1.4, BERRY_KINDS)
 	if not bs.is_empty() and _spot_left(_key(bs[0]), 3) > 0:
 		return {"label": "Собрать ягоды", "pos": bs[0], "type": "berry", "key": _key(bs[0])}
+	var hs := _res_near(p, 1.4, HERB_KINDS)
+	if not hs.is_empty() and _spot_left(_key(hs[0]), 3) > 0:
+		return {"label": "Собрать травы", "pos": hs[0], "type": "herb", "key": _key(hs[0])}
+	var cs := _res_near(p, 1.5, ["cones"])
+	if not cs.is_empty() and _spot_left(_key(cs[0]), 3) > 0:
+		return {"label": "Собрать шишки", "pos": cs[0], "type": "cones", "key": _key(cs[0])}
 	var fs := _res_near(p, 1.4, ["willow", "alder"])
 	if not fs.is_empty() and _spot_left(_key(fs[0]), 3) > 0:
 		return {"label": "Надрать лыка", "pos": fs[0], "type": "fibre", "kind": fs[1], "key": _key(fs[0])}
@@ -786,6 +812,10 @@ func water_target(p: Vector3) -> Dictionary:
 	if float(main.weather.ice) > 0.5:
 		return {}
 	var depth := wl - gy
+	var inv: Dictionary = main.inv
+	if (int(inv.get("fish_net", 0)) > 0 or (int(inv.get("fishing_rod", 0)) > 0 and main.get("fishing") == null)) and main.near_water(p) and main.river_dist(p.x, p.z) < 26.0 and depth < 0.7:
+		var net: bool = int(inv.get("fish_net", 0)) > 0
+		return {"label": "Закинуть сеть" if net else "Удить рыбу", "pos": p, "type": "fish", "gear": "net" if net else "rod"}
 	if depth > 0.08 and depth < 0.7 and main.river_dist(p.x, p.z) < 26.0:
 		return {"label": "Ловить рыбу руками", "pos": p, "type": "fish"}
 	if depth <= 0.08 and depth > -0.9 and main.near_water(p) and main.river_dist(p.x, p.z) < 24.0:
@@ -817,6 +847,18 @@ func harvest(r: Dictionary, knife: bool) -> void:
 			_spend(r["key"], 2)
 			_give("bark", 1)
 			_snd("cut", r["pos"], -4.0, 0.8)
+		"resin":
+			_spend(r["key"], 2)
+			_give("resin", 1)
+			_snd("cut", r["pos"], -6.0, 0.6)
+		"herb":
+			_spend(r["key"], 3)
+			_give("yarrow", 2 if knife else 1)
+			_snd("cut", r["pos"], -10.0, 1.6)
+		"cones":
+			_spend(r["key"], 3)
+			_give("cedar_nut", 2)
+			_snd("thud", r["pos"], -12.0, 1.8)
 		"young":
 			var rec: Array = r["rec"]
 			if (rec[2] as Transform3D).origin.y > -100.0:
@@ -832,9 +874,12 @@ func harvest(r: Dictionary, knife: bool) -> void:
 					_give("branch", 1)
 			elif kind == "fireweed":
 				_give("fiber", 1)
+				_give("ivan", 1)
 			else:
 				_give("fiber", 1)
 				_give("twig", 1)
+				if kind == "rose" and rng.randf() < 0.75:
+					_give("rosehip", 1)
 			_snd("cut", r["pos"], -4.0)
 		# --- core: мох, глина, рыба ---
 		"moss":
@@ -847,9 +892,15 @@ func harvest(r: Dictionary, knife: bool) -> void:
 			_snd("thud", r["pos"], -12.0, 1.4)
 		"fish":
 			var fs: Variant = main.animals.get("fish") if main.animals != null else null
-			var ok: bool = fs != null and bool(fs.catch_at(r["pos"], 0.12))
-			if ok:
-				_give("fish_raw", 1)
+			var gear := String(r.get("gear", ""))
+			var base := 0.12 if gear == "" else (0.3 if gear == "rod" else 0.22)
+			var tries := 1 if gear != "net" else 3
+			var got := 0
+			for i in tries:
+				if fs != null and bool(fs.catch_at(r["pos"], base)):
+					got += 1
+			if got > 0:
+				_give("fish_raw", got)
 			else:
 				main._say("Рыба ушла")
 		# --- /core ---

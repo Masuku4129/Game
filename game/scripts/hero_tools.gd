@@ -75,6 +75,9 @@ var curl_r: Array = []        # [кость, ось, угол]
 var curl_l: Array = []
 var mod: GripMod
 var hidden := false           # прятать вещь в руке (короб снят)
+const TORCH_BURN := 300.0     # сколько секунд горит один факел в руке
+var torch_left := 0.0         # сколько ещё горит зажжённый факел (сохраняется)
+var torch_flame: MeshInstance3D
 # вид перехода «достать/убрать»: вещь, откуда, куда, время
 var tr_id := ""
 var tr_from := ""
@@ -140,6 +143,31 @@ func setup(h: Node3D, s: Skeleton3D) -> void:
 		mi.visible = false
 		pelvis_att.add_child(mi)
 		nodes[id] = mi
+	# Факел: жердь с горящей головкой; пока held == "torch", головка горит (_torch_step)
+	var torch_mi := MeshInstance3D.new()
+	torch_mi.mesh = TM.torch()
+	torch_mi.visible = false
+	hand_att.add_child(torch_mi)
+	nodes["torch"] = torch_mi
+	torch_flame = MeshInstance3D.new()
+	var fsph := SphereMesh.new()
+	fsph.radius = 0.055
+	fsph.height = 0.2
+	fsph.radial_segments = 10
+	fsph.rings = 5
+	var fmat := StandardMaterial3D.new()
+	fmat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	fmat.albedo_color = Color(1.0, 0.62, 0.18, 0.88)
+	fmat.emission_enabled = true
+	fmat.emission = Color(1.0, 0.5, 0.12)
+	fmat.emission_energy_multiplier = 2.2
+	fmat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	fsph.material = fmat
+	torch_flame.mesh = fsph
+	torch_flame.position = Vector3(0.004, 0.47, 0)
+	torch_flame.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	torch_flame.visible = false
+	torch_mi.add_child(torch_flame)
 	# Винтовка появляется в правой руке при выборе в инвентаре.
 	var rifle_mi := MeshInstance3D.new()
 	rifle_mi.mesh = TM.rifle()
@@ -832,12 +860,41 @@ func _face(p: Vector3) -> void:
 		act_data["yaw"] = atan2(d.x, d.z)
 
 ## Шаг действий (из hero._process).
+## Горит ли факел в руке (для света и значка).
+func torch_lit() -> bool:
+	return held == "torch" and torch_left > 0.0 and not hidden
+
+## Факел в руке горит TORCH_BURN секунд; догорел — вещь списывается, следующий зажигается сам.
+func _torch_step(delta: float) -> void:
+	var on := held == "torch" and not hidden
+	if torch_flame != null:
+		torch_flame.visible = on and torch_left > 0.0
+		if torch_flame.visible:
+			var t := Time.get_ticks_msec() * 0.001
+			var k := 1.0 + 0.16 * sin(t * 17.0) + 0.1 * sin(t * 29.0 + 1.0)
+			torch_flame.scale = Vector3(k * 0.95, k * 1.12, k * 0.95)
+	if held != "torch" or hero.main == null:
+		return
+	if torch_left <= 0.0:
+		torch_left = TORCH_BURN
+	if hidden:
+		return
+	var rain: float = float(hero.main.weather.precip) if hero.main.weather != null else 0.0
+	torch_left -= delta * (1.0 + (rain * 1.5 if float(hero.main.weather.temp) > 0.5 else 0.0))
+	if torch_left <= 0.0:
+		torch_left = 0.0
+		hero.main.inventory.remove_item("torch", 1)
+		hero.main._say("Факел догорел")
+		if _inv("torch") > 0 and held == "":
+			draw("torch")
+
 func process(delta: float) -> void:
 	if hero.main == null:
 		return
 	hidden = hero.state == "pack"
 	tr_t += delta
 	sync()
+	_torch_step(delta)
 	if bundle != null:
 		bundle.step(delta, rope_anchor())
 	if act == "":

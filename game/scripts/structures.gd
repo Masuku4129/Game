@@ -12,6 +12,7 @@ extends Node3D
 
 const IT = preload("res://scripts/items.gd")
 const GEO = preload("res://scripts/build_geo.gd")
+const GEO_CAMP = preload("res://scripts/build_geo_camp.gd")
 
 ## Что можно построить. cost — сразу при постановке; у избы — вносится на стройку.
 const DEFS := {
@@ -23,11 +24,22 @@ const DEFS := {
 	"cache": {"name": "Схрон", "cost": {"branch": 4, "spruce_twigs": 6, "pebble": 6}, "desc": "Яма под жердями, лапником и камнями. Хранилище 30 кг; звери почти не разоряют, не гниёт.", "cap": 30.0},
 	"chop_block": {"name": "Колода", "cost": {"firewood": 2, "plank": 1}, "desc": "Чурбак и доска на чурках: верстак под небом. Утварь ножом, доски топором."},
 	"cabin": {"name": "Изба", "cost": {}, "need": {"log": 24, "moss": 10, "clay": 8, "plank": 10, "pebble": 12}, "work": 3.0, "desc": "Сруб в обло с печью. Припасы вносят на стройку, затем «Строить».", "cap": 20.0},
+	# --- хозяйство: work — часов работы после постановки (достраивается, пока герой «работает» рядом),
+	# repair — чем чинят, decay — износ за игровой час ---
+	"drying_rack": {"name": "Вешало", "cost": {"branch": 4, "fiber": 2}, "work": 1.0, "decay": 0.003, "repair": {"fiber": 1, "branch": 1}, "desc": "Козлы с перекладиной: вялит мясо и рыбу, сушит шкуры. В дождь сохнет вдвое дольше."},
+	"smokehouse": {"name": "Коптильня", "cost": {"branch": 6, "bark": 4, "clay": 2, "plank": 3}, "work": 3.0, "decay": 0.002, "repair": {"bark": 2, "branch": 1}, "desc": "Будка над топкой: коптит мясо и рыбу, держит дым. Топить дровами."},
+	"clay_oven": {"name": "Глиняная печь", "cost": {"clay": 8, "pebble": 8, "firewood": 2}, "work": 3.0, "decay": 0.0006, "repair": {"clay": 2}, "desc": "Очаг-купол: жарит и варит, греет в 4 м, не боится дождя, жжёт дрова вдвое экономнее."},
+	"cellar": {"name": "Погреб", "cost": {"plank": 4, "branch": 4, "moss": 4, "pebble": 4}, "work": 4.0, "decay": 0.0006, "repair": {"moss": 2}, "cap": 80.0, "desc": "Земляной люк под дёрном. Хранилище 80 кг; звери не разоряют."},
+	"fence": {"name": "Изгородь", "cost": {"branch": 6, "fiber": 3}, "work": 0.5, "decay": 0.0015, "repair": {"branch": 1, "fiber": 1}, "desc": "Жердевое звено 3 м: огораживает лагерь, в проход не пролезть."},
+	"well": {"name": "Колодец", "cost": {"log": 4, "plank": 2, "pebble": 12, "rope": 1}, "work": 4.0, "decay": 0.0008, "repair": {"plank": 1}, "desc": "Сруб с журавлём. Копают только у воды: утоляет жажду и наполняет кувшины."},
+	"snare": {"name": "Силок", "cost": {"fiber": 3, "branch": 1, "twig": 2}, "decay": 0.01, "repair": {"fiber": 2}, "desc": "Петля на тропе: пока вас нет, ловит зайца или птицу. Проверять раз в день."},
 	}
 ## Чертежи: у здания несколько наборов припасов (какой ресурс есть — из того и строим).
 const VARIANTS := {}
 
-const ORDER := ["campfire", "leanto", "tree_shelter", "snow_shelter", "cache", "chop_block", "cabin"]
+const ORDER := ["campfire", "leanto", "tree_shelter", "snow_shelter", "cache", "chop_block", "cabin", "drying_rack", "smokehouse", "clay_oven", "cellar", "fence", "well", "snare"]
+## Типы с огнём: те же поля fuel/lit/cook, что у костра.
+const FIRE_TYPES := ["campfire", "clay_oven", "smokehouse"]
 
 var main: Node3D
 var geo
@@ -41,7 +53,7 @@ var _t := 0.0
 var _roof_snow_material: StandardMaterial3D
 
 func _ready() -> void:
-	geo = GEO.new(main.pv)
+	geo = GEO_CAMP.new(main.pv)
 	for m in geo.weather_mats():
 		if not main.pv.fade_list.has(m):
 			main.pv.fade_list.append(m)
@@ -77,16 +89,24 @@ func has_shovel() -> bool:
 		return bool(main.hero.has_tool("shovel"))
 	return int(main.inv.get("shovel", 0)) > 0
 
+## Сколько можно потратить на стройку и готовку (без надетого и лежащего в руке).
 func count(id: String) -> int:
+	if main.inventory != null:
+		return main.inventory.available(id)
 	return int(main.inv.get(id, 0))
 
-func take(id: String, n: int) -> void:
+## Забрать n штук из короба. false — столько нет, ничего не списано.
+func take(id: String, n: int) -> bool:
+	if n <= 0:
+		return true
 	if main.inventory != null:
-		main.inventory.remove_item(id, mini(n, count(id)))
-		return
+		return main.inventory.remove_item(id, n)
+	if int(main.inv.get(id, 0)) < n:
+		return false
 	main.inv[id] = count(id) - n
 	if int(main.inv[id]) <= 0:
 		main.inv.erase(id)
+	return true
 
 func give(id: String, n: int) -> void:
 	if main.inventory != null:
@@ -111,7 +131,7 @@ func station_near(st: String) -> bool:
 		var d := Vector2(hp.x - (s["pos"] as Vector3).x, hp.z - (s["pos"] as Vector3).z).length()
 		match st:
 			"fire":
-				if s["type"] == "campfire" and bool(s["lit"]) and d < 3.0:
+				if s["type"] in ["campfire", "clay_oven"] and bool(s["lit"]) and d < 3.0:
 					return true
 			"stove":
 				if s["type"] == "cabin" and bool(s.get("stove_lit", false)) and d < 4.0:
@@ -160,6 +180,20 @@ static func footprint(type: String) -> Array:
 			return [Vector3(0, 0, 0.85)]
 		"chop_block":
 			return [Vector3(0, 0, 0.4), Vector3(-0.45, 0.75, 0.35), Vector3(0.45, 0.75, 0.35)]
+		"drying_rack":
+			return [Vector3(-0.8, 0, 0.45), Vector3(0, 0, 0.5), Vector3(0.8, 0, 0.45)]
+		"smokehouse":
+			return [Vector3(0, 0, 1.0), Vector3(0, 0.9, 0.5)]
+		"clay_oven":
+			return [Vector3(0, 0, 0.85), Vector3(0, 0.95, 0.5)]
+		"cellar":
+			return [Vector3(0, 0, 1.0), Vector3(0, 0.9, 0.5)]
+		"fence":
+			return [Vector3(-1.2, 0, 0.3), Vector3(-0.4, 0, 0.3), Vector3(0.4, 0, 0.3), Vector3(1.2, 0, 0.3)]
+		"well":
+			return [Vector3(0, 0, 0.95), Vector3(1.0, 0, 0.3)]
+		"snare":
+			return [Vector3(0, 0, 0.5)]
 		"cabin":
 			var a := _rect(GEO.CW * 0.5 + 0.55, GEO.CD * 0.5 + 0.55, 0.0)
 			a.append(Vector3(0, GEO.CD * 0.5 + 0.75, 0.6))
@@ -211,8 +245,15 @@ func place(type: String, pos: Vector3, yaw: float, extra: Dictionary = {}) -> Di
 		s["furn"] = []
 		s["stove_fuel"] = 0.0
 		s["stove_lit"] = false
+	if d.has("work") and type != "cabin" and not bool(main.get("creative_mode")):
+		s["bprog"] = 0.0   # достраивается: 0..1, ключ пропадает, когда готово
+	if type == "snare":
+		s["set"] = true
+		s["caught"] = false
+		s["t_set"] = 0.0
 	list.append(s)
-	_clear_area(world_circles(type, pos, yaw), type != "snow_shelter")
+	s["clear"] = world_circles(type, pos, yaw)
+	_clear_area(s["clear"], type != "snow_shelter")
 	_rebuild(s)
 	_register(s)
 	return s
@@ -223,18 +264,8 @@ func _rebuild(s: Dictionary) -> void:
 		(s["node"] as Node3D).queue_free()
 	var n: Node3D
 	match String(s["type"]):
-		"campfire":
-			n = geo.campfire()
-		"leanto":
-			n = geo.lean_to()
-		"tree_shelter":
-			n = geo.tree_shelter()
-		"snow_shelter":
-			n = geo.snow_shelter()
-		"cache":
-			n = geo.cache()
-		"chop_block":
-			n = geo.chop_block()
+		"campfire", "leanto", "tree_shelter", "snow_shelter", "cache", "chop_block", "drying_rack", "smokehouse", "clay_oven", "cellar", "fence", "well", "snare":
+			n = make_node(String(s["type"]))
 		"cabin":
 			n = Node3D.new()
 			var gh := _cabin_gh(s)
@@ -264,6 +295,37 @@ func _rebuild(s: Dictionary) -> void:
 	_refresh(s)
 	if String(s["type"]) == "cabin" and String(s["stage"]) == "done" and cabin_ctl != null:
 		cabin_ctl.furnish(s)
+
+## Модель постройки (для постановки, призрака и значка).
+func make_node(type: String) -> Node3D:
+	match type:
+		"campfire":
+			return geo.campfire()
+		"leanto":
+			return geo.lean_to()
+		"tree_shelter":
+			return geo.tree_shelter()
+		"snow_shelter":
+			return geo.snow_shelter()
+		"cache":
+			return geo.cache()
+		"chop_block":
+			return geo.chop_block()
+		"drying_rack":
+			return geo.drying_rack()
+		"smokehouse":
+			return geo.smokehouse()
+		"clay_oven":
+			return geo.clay_oven()
+		"cellar":
+			return geo.cellar()
+		"fence":
+			return geo.fence()
+		"well":
+			return geo.well()
+		"snare":
+			return geo.snare()
+	return Node3D.new()
 
 ## Высоты земли под камнями избы (местные).
 func _cabin_gh(s: Dictionary) -> Array:
@@ -347,6 +409,21 @@ func _register(s: Dictionary) -> void:
 			_add_seat(s, Vector3(0, 0.42, -0.1), 0.0)
 		"cache":
 			_add_block(s, Vector3.ZERO, 0.6)
+		"drying_rack":
+			_add_block(s, Vector3(-0.85, 0, 0), 0.16)
+			_add_block(s, Vector3(0.85, 0, 0), 0.16)
+		"smokehouse":
+			for k in 8:
+				var a2 := TAU * k / 8.0
+				_add_block(s, Vector3(sin(a2) * 0.58, 0, cos(a2) * 0.58), 0.3)
+		"clay_oven":
+			_add_block(s, Vector3.ZERO, 0.72)
+		"fence":
+			for k in 7:
+				_add_block(s, Vector3(-1.35 + k * 0.45, 0, 0), 0.12)
+		"well":
+			_add_block(s, Vector3.ZERO, 0.72)
+			_add_block(s, Vector3(0.95, 0, 0), 0.12)
 		"chop_block":
 			_add_block(s, Vector3.ZERO, 0.32)
 			_add_seat(s, Vector3(0, 0.36, 0.75), PI)
@@ -457,6 +534,8 @@ func cleared(x: float, z: float) -> bool:
 
 func remove(s: Dictionary) -> void:
 	_unregister(s)
+	for c: Variant in s.get("clear", []):
+		_clear.erase(c)
 	if s.get("node") != null:
 		(s["node"] as Node3D).queue_free()
 	list.erase(s)
@@ -481,12 +560,19 @@ func _step(dh: float, dt: float) -> void:
 	_raid_step(dh)  # core
 	for s: Dictionary in list.duplicate():
 		var type: String = s["type"]
-		if type == "campfire" or (type == "cabin" and String(s.get("stage", "")) == "done"):
+		if type in FIRE_TYPES or (type == "cabin" and String(s.get("stage", "")) == "done"):
 			_burn(s, dh)
 			_cook_step(s, dh)
 		if type == "cabin":
 			_build_step(s, dh)
 			cabin_ctl.rack_step(s, dh)
+		elif type == "drying_rack":
+			# в дождь вешало сохнет вдвое дольше
+			cabin_ctl.rack_step(s, dh * (0.5 if float(w.precip) > 0.3 else 1.0))
+		elif type == "snare":
+			_snare_step(s, dh)
+		if s.has("bprog"):
+			_work_step(s, dh)
 		var d: Dictionary = DEFS[type]
 		if d.has("decay"):
 			var rate: float = d["decay"]
@@ -508,22 +594,36 @@ func _step(dh: float, dt: float) -> void:
 		if dt > 0.0:
 			_animate(s, dt)
 
+## Ключи топлива и огня: у костра, печи-очага и коптильни — fuel/lit, у печи в избе — stove_*.
+func _fk(s: Dictionary) -> String:
+	return "stove_fuel" if s["type"] == "cabin" else "fuel"
+
+func _lk(s: Dictionary) -> String:
+	return "stove_lit" if s["type"] == "cabin" else "lit"
+
 func _burn(s: Dictionary, dh: float) -> void:
-	var key_f := "fuel" if s["type"] == "campfire" else "stove_fuel"
-	var key_l := "lit" if s["type"] == "campfire" else "stove_lit"
+	var key_f := _fk(s)
+	var key_l := _lk(s)
 	if not bool(s[key_l]):
 		return
 	var rain: float = main.weather.precip if float(main.weather.temp) > 0.5 else 0.0
-	var rate := 1.0 + (rain * 1.5 if s["type"] == "campfire" else 0.0)
+	var rate := 1.0
+	match String(s["type"]):
+		"campfire":
+			rate = 1.0 + rain * 1.5
+		"clay_oven":
+			rate = 0.5
+		"smokehouse":
+			rate = 0.8
 	s[key_f] = maxf(0.0, float(s[key_f]) - dh * rate)
 	if float(s[key_f]) <= 0.0:
 		s[key_l] = false
-		main._say("Костёр прогорел" if s["type"] == "campfire" else "Печь остыла")
+		main._say({"cabin": "Печь остыла", "campfire": "Костёр прогорел", "clay_oven": "Печь остыла", "smokehouse": "Коптильня остыла"}.get(String(s["type"]), "Огонь погас"))
 		_refresh(s)
 
 ## Сила огня 0..1.
 func power(s: Dictionary) -> float:
-	if s["type"] == "campfire":
+	if s["type"] in FIRE_TYPES:
 		return clampf(float(s["fuel"]) / 1.5, 0.15, 1.0) if bool(s["lit"]) else 0.0
 	return clampf(float(s["stove_fuel"]) / 1.5, 0.2, 1.0) if bool(s.get("stove_lit", false)) else 0.0
 
@@ -535,7 +635,7 @@ func _animate(s: Dictionary, _dt: float) -> void:
 	var t := Time.get_ticks_msec() * 0.001
 	var pw := power(s)
 	var night: float = 1.0 - float(main.day_factor) * 0.7
-	if s["type"] == "campfire":
+	if s["type"] in FIRE_TYPES:
 		var lt: OmniLight3D = n.get_node_or_null("light")
 		if lt != null:
 			lt.light_energy = pw * (1.4 + 0.35 * sin(t * 13.0) + 0.25 * sin(t * 7.3)) * night
@@ -585,6 +685,44 @@ func _refresh(s: Dictionary) -> void:
 	var n: Node3D = s.get("node")
 	if n == null:
 		return
+	# достраивается: каркас растёт по высоте вместе с работой
+	if s.has("bprog"):
+		n.scale = Vector3(1.0, lerpf(0.28, 1.0, clampf(float(s["bprog"]), 0.0, 1.0)), 1.0)
+	else:
+		n.scale = Vector3.ONE
+	match String(s["type"]):
+		"clay_oven", "smokehouse":
+			var lit2: bool = s["lit"]
+			var fl: Node3D = n.get_node_or_null("flames")
+			if fl != null:
+				fl.visible = lit2
+				fl.scale = Vector3.ONE * lerpf(0.55, 1.0, power(s))
+			var lg: Node3D = n.get_node_or_null("light")
+			if lg != null:
+				lg.visible = lit2
+			var sm2 := n.get_node_or_null("smoke") as GPUParticles3D
+			if sm2 != null:
+				sm2.emitting = lit2
+			(geo.mats["flame"] as ShaderMaterial).set_shader_parameter("power", maxf(power(s), 0.3))
+			return
+		"drying_rack":
+			var rk: Dictionary = s.get("rack", {})
+			var inn := String(rk.get("in", ""))
+			var lm: Node3D = n.get_node_or_null("load_meat")
+			var lf: Node3D = n.get_node_or_null("load_fish")
+			var lh: Node3D = n.get_node_or_null("load_hide")
+			if lm != null:
+				lm.visible = inn in ["meat_raw", "meat_cooked"]
+			if lf != null:
+				lf.visible = inn in ["fish_raw", "fish_cooked"]
+			if lh != null:
+				lh.visible = inn in ["hide", "fur"]
+			return
+		"snare":
+			var cg: Node3D = n.get_node_or_null("caught")
+			if cg != null:
+				cg.visible = bool(s.get("caught", false))
+			return
 	if s["type"] == "campfire":
 		var lit: bool = s["lit"]
 		var fuel: float = s["fuel"]
@@ -826,7 +964,7 @@ const FUEL := {"firewood": 1.5, "twig": 0.4, "bark": 0.2, "branch": 0.8}
 const FUEL_MAX := 6.0
 
 func add_fuel(s: Dictionary) -> void:
-	var key := "fuel" if s["type"] == "campfire" else "stove_fuel"
+	var key := _fk(s)
 	for id: String in ["firewood", "branch", "twig", "bark"]:
 		if count(id) > 0 and float(s[key]) < FUEL_MAX - 0.1:
 			take(id, 1)
@@ -837,13 +975,13 @@ func add_fuel(s: Dictionary) -> void:
 	main._say("Нечего подбросить: нужны дрова или хворост")
 
 func light(s: Dictionary) -> void:
-	var key_f := "fuel" if s["type"] == "campfire" else "stove_fuel"
-	var key_l := "lit" if s["type"] == "campfire" else "stove_lit"
+	var key_f := _fk(s)
+	var key_l := _lk(s)
 	if float(s[key_f]) <= 0.0:
 		add_fuel(s)
 		if float(s[key_f]) <= 0.0:
 			return
-	if float(main.weather.precip) > 0.6 and float(main.weather.temp) > 0.5 and s["type"] == "campfire":
+	if float(main.weather.precip) > 0.6 and float(main.weather.temp) > 0.5 and s["type"] in ["campfire", "smokehouse"]:
 		main._say("Ливень — не разжечь")
 		return
 	# растопка: береста или хворост
@@ -859,18 +997,15 @@ func light(s: Dictionary) -> void:
 	_refresh(s)
 
 func put_out(s: Dictionary) -> void:
-	if s["type"] == "campfire":
-		s["lit"] = false
-	else:
-		s["stove_lit"] = false
+	s[_lk(s)] = false
 	_refresh(s)
 
 ## Рецепты, которые можно готовить на огне: [выход, вход].
-func fire_recipes() -> Array:
+func fire_recipes(station: String = "fire") -> Array:
 	var out: Array = []
 	for id: String in IT.DEF:
 		var d: Dictionary = IT.DEF[id]
-		if String(d.get("station", "")) == "fire" and d.has("craft"):
+		if String(d.get("station", "")) == station and d.has("craft"):
 			var c: Dictionary = d["craft"]
 			if c.size() == 1:
 				out.append([id, c.keys()[0]])
@@ -884,6 +1019,8 @@ func start_cook(s: Dictionary, out_id: String, in_id: String) -> void:
 		return
 	take(in_id, 1)
 	var need := 0.6 if in_id != "hide" else 2.0
+	if s["type"] == "smokehouse":
+		need = 2.0   # копчение долгое
 	s["cook"] = {"in": in_id, "out": out_id, "t": 0.0, "need": need, "done": false}
 	# запах жарева привлекает хищников (API команды охоты, если есть)
 	if main.animals != null and main.animals.has_method("add_scent"):
@@ -1051,7 +1188,8 @@ func to_store(s: Dictionary, id: String, n: int) -> void:
 	for i in n:
 		if count(id) <= 0 or store_weight(s) + IT.weight_of(id) > store_cap(s) + 0.001:
 			break
-		take(id, 1)
+		if not take(id, 1):
+			break
 		st[id] = int(st.get(id, 0)) + 1
 		moved += 1
 	if moved == 0 and count(id) > 0:
@@ -1112,9 +1250,10 @@ func warm_bonus() -> float:
 	var b := 0.0
 	var hp: Vector3 = main.hero.position
 	for s: Dictionary in list:
-		if s["type"] == "campfire" and bool(s["lit"]):
+		if s["type"] in ["campfire", "clay_oven", "smokehouse"] and bool(s["lit"]):
 			var d := Vector2(hp.x - s["pos"].x, hp.z - s["pos"].z).length()
-			b = maxf(b, 0.32 * power(s) * (1.0 - smoothstep(1.0, 4.5, d)))
+			var k := 0.32 if s["type"] != "smokehouse" else 0.15
+			b = maxf(b, k * power(s) * (1.0 - smoothstep(1.0, 4.5, d)))
 	for type: String in ["leanto", "tree_shelter", "snow_shelter"]:
 		if _hero_in(type, type == "snow_shelter"):
 			b += float(DEFS[type]["warm"])
@@ -1199,6 +1338,12 @@ func nearest(max_d: float) -> Dictionary:
 				d = Vector2(lp.x, lp.z - 1.8).length() - 1.6
 			"campfire":
 				d = Vector2(lp.x, lp.z).length() - 0.7
+			"fence":
+				d = Vector2(maxf(absf(lp.x) - 1.5, 0.0), lp.z).length() - 0.3
+			"drying_rack":
+				d = Vector2(maxf(absf(lp.x) - 1.0, 0.0), lp.z).length() - 0.5
+			"snare", "clay_oven", "smokehouse", "well", "cellar":
+				d = Vector2(lp.x, lp.z).length() - 0.9
 			_:
 				d = Vector2(lp.x, lp.z).length() - 1.5
 		if d < bd:
@@ -1215,8 +1360,38 @@ func actions() -> Array:
 	if cabin_ctl.inside:
 		return cabin_ctl.actions()
 	var s := nearest(1.6)
+	if not s.is_empty() and s.has("bprog"):
+		out.append(["Работать: готово %d%%" % int(float(s["bprog"]) * 100.0), work_hour.bind(s)])
+		out.append(["Разобрать (вернётся половина)", dismantle.bind(s)])
+		return out
 	if not s.is_empty():
 		match String(s["type"]):
+			"clay_oven", "smokehouse":
+				var ckk: Dictionary = s["cook"]
+				if not ckk.is_empty() and bool(ckk["done"]):
+					out.append(["Снять: " + IT.name_of(String(ckk["out"])).to_lower(), take_cooked.bind(s)])
+				if bool(s["lit"]):
+					out.append(["Готовить" if s["type"] == "clay_oven" else "Коптить", func(): ui.open_cook(s)])
+					out.append(["Подбросить дров", add_fuel.bind(s)])
+				else:
+					out.append(["Затопить", light.bind(s)])
+					if float(s["fuel"]) < FUEL_MAX - 0.5:
+						out.append(["Положить дрова", add_fuel.bind(s)])
+			"drying_rack":
+				out.append(["Вешало", func(): ui.open_rack(s)])
+			"cellar":
+				out.append(["Погреб", func(): ui.open_store(s)])
+			"well":
+				out.append(["Напиться из колодца", main.drink])
+			"snare":
+				if bool(s.get("caught", false)):
+					out.append(["Забрать добычу", snare_take.bind(s)])
+				elif not bool(s.get("set", false)):
+					out.append(["Взвести силок (лыко 1)", snare_set.bind(s)])
+				else:
+					out.append(["Силок взведён: " + dur_text(s), func(): main._say("Силок взведён, вернитесь позже")])
+			"fence":
+				pass
 			"campfire":
 				var ck: Dictionary = s["cook"]
 				if not ck.is_empty() and bool(ck["done"]):
@@ -1252,6 +1427,16 @@ func actions() -> Array:
 					"done":
 						if _near_door(s):
 							out.append(["Войти", func(): cabin_ctl.enter(s)])
+	if not s.is_empty() and String(s["type"]) != "cabin":
+		# ремонт и разбор всегда в конце списка; кнопок не больше пяти
+		var extra: Array = []
+		var rc := repair_cost(String(s["type"]))
+		if not rc.is_empty() and float(s["dur"]) < 0.7 and String(s["type"]) != "snow_shelter" and not (String(s["type"]) in ["leanto", "tree_shelter"]):
+			extra.append(["Починить (%s)" % _cost_text(rc), func(): _repair(s)])
+		extra.append(["Разобрать (вернётся половина)", dismantle.bind(s)])
+		while out.size() + extra.size() > 5 and not out.is_empty():
+			out.pop_back()
+		out.append_array(extra)
 	# --- core: доски из бревна топором где угодно (у колоды — тоже) ---
 	if (s.is_empty() or String(s["type"]) != "chop_block") and _has_axe() and hero.state == "walk" and (_logs_here().size() > 0 or _held_log()):
 		out.append(["Тесать доски (бревно → 2)", hew_planks])
@@ -1374,13 +1559,144 @@ func _enter_snow(s: Dictionary) -> void:
 	hero.vel = Vector3.ZERO
 	main._say("В пещере тихо и тепло")
 
+## Чем чинят постройку: DEFS.repair или лапник (шалаши).
+func repair_cost(type: String) -> Dictionary:
+	var d: Dictionary = DEFS.get(type, {})
+	if d.has("repair"):
+		return d["repair"]
+	if type in ["leanto", "tree_shelter"]:
+		return {"spruce_twigs": 2}
+	return {}
+
+func _cost_text(c: Dictionary) -> String:
+	var parts := PackedStringArray()
+	for id: String in c:
+		parts.append("%s %d" % [IT.name_of(id).to_lower(), int(c[id])])
+	return ", ".join(parts)
+
 func _repair(s: Dictionary) -> void:
-	if count("spruce_twigs") < 2:
-		main._say("Нужно 2 лапника")
+	var rc := repair_cost(String(s["type"]))
+	if rc.is_empty():
 		return
-	take("spruce_twigs", 2)
+	if not can_pay(rc):
+		main._say("Для ремонта нужно: " + _cost_text(rc))
+		return
+	pay(rc)
 	s["dur"] = 1.0
 	main._say("Починил")
+
+## Разобрать постройку: возвращается половина затрат (округляя вниз), вещи из хранилища ложатся в короб,
+## а то, что не влезло, — на землю.
+func dismantle(s: Dictionary) -> void:
+	if not list.has(s) or String(s["type"]) == "cabin":
+		return
+	var d: Dictionary = DEFS[String(s["type"])]
+	var back: Dictionary = {}
+	for id: String in d.get("cost", {}):
+		var n := int(int(d["cost"][id]) / 2.0)
+		if n > 0:
+			back[id] = n
+	# что лежало на огне и сушиле — тоже возвращается
+	var ck: Dictionary = s.get("cook", {})
+	if not ck.is_empty():
+		back[String(ck["in"])] = int(back.get(String(ck["in"]), 0)) + 1
+	var rk: Dictionary = s.get("rack", {})
+	if not rk.is_empty():
+		back[String(rk["in"])] = int(back.get(String(rk["in"]), 0)) + 1
+	for id: String in s.get("store", {}):
+		back[id] = int(back.get(id, 0)) + int(s["store"][id])
+	var hunt = main.get("hunt")
+	var pos: Vector3 = s["pos"]
+	var dropped := 0
+	for id: String in back:
+		for i in int(back[id]):
+			if can_carry(id):
+				give(id, 1)
+			elif hunt != null and hunt.has_method("drop_item"):
+				hunt.drop_item(id, pos + Vector3(randf_range(-0.6, 0.6), 0, randf_range(-0.6, 0.6)))
+				dropped += 1
+	var nm := String(d["name"]).to_lower()
+	remove(s)
+	main._say("Разобрано: %s%s" % [nm, " (часть осталась на земле)" if dropped > 0 else ""])
+
+## Достраивание: час работы — время идёт, силы и еда тратятся.
+func work_hour(s: Dictionary) -> void:
+	if not s.has("bprog"):
+		return
+	var h := 0.5
+	main.weather.fast_forward(h)
+	advance(h)
+	if not bool(main.get("creative_mode")):
+		main.stamina = maxf(0.0, float(main.stamina) - 0.06)
+		main.hunger = maxf(0.0, float(main.hunger) - 0.01)
+		main.thirst = maxf(0.0, float(main.thirst) - 0.012)
+	if ui != null:
+		ui.fade_night()
+
+## Прогресс стройки: идёт, пока герой в 10 м (как у избы).
+func _work_step(s: Dictionary, dh: float) -> void:
+	var hp: Vector3 = main.hero.position
+	if Vector2(hp.x - s["pos"].x, hp.z - s["pos"].z).length() > 10.0 and dh < 0.2:
+		return
+	var work := float(DEFS[String(s["type"])].get("work", 1.0))
+	var was := int(float(s["bprog"]) * 8.0)
+	s["bprog"] = minf(1.0, float(s["bprog"]) + dh / work)
+	if float(s["bprog"]) >= 1.0 or creative_done(s):
+		s.erase("bprog")
+		main._say("Готово: %s" % String(DEFS[String(s["type"])]["name"]).to_lower())
+		_refresh(s)
+	elif int(float(s["bprog"]) * 8.0) != was:
+		_refresh(s)
+
+func creative_done(_s: Dictionary) -> bool:
+	return main != null and bool(main.get("creative_mode"))
+
+## Силок: взведённый, раз в игровой час может поймать, если героя нет рядом.
+func _snare_step(s: Dictionary, dh: float) -> void:
+	if not bool(s.get("set", false)) or bool(s.get("caught", false)):
+		return
+	var hp: Vector3 = main.hero.position
+	if Vector2(hp.x - s["pos"].x, hp.z - s["pos"].z).length() < 12.0 and dh < 0.2:
+		return
+	s["t_set"] = float(s.get("t_set", 0.0)) + dh
+	if float(s["t_set"]) < 1.0:
+		return
+	s["t_set"] = float(s["t_set"]) - 1.0
+	var h: float = main.t_hours
+	# зверь ходит в сумерки и на рассвете чаще
+	var p := 0.07 + (0.06 if (h < 8.0 or h > 17.0) else 0.0)
+	if float(main.weather.precip) > 0.5:
+		p *= 0.5
+	if randf() < p:
+		s["caught"] = true
+		s["set"] = false
+		_refresh(s)
+		main._say("Силок сработал")
+
+func snare_take(s: Dictionary) -> void:
+	if not bool(s.get("caught", false)):
+		return
+	if not can_carry("carcass_small"):
+		main._say("Короб полон")
+		return
+	give("carcass_small", 1)
+	s["caught"] = false
+	s["set"] = false
+	s["dur"] = maxf(0.05, float(s["dur"]) - 0.15)
+	_refresh(s)
+	main._say("В силке был заяц")
+
+func snare_set(s: Dictionary) -> void:
+	if bool(s.get("set", false)):
+		return
+	if count("fiber") < 1:
+		main._say("Нужно лыко")
+		return
+	take("fiber", 1)
+	s["set"] = true
+	s["t_set"] = 0.0
+	_refresh(s)
+	main._say("Силок взведён")
 
 ## Прочность в процентах для подписи.
 func dur_text(s: Dictionary) -> String:
@@ -1572,7 +1888,7 @@ func _run_test() -> void:
 # ======================================================================
 # --- core: сохранение (save.gd, раздел «camp»): постройки, хранилища, огонь и готовка,
 # стройка и изба (стадия, внесённое, мебель, печь, сушило), прочность ---
-const _SKEEP := ["store", "dur", "fuel", "lit", "cook", "stage", "have", "prog", "furn", "stove_fuel", "stove_lit", "rack", "roof_snow", "snow_piles"]
+const _SKEEP := ["store", "dur", "fuel", "lit", "cook", "stage", "have", "prog", "furn", "stove_fuel", "stove_lit", "rack", "roof_snow", "snow_piles", "bprog", "set", "caught", "t_set"]
 
 func to_save() -> Dictionary:
 	var SV = preload("res://scripts/save.gd")
@@ -1594,13 +1910,15 @@ func from_save(d: Dictionary) -> void:
 		if not DEFS.has(type):
 			continue
 		var s := place(type, SV.dec(e["pos"]), float(e["yaw"]))
+		if not e.has("bprog"):
+			s.erase("bprog")   # сохранено готовым
 		for k: String in _SKEEP:
 			if e.has(k):
 				s[k] = SV.dec(e[k])
 		s["store"] = SV.int_dict(s.get("store", {}))
 		if s.has("have"):
 			s["have"] = SV.int_dict(s["have"])
-		for k2: String in ["dur", "fuel", "prog", "stove_fuel"]:
+		for k2: String in ["dur", "fuel", "prog", "stove_fuel", "bprog", "t_set"]:
 			if s.has(k2):
 				s[k2] = float(s[k2])
 		var ck: Dictionary = s.get("cook", {})

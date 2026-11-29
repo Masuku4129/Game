@@ -233,6 +233,20 @@ func _process(delta: float) -> void:
 		crouch_btn.queue_redraw()
 	# --- /combat ---
 
+## Значки состояний (промок, мёрзнете, кровотечение…): [[текст, цвет]] — рисуются под сообщением.
+var chips: Array = []
+func set_chips(c: Array) -> void:
+	if c.size() == chips.size():
+		var same := true
+		for i in c.size():
+			if c[i][0] != chips[i][0]:
+				same = false
+				break
+		if same:
+			return
+	chips = c
+	queue_redraw()
+
 func set_state(v: Array, text: String, inf: String) -> void:
 	vals = v
 	clock = text
@@ -261,11 +275,30 @@ func _draw() -> void:
 			c = c.lerp(UI.DANGER, 0.5 + 0.5 * sin(Time.get_ticks_msec() * 0.008))
 		draw_rect(Rect2(br.position, Vector2(br.size.x * v, br.size.y)), c)
 		draw_rect(br, UI.BORDER, false, 1.5)
+	var info_h := 40.0
 	if info != "":
-		var w := minf(f.get_string_size(info, HORIZONTAL_ALIGNMENT_LEFT, -1, 22).x + 36.0, 900.0)
-		var ir := Rect2(18, pr.end.y + 10, w, 40)
+		# длинная подсказка переносится на вторую строку, а не обрезается
+		var tsz := f.get_multiline_string_size(info, HORIZONTAL_ALIGNMENT_LEFT, 860, 22)
+		var w := minf(tsz.x + 36.0, 900.0)
+		info_h = maxf(40.0, tsz.y + 16.0)
+		var ir := Rect2(18, pr.end.y + 10, w, info_h)
 		_plate(ir)
-		draw_string(f, Vector2(36, ir.position.y + 28), info, HORIZONTAL_ALIGNMENT_LEFT, 860, 22, INK)
+		draw_multiline_string(f, Vector2(36, ir.position.y + 28), info, HORIZONTAL_ALIGNMENT_LEFT, 860, 22, -1, INK)
+	if not chips.is_empty():
+		var cy := pr.end.y + (info_h + 18.0 if info != "" else 10.0)
+		var cx := 18.0
+		for ch: Array in chips:
+			var tw := f.get_string_size(String(ch[0]), HORIZONTAL_ALIGNMENT_LEFT, -1, 19).x + 26.0
+			if cx + tw > size.x * 0.62:
+				cx = 18.0
+				cy += 34.0
+			var rr := Rect2(cx, cy, tw, 30)
+			draw_rect(Rect2(rr.position + Vector2(2, 3), rr.size), Color(0, 0, 0, 0.25))
+			draw_rect(rr, UI.PANEL)
+			draw_rect(Rect2(rr.position, Vector2(7, rr.size.y)), ch[1])
+			draw_rect(rr, UI.BORDER, false, 1.5)
+			draw_string(f, Vector2(cx + 15, cy + 22), String(ch[0]), HORIZONTAL_ALIGNMENT_LEFT, -1, 19, INK)
+			cx += tw + 8.0
 	if clock != "":
 		var cw := f.get_string_size(clock, HORIZONTAL_ALIGNMENT_LEFT, -1, 24).x + 40.0
 		var cr := Rect2(size.x - cw - 20.0, 16, cw, 44)

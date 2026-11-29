@@ -387,9 +387,11 @@ func think() -> void:
 		sense *= 1.4
 	var hero_alive: bool = main.health > 0.0
 	# смена шубки: заяц белеет, белка сереет
-	if kind in ["hare", "squirrel"] and not far:
+	# (зимняя шерсть есть и у лося, рыси, косули, волка: гуще и светлее; в ряд все не перестраиваются —
+	# 25 % за тик, чтобы смена сезона не давала скачка кадра)
+	if kind in ["hare", "squirrel", "moose", "lynx", "roe", "wolf"] and not far:
 		var wint: bool = w.season_index() == 1 or float(w.snow) > 0.4
-		if wint != winter_skin:
+		if wint != winter_skin and (kind in ["hare", "squirrel"] or rng.randf() < 0.25):
 			_build(wint)
 	# спячка медведя: зимой его нет
 	if kind == "bear" and w.season_index() == 1:
@@ -1522,7 +1524,10 @@ func _animate_model(delta: float) -> void:
 	elif speed > 0.08:
 		_gallop_mode = false
 		want_a = SK.find_anim(ap, ["Walk"])
-		sc = clampf(speed / walk, 0.45, 1.4)
+		# темп клипа = скорость тела / естественная скорость опоры клипа (замер animal_quat_stride_probe),
+		# иначе лапы «скользят»: у косули клип идёт ~0.6 м/с, а зверь — 1.3 м/с
+		var cv: float = float((SK.ANIMALS[kind] as Dictionary).get("walk_v", walk)) * scale_k if SK.has(kind) else walk
+		sc = clampf(speed / maxf(cv, 0.05), 0.45, 2.6 if SK.has(kind) else 1.4)
 	elif state in ["graze", "feed", "drink", "eat"]:
 		want_a = SK.find_anim(ap, ["Eating"])
 	elif state in ["rest", "sleep", "ambush"]:

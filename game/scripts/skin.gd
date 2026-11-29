@@ -3,15 +3,15 @@ extends RefCounted
 ## сглаживание граней и выбор анимаций.
 
 const ANIMALS := {
-	"roe": {"path": "res://models/animals/Deer.gltf", "scale": 0.27,
+	"roe": {"walk_v": 0.6, "path": "res://models/animals/Deer.gltf", "scale": 0.27,
 		"cols": {"Main": Color(0.56, 0.36, 0.2), "Main_Light": Color(0.86, 0.8, 0.7), "Main_Dark": Color(0.3, 0.2, 0.13), "Hooves": Color(0.12, 0.1, 0.08)},
 		"winter": {"Main": Color(0.45, 0.38, 0.32)}},
-	"deer": {"path": "res://models/animals/Stag.gltf", "scale": 0.46,
+	"deer": {"walk_v": 1.05, "path": "res://models/animals/Stag.gltf", "scale": 0.46,
 		"cols": {}, "winter": {}},
-	"wolf": {"path": "res://models/animals/Wolf.gltf", "scale": 0.34,
+	"wolf": {"walk_v": 0.55, "path": "res://models/animals/Wolf.gltf", "scale": 0.34,
 		"cols": {"Main": Color(0.47, 0.44, 0.4), "Main_Light": Color(0.76, 0.72, 0.66)},
 		"winter": {"Main": Color(0.56, 0.54, 0.5)}},
-	"fox": {"path": "res://models/animals/Fox.gltf", "scale": 0.2,
+	"fox": {"walk_v": 0.32, "path": "res://models/animals/Fox.gltf", "scale": 0.2,
 		"cols": {"Main": Color(0.8, 0.4, 0.15), "Main_Light": Color(0.92, 0.88, 0.82), "Black": Color(0.12, 0.09, 0.07)},
 		"winter": {}},
 }

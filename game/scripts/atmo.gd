@@ -11,6 +11,7 @@ var mist_layers: Array = []
 var leaves: GPUParticles3D
 var splash: GPUParticles3D
 var drips: GPUParticles3D
+var shed: GPUParticles3D   # снег, осыпающийся с ветвей на ветру и в оттепель
 var _splash_mat: StandardMaterial3D
 var _leaf_img: Image
 var _leaf_tex: ImageTexture
@@ -33,6 +34,7 @@ func _ready() -> void:
 	leaves = _make_leaves()
 	splash = _make_splash()
 	drips = _make_drips()
+	shed = _make_shed()
 
 # ---------- туман ----------
 
@@ -343,6 +345,53 @@ func _make_drips() -> GPUParticles3D:
 	add_child(p)
 	return p
 
+func _make_shed() -> GPUParticles3D:
+	var p := GPUParticles3D.new()
+	var pm := ParticleProcessMaterial.new()
+	pm.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_BOX
+	pm.emission_box_extents = Vector3(10, 1.5, 10)
+	pm.direction = Vector3(0, -1, 0)
+	pm.spread = 14.0
+	pm.initial_velocity_min = 0.3
+	pm.initial_velocity_max = 1.6
+	pm.gravity = Vector3(0.4, -5.5, 0.2)
+	pm.scale_min = 0.5
+	pm.scale_max = 1.6
+	pm.damping_min = 0.4
+	pm.damping_max = 1.4
+	p.process_material = pm
+	var sm := SphereMesh.new()
+	sm.radius = 0.06
+	sm.height = 0.12
+	sm.radial_segments = 5
+	sm.rings = 3
+	var m := StandardMaterial3D.new()
+	m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	m.albedo_color = Color(0.93, 0.95, 1.0, 0.85)
+	m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	sm.material = m
+	p.draw_pass_1 = sm
+	p.amount = 90
+	p.lifetime = 2.2
+	p.randomness = 0.6
+	p.local_coords = false
+	p.emitting = false
+	p.visibility_aabb = AABB(Vector3(-14, -12, -14), Vector3(28, 16, 28))
+	p.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(p)
+	return p
+
+func _update_shed(hp: Vector3) -> void:
+	# осыпание: снег лежит на кронах (snow > 0.3), в лесу, и сдувается порывом или подтаивает
+	var fd: float = main.forest_density(hp.x, hp.z)
+	var crowns := smoothstep(0.3, 0.7, fd) * smoothstep(0.25, 0.65, float(weather.snow)) * (1.0 - float(weather.leaf_drop) * 0.0)
+	var shake := clampf(float(weather.gust) * 1.1 + float(weather.wind) * 0.25, 0.0, 1.0)
+	var thaw := smoothstep(-4.0, 1.0, float(weather.temp)) * (1.0 - smoothstep(1.0, 5.0, float(weather.temp)))
+	var k := crowns * clampf(shake * 0.8 + thaw * 0.7, 0.0, 1.0)
+	shed.emitting = k > 0.08
+	shed.amount_ratio = clampf(k, 0.0, 1.0)
+	shed.global_position = Vector3(hp.x, hp.y + 6.0, hp.z)
+
 func _update_rain_fx(c: Vector3, dt: float) -> void:
 	var warm: bool = float(weather.temp) >= 0.5
 	var amt := clampf(float(weather.precip) * 1.15, 0.0, 1.0) if warm else 0.0
@@ -364,6 +413,7 @@ func _update_rain_fx(c: Vector3, dt: float) -> void:
 	drips.emitting = dk > 0.05
 	drips.amount_ratio = clampf(dk * (0.5 + amt * 0.5), 0.0, 1.0)
 	drips.global_position = Vector3(hp.x, hp.y + 5.0, hp.z)
+	_update_shed(hp)
 
 func update(c: Vector3) -> void:
 	var dt := get_process_delta_time()

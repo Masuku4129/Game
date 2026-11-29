@@ -185,7 +185,7 @@ class Card extends Button:
 		# цена: до 3 строк — в столбик, больше — в 2 колонки мелким шрифтом
 		var n := lines.size()
 		if n > 0:
-			var cols := 1 if n <= 3 else 2
+			var cols := 1 if (n <= 2 or (n == 3 and note == "")) else 2
 			var rows := ceili(float(n) / cols)
 			var gap := 8.0 * k
 			var cw := (w - gap * (cols - 1)) / cols
@@ -579,7 +579,7 @@ func _update_cards() -> void:
 				lines.append(["%s %d/%d" % [IT.name_of(id), have, int(cost[id])], have >= int(cost[id]) or k == "cabin"])
 			if k == "snow_shelter":
 				lines.append(["лопата", camp.has_shovel()])
-			card.note = "вносят на стройку" if k == "cabin" else ""
+			card.note = "вносят на стройку" if k == "cabin" else ("работа %s ч" % str(d["work"]).replace(".", ",") if d.has("work") else "")
 			card.picked = camp.build.kind == k
 		card.lines = lines
 		card.queue_redraw()
@@ -782,7 +782,7 @@ func _fill(box: VBoxContainer, rows: Array) -> void:
 func open_store(s: Dictionary) -> void:
 	_store = s
 	var fn := func() -> Dictionary:
-		var l: Array = [["Короб: %.1f / %d кг" % [main.inventory.weight() if main.inventory != null else 0.0, 15]]]
+		var l: Array = [["Короб: %.1f / %d кг" % [main.inventory.weight() if main.inventory != null else 0.0, int(main.inventory.capacity()) if main.inventory != null else 15]]]
 		for id: String in _sorted(main.inv):
 			l.append(["%s  ×%d   →" % [IT.name_of(id), int(main.inv[id])], true, func(): camp.to_store(s, id, 999 if _move_all else 1)])
 		var r: Array = [["Хранилище: %.1f / %d кг" % [camp.store_weight(s), int(camp.store_cap(s))]]]
@@ -809,12 +809,13 @@ func open_cook(s: Dictionary) -> void:
 			var k: float = camp.cook_k(s)
 			rows.append(["На огне: %s — %d%%" % [IT.name_of(String(ck["in"])), int(k * 100.0)]])
 			rows.append([("Снять: " + IT.name_of(String(ck["out"]))) if bool(ck["done"]) else "Снять недожаренное", true, func(): camp.take_cooked(s)])
-		for r: Array in camp.fire_recipes():
+		for r: Array in camp.fire_recipes("smoke" if s["type"] == "smokehouse" else "fire"):
 			var n: int = camp.count(String(r[1]))
 			rows.append(["%s → %s   (есть %d)" % [IT.name_of(String(r[1])), IT.name_of(String(r[0])), n], n > 0 and ck.is_empty(), func(): camp.start_cook(s, r[0], r[1])])
 		rows.append(["Подбросить дров (дрова %d, хворост %d)" % [camp.count("firewood"), camp.count("twig")], true, func(): camp.add_fuel(s)])
-		var fuel_key := "fuel" if s["type"] == "campfire" else "stove_fuel"
-		return {"title": "Готовка" if s["type"] == "campfire" else "Печь", "info": "огонь ещё на %.1f ч" % float(s[fuel_key]), "rows": rows})
+		var fuel_key := "fuel" if s["type"] in camp.FIRE_TYPES else "stove_fuel"
+		var ttl: String = {"campfire": "Готовка", "clay_oven": "Печь-очаг", "smokehouse": "Коптильня"}.get(String(s["type"]), "Печь")
+		return {"title": ttl, "info": "огонь ещё на %.1f ч" % float(s[fuel_key]), "rows": rows})
 
 func open_stove(s: Dictionary) -> void:
 	_open(func() -> Dictionary:

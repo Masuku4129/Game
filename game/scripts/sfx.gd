@@ -20,6 +20,7 @@ var _bird_t := 4.0
 var _howl_t := 60.0
 var _bush_t := 0.0
 var _drip_t := 1.0
+var _bog_t := 2.0
 var drip_s: Array = []
 
 func _ogg(n: String, loop: bool = false) -> AudioStream:
@@ -62,6 +63,11 @@ func _ready() -> void:
 	synth["thunk"] = _knock(0.3, 120.0, 0.25, 22)
 	synth["cut"] = _scrape()
 	synth["whoosh"] = _whoosh()
+	synth["icecrack"] = _icecrack()
+	synth["squelch"] = _squelch()
+	synth["pole"] = _pole()
+	for i in 3:
+		synth["bubble%d" % i] = _bubble(60 + i)
 	for i in 6:
 		var p := AudioStreamPlayer3D.new()
 		p.unit_size = 10.0
@@ -189,6 +195,79 @@ func _splash() -> AudioStreamWAV:
 		var drip := sin(TAU * (900.0 + 600.0 * exp(-t * 20.0)) * t) * exp(-t * 25.0) * 0.25
 		var v := lp * exp(-t * 14.0) * 0.9 + hp * exp(-t * 9.0) * 0.35 + drip
 		b.encode_s16(i * 2, int(clampf(v, -1.0, 1.0) * 26000.0))
+	return _wav(b, rate)
+
+## Лёд трещит: быстрый звенящий «пинг» вниз по тону и россыпь сухих щелчков.
+func _icecrack() -> AudioStreamWAV:
+	var rate := 22050
+	var n := int(0.9 * rate)
+	var b := PackedByteArray()
+	b.resize(n * 2)
+	var r := RandomNumberGenerator.new()
+	r.seed = 31
+	var ph := 0.0
+	var click := 0.0
+	for i in n:
+		var t := float(i) / rate
+		var f := 220.0 + 2600.0 * exp(-t * 9.0)
+		ph += TAU * f / rate
+		if r.randf() < 0.004 * exp(-t * 3.0):
+			click = r.randf_range(0.5, 1.0)
+		click *= 0.93
+		var v := sin(ph) * exp(-t * 6.5) * 0.45 + sin(ph * 1.51) * exp(-t * 9.0) * 0.2 + click * r.randf_range(-1.0, 1.0) * 0.6
+		b.encode_s16(i * 2, int(clampf(v, -1.0, 1.0) * 26000.0))
+	return _wav(b, rate)
+
+## Пузырь газа в топи: короткое «блуп» с поднимающимся тоном.
+func _bubble(seed_v: int) -> AudioStreamWAV:
+	var rate := 22050
+	var n := int(0.28 * rate)
+	var b := PackedByteArray()
+	b.resize(n * 2)
+	var r := RandomNumberGenerator.new()
+	r.seed = seed_v
+	var ph := 0.0
+	var f0 := r.randf_range(160.0, 320.0)
+	for i in n:
+		var t := float(i) / rate
+		ph += TAU * (f0 + 900.0 * t) / rate
+		var v := sin(ph) * exp(-t * 17.0) * 0.55 + r.randf_range(-1.0, 1.0) * exp(-t * 60.0) * 0.12
+		b.encode_s16(i * 2, int(clampf(v, -1.0, 1.0) * 24000.0))
+	return _wav(b, rate)
+
+## Чавканье торфа под ногой: низкий шум с проседанием.
+func _squelch() -> AudioStreamWAV:
+	var rate := 22050
+	var n := int(0.45 * rate)
+	var b := PackedByteArray()
+	b.resize(n * 2)
+	var r := RandomNumberGenerator.new()
+	r.seed = 77
+	var lp := 0.0
+	for i in n:
+		var t := float(i) / rate
+		var nz := r.randf_range(-1.0, 1.0)
+		lp += (nz - lp) * (0.08 + 0.1 * exp(-t * 6.0))
+		var v := lp * (sin(t * TAU * 11.0) * 0.5 + 0.7) * exp(-t * 6.0) * 1.8 + sin(TAU * (90.0 - 40.0 * t) * t) * exp(-t * 10.0) * 0.3
+		b.encode_s16(i * 2, int(clampf(v, -1.0, 1.0) * 26000.0))
+	return _wav(b, rate)
+
+## Шест о дно и плеск воды о брёвна плота.
+func _pole() -> AudioStreamWAV:
+	var rate := 22050
+	var n := int(0.6 * rate)
+	var b := PackedByteArray()
+	b.resize(n * 2)
+	var r := RandomNumberGenerator.new()
+	r.seed = 52
+	var lp := 0.0
+	for i in n:
+		var t := float(i) / rate
+		var nz := r.randf_range(-1.0, 1.0)
+		lp += (nz - lp) * 0.2
+		var thump := sin(TAU * 130.0 * t) * exp(-t * 22.0) * 0.6
+		var wash := lp * (smoothstep(0.05, 0.2, t)) * exp(-t * 5.0) * 0.5
+		b.encode_s16(i * 2, int(clampf(thump + wash, -1.0, 1.0) * 26000.0))
 	return _wav(b, rate)
 
 ## Грызёт: короткие сухие поскрёбывания.
@@ -394,6 +473,9 @@ func step(swimming: bool, strength: float) -> void:
 		return
 	var w = main.weather
 	var hp: Vector3 = main.hero.position
+	if float(main.hero.swamp_depth) > 0.3 and not main.hero.on_raft:
+		_play(synth["squelch"], -13.0 + float(main.hero.swamp_depth) * 3.0, rng.randf_range(0.85, 1.15))
+		return
 	var kind := "grass"
 	var pitch := 1.0
 	var db := STEP_DB
@@ -492,6 +574,16 @@ func _process(delta: float) -> void:
 		river3d.volume_db = lerpf(river3d.volume_db, 0.0, minf(1.0, delta))
 	else:
 		river3d.volume_db = lerpf(river3d.volume_db, -60.0, minf(1.0, delta))
+	# топь: пузыри газа вокруг и чавканье, когда вязнешь (чем глубже, тем чаще)
+	_bog_t -= delta
+	if _bog_t <= 0.0:
+		var bd2: float = hero.swamp_depth
+		_bog_t = rng.randf_range(1.2, 3.5) / maxf(0.3, bd2 * 2.0 + 0.3)
+		if bd2 > 0.25:
+			var a2 := rng.randf() * TAU
+			_play3d(synth["bubble%d" % (rng.randi() % 3)], hp + Vector3(cos(a2) * rng.randf_range(1.0, 5.0), 0.1, sin(a2) * rng.randf_range(1.0, 5.0)), -10.0 + bd2 * 3.0, rng.randf_range(0.8, 1.3))
+			if hero.swamp_sink > 0.5 and rng.randf() < 0.6:
+				_play3d(synth["squelch"], hp, -9.0, rng.randf_range(0.8, 1.1))
 	# отдельные птичьи трели днём, не в дождь и не зимой
 	_bird_t -= delta
 	if _bird_t <= 0.0:

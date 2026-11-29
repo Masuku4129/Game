@@ -905,6 +905,8 @@ func to_save() -> Dictionary:
 	var out: Array = []
 	for a in list:
 		var e := {"id": a.world_id, "kind": a.kind, "p": SV.enc(a.position), "h": float(a.heading), "scale": float(a.scale_k), "group": int(a.group)}
+		if a.hp_left != int(a.TOUGH.get(a.kind, 1)):
+			e["hp"] = int(a.hp_left)   # ранен — после загрузки не воскресает здоровым
 		if a.dead:
 			e["dead"] = true
 			e["meat"] = float(a.meat)
@@ -917,6 +919,8 @@ func _apply_saved_animal(a: Node3D, e: Dictionary) -> void:
 	a.position = SV.dec(e.get("p", SV.enc(a.position)))
 	a.heading = float(e.get("h", a.heading))
 	a.rotation.y = a.heading
+	if e.has("hp") and not a.dead:
+		a.hp_left = maxi(1, int(e["hp"]))
 	if bool(e.get("dead", false)):
 		if not a.dead:
 			a.kill()

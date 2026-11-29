@@ -74,6 +74,9 @@ var msg := ""
 var water_mat: ShaderMaterial
 var beavers
 var inventory  # короб: inventory.gd
+var survival  # survival.gd: промокание, груз, подсказки, значки состояний
+var raft  # raft.gd: плот
+var fishing  # fishing.gd: удочка
 # --- tools: инструменты, валка, брёвна, копья (world_tools.gd) ---
 var tools_world
 var res_spots := {}      # клетка 8 м → [[позиция, вид]] — кусты, ягодники (нож, руки)
@@ -480,7 +483,25 @@ func _setup_noise() -> void:
 
 ## Уровень воды в точке: у бобровых плотин выше (пруд) или ниже (после плотины).
 func water_level(x: float, z: float) -> float:
-	return WATER_Y + (beavers.level_off(x, z) if beavers != null else 0.0)
+	return WATER_Y + flood_h + (beavers.level_off(x, z) if beavers != null else 0.0)
+
+## Весеннее половодье: уровень рек выше на f * FLOOD_MAX; гладь, дно у берега и бобровые полосы поднимаются вместе.
+const FLOOD_MAX := 0.35
+var flood_h := 0.0
+var water_plane: MeshInstance3D
+func set_flood(f: float) -> void:
+	var h := clampf(f, 0.0, 1.0) * FLOOD_MAX
+	if absf(h - flood_h) < 0.002:
+		return
+	flood_h = h
+	if water_plane != null:
+		water_plane.position.y = WATER_Y + h
+	if terrain_mat != null:
+		terrain_mat.set_shader_parameter("water_y", WATER_Y + h)
+	if beavers != null:
+		for n: Node3D in beavers.strip_nodes:
+			n.position.y = WATER_Y + h
+
 
 ## Расстояние до русла по нормали к оси (на крутой излучине река не сужается).
 func river_dist(x: float, z: float) -> float:
@@ -813,7 +834,7 @@ func _make_terrain() -> void:
 			cols[i] = Color(fd, mud, leaves)
 			var zn := zone(x, z)
 			zuv[i] = Vector2(1.0 if zn == 1 else 0.0, 1.0 if zn == 2 else 0.0)
-			zuv2[i] = Vector2(1.0 if zn == 3 else 0.0, 1.0 if zn == 4 else 0.0)
+			zuv2[i] = Vector2(clampf(swamp_depth_at(x, z) / 1.45, 0.0, 1.0) if zn == 2 else 0.0, 1.0 if zn == 4 else 0.0)
 		if iz % 12 == 0:
 			await get_tree().process_frame
 	var himg := Image.create_from_data(n, n, false, Image.FORMAT_RF, hs.to_byte_array())
@@ -885,8 +906,9 @@ func _make_water() -> void:
 	water_mat = mat
 	var mi := MeshInstance3D.new()
 	mi.mesh = plane
-	mi.position.y = WATER_Y
+	mi.position.y = WATER_Y + flood_h
 	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	water_plane = mi
 	add_child(mi)
 
 # ---------- растительность ----------
@@ -1072,7 +1094,7 @@ func _unhandled_input(e: InputEvent) -> void:
 func _update_stats(dt: float) -> void:
 	# Survival needs are tracked for the player.
 	hunger = maxf(0.0, hunger - 0.0004 * dt)
-	thirst = maxf(0.0, thirst - 0.0007 * dt * (1.5 if hero.running else 1.0))
+	thirst = maxf(0.0, thirst - 0.0005 * dt * (1.5 if hero.running else 1.0))
 	var gh := dt / 75.0
 	if health > 0.0:
 		# кровотечение, голод, жажда, холод — урон; сытый и в тепле — заживает
@@ -1093,16 +1115,19 @@ func _update_stats(dt: float) -> void:
 			_die("")
 	msg_t -= dt
 	var tc: float = weather.temp
-	var soak: float = maxf(float(weather.wet) * 0.6, float(hero.soaked))
+	var soak: float = survival.body_wet() if survival != null else maxf(float(weather.wet) * 0.6, float(hero.soaked))
 	var clothing_warmth := 0.0
 	for slot: String in worn:
 		var clothing_id := String(worn[slot])
 		clothing_warmth += float(preload("res://scripts/items.gd").DEF.get(clothing_id, {}).get("warm", 0.0))
-	var target_w := clampf(0.55 + tc * 0.025 - soak * 0.35 - weather.wind * 0.05 - (0.25 if hero.swimb > 0.5 else 0.0) + clothing_warmth, 0.02, 0.95)
+	clothing_warmth *= 1.0 - soak * 0.45  # мокрая одежда греет хуже
+	var target_w := clampf(0.55 + tc * 0.025 - soak * 0.35 - weather.wind * 0.05 - (0.25 + clampf((8.0 - tc) / 20.0, 0.0, 0.35) if hero.swimb > 0.5 else 0.0) + clothing_warmth, 0.02, 0.95)
 	# --- build: костёр, шалаш, изба с печью греют; укрытие ослабляет ветер ---
 	if camp != null:
 		target_w = clampf(target_w + camp.warm_bonus() + weather.wind * 0.05 * (1.0 - camp.wind_k()), 0.02, 0.98)
 	# --- /build ---
+	if survival != null:
+		survival.tick(dt)
 	warmth = lerpf(warmth, target_w, 0.01 * dt * 4.0)
 	if hero.moving:
 		# шаг почти не утомляет; бег, лазание и плавание — заметно
@@ -1118,6 +1143,8 @@ func _update_stats(dt: float) -> void:
 		# по колено в снегу или грязи — тяжело, по пояс — очень тяжело
 		var sk: float = hero.sink + hero.mud_sink * 1.5
 		drain = drain * (1.0 + sk * 3.0) + sk * 0.01
+		if survival != null:
+			drain *= 1.0 + survival.load_k * 0.5  # тяжёлый короб утомляет
 		stamina = maxf(0.0, stamina - drain * dt)
 	else:
 		stamina = minf(1.0, stamina + (0.14 if hero.state == "sit" else 0.07) * dt)
@@ -1562,10 +1589,24 @@ func near_water(p: Vector3) -> bool:
 func drink() -> void:
 	thirst = minf(1.0, thirst + 0.35)
 	# --- core: кувшины наполняются у воды (3 глотка на кувшин) ---
-	var jugs := int(inv.get("jug", 0))
-	if jugs > 0 and int(inv.get("water", 0)) < jugs * 3:
-		inv["water"] = jugs * 3
-		_say("Напился и набрал воды в кувшин")
+	# ёмкости (кувшин 3 глотка, бурдюк 4, туесок 2) наполняются у воды; вода весит 0,5 кг за глоток
+	var vol := 0
+	var IT2 = preload("res://scripts/items.gd")
+	for cid: String in ["jug", "water_skin", "flask"]:
+		vol += int(inv.get(cid, 0)) * int(3 if cid == "jug" else int(IT2.DEF.get(cid, {}).get("cap_water", 0)))
+	if vol > 0 and int(inv.get("water", 0)) < vol:
+		var add := vol - int(inv.get("water", 0))
+		if inventory != null:
+			while add > 0 and not inventory.can_add("water", add):
+				add -= 1
+			if add > 0:
+				inventory.add_item("water", add)
+				_say("Напился и набрал воды в ёмкости")
+				return
+			_say("Напился. Воду не унести: короб полон")
+			return
+		inv["water"] = vol
+		_say("Напился и набрал воды в ёмкости")
 		return
 	# --- /core ---
 	_say("Напился")
@@ -1694,6 +1735,7 @@ func _respawn() -> void:
 	health = 0.6
 	bleed = 0.0
 	injuries.clear()
+	hero.soaked = 0.0
 	hunger = maxf(hunger, 0.5)
 	thirst = maxf(thirst, 0.5)
 	warmth = maxf(warmth, 0.5)
@@ -2028,7 +2070,7 @@ func _tools_records(mm: MultiMesh, xs: Array, kind: String, v: Array) -> void:
 				res_spots[mk] = []
 			res_spots[mk].append([t.origin, kind])
 	# --- /core ---
-	if kind in ["bush", "willow", "alder", "rose", "ernik", "cherry", "fireweed", "raspberry", "currant", "bilberry", "lingon", "cranberry", "cloudberry"]:
+	if kind in ["bush", "willow", "alder", "rose", "ernik", "cherry", "fireweed", "raspberry", "currant", "bilberry", "lingon", "cranberry", "cloudberry", "daisy", "bells", "angelica", "horsetail", "cones"]:
 		for t: Transform3D in xs:
 			var k := Vector2i(floori(t.origin.x / 8.0), floori(t.origin.z / 8.0))
 			if not res_spots.has(k):
@@ -2284,6 +2326,15 @@ func _core_setup(_ui: CanvasLayer) -> void:
 	guide = preload("res://scripts/guide.gd").new()
 	guide.main = self
 	ui.add_child(guide)
+	survival = preload("res://scripts/survival.gd").new()
+	survival.setup(self)
+	add_child(survival)
+	raft = preload("res://scripts/raft.gd").new()
+	raft.main = self
+	add_child(raft)
+	fishing = preload("res://scripts/fishing.gd").new()
+	fishing.main = self
+	add_child(fishing)
 	saver = preload("res://scripts/save.gd").new()
 	saver.main = self
 	add_child(saver)
@@ -2295,6 +2346,7 @@ func _core_setup(_ui: CanvasLayer) -> void:
 	saver.register("locations", locations, 60)
 	saver.register("animals", animals, 80)
 	saver.register("hunt", hunt, 90)
+	saver.register("raft", raft, 95)
 	# меню «Продолжить / Новая игра» (без экрана и в тестах — сразу в игру)
 	var auto := OS.get_environment("SAVE_AUTO")
 	if OS.get_environment("UI_SHOTS") != "":
@@ -2337,6 +2389,7 @@ func core_eat(id: String, e: Array) -> Array:
 ## Раз в 0,25 с: жирник ночью горит, пока есть жир (кусок — на 6 игровых часов).
 func _core_tick(dt: float) -> void:
 	var want: bool = int(inv.get("oil_lamp", 0)) > 0 and day_factor < 0.5 and (int(inv.get("fat", 0)) > 0 or _lamp_h > 0.0)
+	var torch_on: bool = hero != null and hero.tools != null and hero.tools.has_method("torch_lit") and bool(hero.tools.torch_lit())
 	if want:
 		_lamp_h -= dt / 75.0
 		if _lamp_h <= 0.0:
@@ -2347,9 +2400,10 @@ func _core_tick(dt: float) -> void:
 				_lamp_h = 6.0
 			else:
 				want = false
+	want = want or torch_on
 	if want != lamp_lit:
 		lamp_lit = want
-		if want:
+		if want and not torch_on:
 			_say("Жирник зажжён")
 
 ## Раздел «main» сохранения: время, герой, статы, короб, рука и пояс.
@@ -2360,10 +2414,10 @@ func to_save() -> Dictionary:
 		"stamina": stamina, "health": health, "bleed": bleed, "injuries": injuries.duplicate(),
 		"inv": inv.duplicate(), "worn": worn.duplicate(true), "pos": SV.enc(hero.position), "yaw": float(hero.body.rotation.y),
 		"cam_yaw": float(rig.rotation.y), "held": String(t.held) if t != null else "",
-		"belt": (t.belt as Array).duplicate() if t != null else [], "lamp_h": _lamp_h,
+		"belt": (t.belt as Array).duplicate() if t != null else [], "lamp_h": _lamp_h, "torch_left": float(t.get("torch_left")) if t != null and t.get("torch_left") != null else 0.0,
 		"back": String(t.get("back")) if t != null and t.get("back") != null else "",
 		"logs": int(t.get("logs")) if t != null and t.get("logs") != null else 0,
-		"bundle": _bundle_save(t)}
+		"bundle": _bundle_save(t), "surv": survival.to_save() if survival != null else {}}
 
 ## Связка брёвен на верёвке (hero_tools.bundle, log_bundle.gd): брёвна [{r, L, bark}].
 func _bundle_save(t: Node) -> Array:
@@ -2405,6 +2459,8 @@ func from_save(d: Dictionary) -> void:
 	var t: Node = hero.tools
 	if t != null:
 		t.held = String(d.get("held", ""))
+		if t.get("torch_left") != null:
+			t.torch_left = float(d.get("torch_left", 0.0))
 		var b: Array = []
 		for x: Variant in d.get("belt", []):
 			b.append(String(x))
@@ -2431,6 +2487,8 @@ func from_save(d: Dictionary) -> void:
 			bn.call("setup", list, hero.position, Vector3(sin(yaw), 0, cos(yaw)))
 			t.bundle = bn
 		t.sync()
+	if survival != null and d.has("surv"):
+		survival.from_save(d["surv"])
 	_update_near(true)
 	_update_sky()
 # --- /core ---

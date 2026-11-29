@@ -81,22 +81,15 @@ func select(k: String) -> void:
 	kind = k
 	if k == "":
 		return
-	var g = camp.geo
-	match k:
-		"campfire":
-			ghost = g.campfire()
-		"leanto":
-			ghost = g.lean_to()
-		"tree_shelter":
-			ghost = g.tree_shelter()
-		"snow_shelter":
-			ghost = g.snow_shelter()
-		"cache":
-			ghost = g.cache()
-		"chop_block":
-			ghost = g.chop_block()
-		"cabin":
-			ghost = g.cabin(GEO.NC, 1.0, [])
+	if k == "cabin":
+		ghost = camp.geo.cabin(GEO.NC, 1.0, [])
+	else:
+		ghost = camp.make_node(k)
+		# силок: призрак без добычи; огонь и дым в призраке не нужны
+		for nm: String in ["caught", "flames", "light", "smoke", "load_meat", "load_fish", "load_hide"]:
+			var nn: Node = ghost.get_node_or_null(nm)
+			if nn != null:
+				nn.queue_free()
 	GEO.ghostify(ghost, _ok_mat)
 	add_child(ghost)
 	var hero: Node3D = main.hero
@@ -185,6 +178,8 @@ func _validate() -> Array:
 		return [false, "Не хватает припасов"]
 	if kind == "tree_shelter" and not bool(get_meta("tree", false)):
 		return [false, "Нужно дерево рядом"]
+	if kind == "well" and not _near_water(gpos, 32.0):
+		return [false, "Колодец копают у воды"]
 	if kind == "snow_shelter":
 		if not camp.has_shovel():
 			return [false, "Нужна лопата"]
@@ -218,6 +213,18 @@ func _validate() -> Array:
 	if hmax - hmin > lim:
 		return [false, "Слишком круто"]
 	return [true, ""]
+
+## Есть ли вода (река, озеро, сырая низина) не дальше r метров.
+func _near_water(p: Vector3, r: float) -> bool:
+	if main.river_dist(p.x, p.z) < r * 0.6 or main.lake_k(p.x, p.z) > 0.05:
+		return true
+	for k in 12:
+		var a := TAU * k / 12.0
+		for d in [r * 0.4, r * 0.8]:
+			var q := Vector2(p.x + cos(a) * d, p.z + sin(a) * d)
+			if main.height(q.x, q.y) < main.water_level(q.x, q.y) - 0.05:
+				return true
+	return false
 
 ## Поставить (если можно). Возвращает true при успехе.
 func confirm() -> bool:

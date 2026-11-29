@@ -40,6 +40,13 @@ var swim_spk := 0.0
 var climbb := 0.0
 var cphase := 0.0
 var soaked := 0.0
+var on_raft := false         # стоит на плоту (raft.gd ведёт положение)
+var on_thin_ice := false     # идёт по тонкому льду над глубокой водой
+var on_ice := false          # под ногами лёд: скользко
+var depth_under_ice := 0.0
+var ice_hole_t := 0.0        # полынья от провала: время жизни и место
+var ice_hole_pos := Vector3.ZERO
+var _ice_crack_t := 0.0
 var depth := 0.0
 var sink := 0.0      # погружение в снег, м
 var mud_sink := 0.0  # погружение в грязь, м (модель опускается)
@@ -64,6 +71,7 @@ var torch := OmniLight3D.new()
 var tools: Node
 var held := ""
 var _wear_nodes: Array[Node] = []
+var gear: RefCounted = null     # hero_gear.gd: видимая одежда на скелете
 
 func has_tool(id: String) -> bool:
 	return tools != null and tools.has_tool(id)
@@ -328,6 +336,13 @@ func refresh_clothing() -> void:
 	_wear_nodes.clear()
 	if main == null:
 		return
+	# одежда и рюкзак — на костях скелета (hero_gear.gd); старые детали ниже висят на скрытом теле
+	if m_sk != null:
+		if gear == null:
+			gear = preload("res://scripts/hero_gear.gd").new()
+			gear.call("setup", self, m_sk)
+		gear.call("apply", main.worn)
+		return
 	var worn: Dictionary = main.worn
 	var fur := _paint(Color(0.72, 0.66, 0.53))
 	var fur_light := _paint(Color(0.9, 0.84, 0.7))
@@ -411,6 +426,14 @@ func action_label() -> String:
 		return ""
 	if state == "sit":
 		return "Встать"
+	if main.fishing != null:
+		var fl0: String = main.fishing.action_label()
+		if fl0 != "" and (fl0 != "Закинуть удочку" or not on_raft):
+			return fl0
+	if main.raft != null:
+		var rl: String = main.raft.action_label()
+		if rl != "":
+			return rl
 	if swimb > 0.3:
 		return ""
 	if swamp_sink > 0.72:
@@ -444,6 +467,12 @@ func do_action() -> void:
 	if state == "sit":
 		_stand_up()
 		return
+	if main.fishing != null and main.fishing.action_label() != "" and not (on_raft and main.fishing.st == 0):
+		main.fishing.do_action()
+		return
+	if main.raft != null and main.raft.action_label() != "":
+		main.raft.do_action()
+		return
 	if swamp_sink > 0.72:
 		if int(main.inv.get("bog_pole", 0)) <= 0:
 			main._say("Трясина удерживает. Нужна изготовленная жердь.")
@@ -454,7 +483,7 @@ func do_action() -> void:
 		# Inventory load is calculated at the moment this action is performed.
 		var carried_load: float = 0.0
 		if main.inventory != null:
-			carried_load = clampf(main.inventory.weight() / main.inventory.CAPACITY, 0.0, 1.0)
+			carried_load = clampf(main.inventory.weight() / main.inventory.capacity(), 0.0, 1.0)
 		var pole_effort: float = 0.045 + carried_load * 0.025
 		var escape_gain := (0.24 + swamp_depth * 0.035) * (1.0 - carried_load * 0.38)
 		main.stamina = maxf(0.0, float(main.stamina) - pole_effort)
@@ -534,6 +563,8 @@ const WORLD_EDGE_MARGIN := 0.35
 func _process(delta: float) -> void:
 	if tools != null:
 		tools.process(delta)
+	if gear != null:
+		gear.call("tick", pack_stage)
 	_process_main(delta)
 	# Diagnostic map is finite: prevent walking beyond the 1 km square edge.
 	position.x = clampf(position.x, -WORLD_HALF_EXTENT + WORLD_EDGE_MARGIN, WORLD_HALF_EXTENT - WORLD_EDGE_MARGIN)
@@ -547,8 +578,8 @@ func _process_main(delta: float) -> void:
 	# но не должен повторно обходить все предметы из разных участков движения.
 	var carried_load := 0.0
 	if main.inventory != null:
-		carried_load = clampf(main.inventory.weight() / main.inventory.CAPACITY, 0.0, 1.0)
-	soaked = maxf(0.0, soaked - delta * 0.0032 * (1.0 + maxf(float(main.weather.temp), 0.0) * 0.12 + main.weather.wind * 0.08))
+		carried_load = clampf(main.inventory.weight() / main.inventory.capacity(), 0.0, 1.0)
+	# промокание и высыхание ведёт survival.gd (дождь, костёр, укрытие)
 	if state == "dead":
 		pack_abort()
 		_process_dead(delta)
@@ -564,6 +595,9 @@ func _process_main(delta: float) -> void:
 		main.hunt.hero_tick(delta)
 		return
 	# --- /hunt ---
+	if on_raft:
+		main.raft.hero_tick(delta)
+		return
 	if pack_stage != "":
 		pack_abort()
 	if state == "climb":
@@ -628,6 +662,8 @@ func _process_main(delta: float) -> void:
 	sliding = lerpf(sliding, s, minf(1.0, 5.0 * delta))
 	# Тяжёлый короб снижает не только скорость, но и отзывчивость разгона/торможения.
 	var accel := 11.0 * (1.0 - sliding * 0.75) * (1.0 - carried_load * 0.22)
+	if on_ice:
+		accel *= 0.45  # лёд скользкий: разгон и торможение вдвое длиннее
 	if airborne:
 		accel = 0.5
 		target = vel
@@ -677,6 +713,14 @@ func _process_main(delta: float) -> void:
 	var ground: float = main.ground_at(position.x, position.z)
 	var iced: bool = main.weather.ice >= 0.85
 	var wl: float = main.water_level(position.x, position.z)
+	depth_under_ice = maxf(0.0, wl - ground)
+	if iced and ice_hole_t > 0.0 and Vector2(position.x - ice_hole_pos.x, position.z - ice_hole_pos.z).length() < 2.4:
+		iced = false  # полынья от провала: подо льдом вода
+	ice_hole_t = maxf(0.0, ice_hole_t - delta)
+	on_ice = iced and depth_under_ice > 0.25
+	on_thin_ice = on_ice and float(main.weather.ice) < 0.93 and depth_under_ice > 0.5 and not airborne
+	if on_thin_ice:
+		_thin_ice_tick(delta, sp)
 	depth = 0.0 if iced else maxf(0.0, wl - ground)
 	var ty := ground
 	if iced:
@@ -685,10 +729,19 @@ func _process_main(delta: float) -> void:
 		# на месте держится вертикально, над водой только голова и плечи; в гребке — спина у поверхности
 		ty = wl - 1.0 - 0.5 * (1.0 - swim_spk) + sin(Time.get_ticks_msec() * 0.003) * 0.03
 		soaked = 1.0
-		# течение сносит вдоль реки
-		position.x += 0.45 * delta
+		# течение сносит вдоль реки: в стрежне сильнее, у берега и в озере слабее
+		if main.raft != null:
+			var fl: Vector2 = main.raft.flow_at(position.x, position.z)
+			position.x += fl.x * delta
+			position.z += fl.y * delta
 	elif depth > 0.6:
 		soaked = maxf(soaked, 0.5)
+		# по пояс в проточной воде тоже сносит и холодит
+		if main.raft != null:
+			var fl2: Vector2 = main.raft.flow_at(position.x, position.z)
+			var push := (depth - 0.6) * 0.35
+			position.x += fl2.x * push * delta
+			position.z += fl2.y * push * delta
 	swimb = lerpf(swimb, 1.0 if depth > 1.25 else 0.0, minf(1.0, 4.0 * delta))
 	# вертикаль: на подъёме ставим на опору; небольшой спуск — идём по земле;
 	# обрыв — свободное падение с гравитацией и приземлением
@@ -803,18 +856,54 @@ func _process_main(delta: float) -> void:
 	_pose_fall_land()
 	_pose_swim(delta, sp)
 
+## Тонкий лёд над глубокой водой: потрескивает при ходьбе, при беге и тяжёлой ноше может проломиться.
+func _thin_ice_tick(delta: float, sp: float) -> void:
+	var thin := clampf((0.93 - float(main.weather.ice)) / 0.08, 0.0, 1.0)
+	var load := 0.0
+	if main.survival != null:
+		load = main.survival.load_k
+	if sp > 0.3:
+		_ice_crack_t -= delta
+		if _ice_crack_t <= 0.0:
+			_ice_crack_t = randf_range(0.9, 2.4) * (0.5 if running else 1.0)
+			if main.sfx != null:
+				main.sfx.play_at("icecrack", position, -4.0 + thin * 4.0, randf_range(0.85, 1.2))
+		var risk := thin * (0.012 + 0.03 * load) * (4.0 if running else 1.0) * minf(sp / speed, 1.6)
+		if randf() < risk * delta:
+			break_ice()
+
+## Провал: полынья вокруг, ледяная вода — рывок холода и испуг.
+func break_ice() -> void:
+	ice_hole_pos = position
+	ice_hole_t = 14.0
+	on_ice = false
+	on_thin_ice = false
+	soaked = 1.0
+	vel = Vector3.ZERO
+	main.warmth = maxf(0.0, float(main.warmth) - 0.15)
+	main.stamina = maxf(0.0, float(main.stamina) - 0.2)
+	main._say("Лёд проломился! Выбирайтесь на берег и обсушитесь у костра.")
+	main.msg_t = 6.0
+	if main.sfx != null:
+		main.sfx.play_at("icecrack", position, 2.0, 0.7)
+		main.sfx.play_at("splash", position, 0.0, 0.9)
+
 ## Насколько ноги ушли в снег и в грязь (по щиколотку, по колено, по пояс).
 func _update_sink(delta: float) -> void:
 	var sk := Vector2.ZERO
 	if main.feet != null and not airborne and swimb < 0.2:
 		sk = main.feet.sink_at(position) if not _in_cabin() else Vector2.ZERO
+	# снегоступы и лыжи: меньше вязнешь в снегу
+	if main.inventory != null and sk.x > 0.0:
+		sk.x *= main.inventory.snow_k()
 	sink = sk.x
 	mud_sink = lerpf(mud_sink, sk.y, minf(1.0, 3.0 * delta))
 
 func _sink_slow() -> float:
 	if main.feet == null:
 		return 1.0
-	return main.feet.slow(Vector2(sink, mud_sink)) / (1.0 + swamp_sink * 1.8)
+	var gear: float = main.inventory.snow_speed() if main.inventory != null and sink > 0.02 else 1.0   # лыжи
+	return main.feet.slow(Vector2(sink, mud_sink)) * gear / (1.0 + swamp_sink * 1.8)
 
 ## Падение: руки в стороны и вверх, ноги поджаты. Приземление: глубокий присед.
 func _pose_fall_land() -> void:
@@ -1091,6 +1180,9 @@ func _animate_model(delta: float) -> void:
 		# таз точно над сиденьем: смещение позы анимации убираем
 		var pl: Vector3 = m_sk.get_bone_global_pose(m_sk.find_bone("pelvis")).origin
 		model.position = Vector3(0, 1.03, 0) - model.basis * Vector3(pl.x, pl.y, pl.z + 0.04)
+		return
+	if on_raft:
+		_play("Idle", 1.0, 0.3)
 		return
 	if swimb > 0.5:
 		# поза плавания уже в анимации: только поворот и высота над водой

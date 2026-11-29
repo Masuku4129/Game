@@ -561,6 +561,30 @@ static func rifle() -> ArrayMesh:
 	_cache["rifle"] = m
 	return m
 
+## Факел: жердь с обмотанной смолёной берестой головкой (пламя рисует hero_tools отдельно).
+## Ось вдоль +Y, рукоять около начала координат, головка на 0.3–0.42 м.
+static func torch() -> ArrayMesh:
+	if _cache.has("torch"):
+		return _cache["torch"]
+	var b := B.new(23)
+	var hp: Array = []
+	var hr: Array = []
+	var hc: Array = []
+	for i in 10:
+		var t := float(i) / 9.0
+		hp.append(Vector3(0.003 * sin(t * 4.0), lerpf(-0.16, 0.3, t), 0))
+		hr.append(lerpf(0.017, 0.013, t))
+		hc.append(WOOD.darkened(0.07 * sin(t * 7.0) + 0.04))
+	b.tube(hp, hr, hc, 7)
+	var tp: Array = [Vector3(0, 0.27, 0), Vector3(0.004, 0.31, 0), Vector3(0.006, 0.35, 0), Vector3(0.003, 0.39, 0), Vector3(0, 0.42, 0)]
+	var tr: Array = [0.02, 0.036, 0.04, 0.03, 0.012]
+	var tc: Array = [Color(0.2, 0.14, 0.09), Color(0.16, 0.1, 0.06), Color(0.12, 0.08, 0.05), Color(0.1, 0.07, 0.04), Color(0.08, 0.05, 0.03)]
+	b.tube(tp, tr, tc, 9)
+	b.wrap(Vector3(0, 0, 0), Vector3.UP, 0.04, 0.29, 0.36, 7.0, FIBRE)
+	var m := b.commit(mat())
+	_cache["torch"] = m
+	return m
+
 static func mesh_of(id: String) -> Mesh:
 	match id:
 		"rifle":
@@ -577,4 +601,6 @@ static func mesh_of(id: String) -> Mesh:
 			return spear()
 		"shovel":
 			return shovel()
+		"torch":
+			return torch()
 	return null

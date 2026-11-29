@@ -314,7 +314,7 @@ func _scene_zoo() -> void:
 		var a: Node3D = main.animals._spawn(k, p, 1.0, -1)
 		main.animals.list.erase(a)
 		a.position.y = base.y
-		a.heading = PI * 0.8
+		a.heading = float(OS.get_environment("ZOO_HEAD")) if OS.get_environment("ZOO_HEAD") != "" else PI * 0.8
 		a.rotation.y = a.heading
 		a.visible = true
 		group.append(a)

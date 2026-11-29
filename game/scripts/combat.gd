@@ -322,6 +322,7 @@ func begin_aim(kind: String) -> bool:
 	var yaw: float = main.hero.body.rotation.y
 	aim_dir = Vector3(sin(yaw), 0, cos(yaw))
 	aim_pow = 0.55
+	aim_dp = 0.0
 	# зверь впереди — прицел сразу на него
 	var w: Node = main.get("tools_world")
 	if w != null:
@@ -330,6 +331,13 @@ func begin_aim(kind: String) -> bool:
 			var d: Vector3 = tg - main.hero.position
 			d.y = 0.0
 			aim_dir = d.normalized()
+			# параллакс: снаряд вылетает из руки/лука со смещением (копьё 0,22 м вбок), а не из центра героя —
+			# на 11 м это 22 см промаха; направляем из точки вылета (поворот тела при этом почти не меняет её)
+			for _it in 2:
+				var yw := atan2(aim_dir.x, aim_dir.z)
+				var off := Vector3(sin(yw), 0, cos(yw)) * (0.35 if kind == "bow" else 0.25) + Vector3(-cos(yw), 0, sin(yw)) * (0.05 if kind == "bow" else 0.22)
+				var d2 := d - off
+				aim_dir = d2.normalized()
 			aim_pow = _pow_for(tg)
 	T.aim_face(aim_dir)
 	_update_pitch()
@@ -338,17 +346,44 @@ func begin_aim(kind: String) -> bool:
 	arc.visible = true
 	return true
 
-## Сила, при которой дуга проходит ближе всего к точке tg (перебор).
+## Сила (и поправка угла aim_dp), при которых дуга проходит ближе всего к точке tg.
+## Угол и сила связаны (лук 2–8°, копьё 8–15°), поэтому одной силой в цель попасть нельзя:
+## на 11 м копьё проходило в 22 см от точки. Подбор: грубая сетка сила×поправка, затем уточнение.
+## Расстояние — до ЛОМАНОЙ дуги, а не до её отсчётов (шаг ~1 м).
 func _pow_for(tg: Vector3) -> float:
 	var best := 0.5
+	var best_dp := 0.0
 	var bd := 1e9
-	for i in 41:
-		var k := float(i) / 40.0
-		for q: Vector3 in _simulate(k, false):
-			var dl := q.distance_to(tg)
-			if dl < bd:
-				bd = dl
-				best = k
+	var dps: Array = []
+	for m in 13:
+		dps.append(deg_to_rad(float(m - 6) * 0.7))
+	for pass_i in 2:
+		var ks: Array = []
+		var ds: Array = []
+		if pass_i == 0:
+			for i in 41:
+				ks.append(float(i) / 40.0)
+			ds = dps
+		else:
+			for i in 9:
+				ks.append(clampf(best + float(i - 4) * 0.005, 0.0, 1.0))
+			for m in 9:
+				ds.append(clampf(best_dp + deg_to_rad(float(m - 4) * 0.1), deg_to_rad(-4.2), deg_to_rad(4.2)))
+		for dp: float in ds:
+			aim_dp = dp
+			for k: float in ks:
+				var pts: Array = _simulate(k, false)
+				for j in pts.size() - 1:
+					var a: Vector3 = pts[j]
+					var b: Vector3 = pts[j + 1]
+					var ab := b - a
+					var t := clampf((tg - a).dot(ab) / maxf(ab.length_squared(), 0.000001), 0.0, 1.0)
+					var dl := (a + ab * t).distance_to(tg) + absf(dp) * 0.3
+					if dl < bd:
+						bd = dl
+						best = k
+						best_dp = dp
+	aim_dp = best_dp
 	return best
 
 func drag_aim(v: Vector2) -> void:
@@ -357,6 +392,7 @@ func drag_aim(v: Vector2) -> void:
 	var yaw: float = main.rig.rotation.y if main.get("rig") != null else 0.0
 	aim_dir = Vector3(v.x, 0, v.y).normalized().rotated(Vector3.UP, yaw)
 	aim_pow = clampf(v.length() / DRAG_FULL, 0.0, 1.0)
+	aim_dp = 0.0   # игрок взял прицел в свои руки — поправка автонаведения снимается
 	_update_pitch()
 	var T := _tools()
 	if T != null:
@@ -386,9 +422,9 @@ func _end_aim() -> void:
 
 func _update_pitch() -> void:
 	if aim_kind == "bow":
-		aim_pitch = deg_to_rad(lerpf(2.0, 8.0, aim_pow))
+		aim_pitch = deg_to_rad(lerpf(2.0, 8.0, aim_pow)) + aim_dp
 	else:
-		aim_pitch = deg_to_rad(lerpf(8.0, 15.0, aim_pow))
+		aim_pitch = deg_to_rad(lerpf(8.0, 15.0, aim_pow)) + aim_dp
 
 func _speed(k: float) -> float:
 	return lerpf(16.0, 44.0, k) if aim_kind == "bow" else lerpf(8.0, 21.0, k)
@@ -549,6 +585,7 @@ func _process(delta: float) -> void:
 # ---------- проверка: COMBAT_TEST=1 или папка для кадров ----------
 
 var _tt := 0.0
+var aim_dp := 0.0   # поправка угла автонаведения (рад), см. _pow_for
 var _tn := 0
 var _fails: Array = []
 var _td := {}
@@ -602,6 +639,7 @@ func _foe_in_front(dist: float) -> Node3D:
 			x.state = "rest"
 			_td["an"] = x
 			_td["an_p"] = x.position
+			main.animals._rebuild_grid()   # зверя переставили скачком: сетка (раз в 0,75 с) устарела
 			return x
 	return null
 

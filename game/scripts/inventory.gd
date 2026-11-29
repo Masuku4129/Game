@@ -1,19 +1,28 @@
 extends Control
 ## Инвентарь — берестяной короб. Открывается кнопкой «Рюкзак» (или I / Tab): герой снимает
-## короб, ставит перед собой и открывает; тогда появляется лист. Две вкладки: «Короб» (вещи,
-## рука и пояс) и «Ремесло» (рецепты items.gd: craft, station "" — руками; видно, чего не хватает).
+## короб, ставит перед собой и открывает; тогда появляется лист. Четыре вкладки: «Короб» (вещи с
+## фильтром, сортировкой и прокруткой, рука и пояс), «Ремесло» (рецепты items.gd с фильтром и
+## подсказкой, чего и где добыть), «Одежда» (слоты: голова, туловище, ноги, руки, обувь, спина, снег)
+## и «Карта» (исследованные клетки, ориентиры).
 ## «Закрыть» — герой закрывает короб и закидывает его на плечи. Пока короб открыт, идти нельзя.
-## Данные — main.inv (вид → количество); то, что в руке и на поясе, в вес короба не входит.
+## Данные — main.inv (вид → количество); то, что в руке, на поясе, за спиной и надето, в вес короба не входит.
 ##
 ## Для других команд: add_item(id, n) / remove_item(id, n) / count(id) / can_add(id);
+## capacity() — вместимость (15 кг + рюкзак на спине); available(id) — сколько можно потратить;
 ## station_ok(station) спрашивает main.station_near(station), если такой метод есть.
 
-const CAPACITY := 15.0
+const CAPACITY := 15.0       # базовая вместимость короба; с рюкзаком — capacity()
 const COLS := 5
-const ROWS := 4
-const CELL := 104.0
-const GAP := 8.0
-const GRID := Vector2(36, 124)
+const PCELL := 96.0
+const PGAP := 8.0
+const PROWS := 4
+const GRID := Vector2(36, 156)
+const LIST_B := 640.0        # нижняя граница прокручиваемых списков
+const CHIP_Y := 108.0
+const CHIP_H := 40.0
+const TRACK_X := 610.0
+const SHEET_W := 980.0
+const SHEET_H := 782.0
 const UI = preload("res://scripts/ui_palette.gd")
 const IT = preload("res://scripts/items.gd")
 const ITEMS = IT.DEF
@@ -24,6 +33,10 @@ const EXTRA := {"flint": {"pebble": 2}, "meat_raw": {"carcass_small": 1}}
 const EXTRA_OUT := {"meat_raw": 2}
 const EXTRA_TOOL := {"meat_raw": "knife"}
 const ROW_H := 50.0
+const SORTS := ["Тип", "А-Я", "Вес", "Число"]
+const SLOTS := ["head", "body", "legs", "hands", "feet", "back", "snow"]
+const SLOT_NAME := {"head": "Голова", "body": "Туловище", "legs": "Ноги", "hands": "Руки", "feet": "Обувь", "back": "Спина", "snow": "По снегу"}
+const STATION_NAME := {"fire": "костёр или печь", "stove": "печь", "camp": "верстак, стол или колода", "rack": "вешало или сушило", "smoke": "коптильня"}
 
 var main: Node3D
 var sheet := Control.new()
@@ -36,19 +49,28 @@ var btn_use: Button
 var btn_belt: Button
 var btn_drop: Button
 var btn_close: Button
+var filter := "all"     # фильтр короба
+var cfilter := "all"    # фильтр ремесла ("ready" — только то, что можно сделать сейчас)
+var sort_mode := 0
+var scr := [0.0, 0.0, 0.0]   # прокрутка (px): короб, ремесло, одежда
+var map_off := Vector2.ZERO  # сдвиг карты, клеток
 var _base_dist := 12.0
 var _base_pitch := 45.0
 var _base_yaw := 0.0
 var _view_yaw := 0.0
 var _active := false
-var craft_scroll := 0.0
-var _craft_dragging := false
-var _craft_drag_y := 0.0
-var _craft_scroll_start := 0.0
-var _craft_drag_mode := "list" # list | scrollbar
-var _craft_bar_offset := 0.0
+var _drag := ""           # "", "list", "bar", "map"
+var _drag_y := 0.0
+var _drag_scr := 0.0
+var _drag_pos := Vector2.ZERO
+var _drag_moved := 0.0
+var _bar_off := 0.0
+var _down_pos := Vector2.ZERO
+var _last_down_ms := -1000
+var _last_down_pos := Vector2(-99, -99)
 var _edge := PackedVector2Array()
 var _blots: Array = []
+var _chip_cache: Array = []
 
 func _ready() -> void:
 	anchor_right = 1.0
@@ -173,8 +195,10 @@ func _process(delta: float) -> void:
 	shown = move_toward(shown, want_sheet, delta * 4.0)
 	sheet.visible = shown > 0.01
 	sheet.modulate.a = shown
-	sheet.offset_left = -1010.0 + (1.0 - _ease(shown)) * 120.0
-	sheet.offset_right = -30.0 + (1.0 - _ease(shown)) * 120.0
+	var rin := _right_inset()
+	sheet.offset_left = -(SHEET_W + rin) + (1.0 - _ease(shown)) * 120.0
+	sheet.offset_right = -rin + (1.0 - _ease(shown)) * 120.0
+	sheet.offset_bottom = -maxf(16.0, _bottom_inset())
 	# камера мягко наезжает и сдвигает героя влево от листа
 	var want_cam := 1.0 if _active else 0.0
 	var was := cam_k
@@ -196,15 +220,40 @@ func _update_buttons() -> void:
 	var tools: Node = main.hero.tools
 	if tab == 1:
 		btn_use.text = "Сделать"
-		btn_use.disabled = rsel == "" or not missing(rsel).is_empty() or not station_ok(_station(rsel)) or not _tool_ok(rsel)
+		var ok := rsel != "" and _ready_now(rsel)
+		btn_use.disabled = rsel == ""
+		btn_use.modulate = Color(1, 1, 1, 1.0 if ok else 0.55)
 		btn_belt.visible = false
 		btn_drop.visible = false
+		UI.fit_button(btn_use, 32, 18, btn_use.size.x - 24.0)
 		return
+	if tab >= 2:
+		btn_use.modulate = Color.WHITE
+		btn_belt.visible = false
+		btn_drop.visible = false
+		btn_use.text = "Надеть"
+		btn_use.disabled = true
+		if tab == 2:
+			var sl := String(ITEMS.get(sel, {}).get("wear", ""))
+			btn_use.disabled = sl == ""
+			btn_use.text = "Снять" if sl != "" and String(main.worn.get(sl, "")) == sel else "Надеть"
+		else:
+			btn_use.visible = true
+			btn_use.text = "К себе"
+			btn_use.disabled = false
+		return
+	btn_use.modulate = Color.WHITE
 	btn_belt.visible = true
 	btn_drop.visible = true
 	btn_drop.disabled = sel == ""
 	var d: Dictionary = ITEMS.get(sel, {})
-	if d.has("tool"):
+	if d.has("wear"):
+		var worn_here := String(main.worn.get(String(d["wear"]), "")) == sel
+		btn_use.text = "Снять" if worn_here else "Надеть"
+		btn_use.disabled = false
+		btn_belt.text = "На пояс"
+		btn_belt.disabled = true
+	elif d.has("tool"):
 		btn_use.text = "Убрать" if tools.held == sel else "В руку"
 		btn_use.disabled = false
 		btn_belt.text = "С пояса" if tools.belt.has(sel) else "На пояс"
@@ -213,13 +262,34 @@ func _update_buttons() -> void:
 			btn_belt.text = "Со спины" if tools.back == sel else "За спину"
 			btn_belt.disabled = false
 	else:
-		btn_use.text = "Съесть"
-		btn_use.disabled = sel == "" or not d.has("eat")
+		var cure := d.has("cure") or sel == "bandage"
+		btn_use.text = "Применить" if cure else "Съесть"
+		btn_use.disabled = sel == "" or not (d.has("eat") or cure)
 		btn_belt.text = "На пояс"
 		btn_belt.disabled = true
+	UI.fit_button(btn_use, 32, 18, btn_use.size.x - 24.0)
+	UI.fit_button(btn_belt, 32, 18, btn_belt.size.x - 24.0)
 
 func _ease(x: float) -> float:
 	return x * x * (3.0 - 2.0 * x)
+
+## Отступы безопасной зоны (вырез камеры, жестовая полоса), канва 1920×864.
+func _right_inset() -> float:
+	var m := 30.0
+	if main != null and main.camp != null and main.camp.ui != null:
+		var sr: Rect2 = main.camp.ui.safe_rect()
+		var sz: Vector2 = main.camp.ui.size
+		if sz.x > 100.0:
+			m = maxf(m, sz.x - sr.end.x + 10.0)
+	return m
+
+func _bottom_inset() -> float:
+	if main != null and main.camp != null and main.camp.ui != null:
+		var sr: Rect2 = main.camp.ui.safe_rect()
+		var sz: Vector2 = main.camp.ui.size
+		if sz.y > 100.0:
+			return maxf(0.0, sz.y - sr.end.y)
+	return 0.0
 
 func _unhandled_input(e: InputEvent) -> void:
 	if e is InputEventKey and e.pressed and not e.echo:
@@ -233,17 +303,76 @@ func _unhandled_input(e: InputEvent) -> void:
 
 # ---------- данные ----------
 
+func _group(id: String) -> String:
+	return IT.group_of(id)
+
+## Вещи короба по фильтру и сортировке.
 func _kinds() -> Array:
 	var out := []
 	for k in main.inv.keys():
-		if int(main.inv[k]) > 0:
-			out.append(k)
-	# инструменты — первыми
-	out.sort_custom(func(a: String, b: String) -> bool: return int(ITEMS.get(a, {}).has("tool")) > int(ITEMS.get(b, {}).has("tool")))
+		if int(main.inv[k]) > 0 and (filter == "all" or _group(String(k)) == filter):
+			out.append(String(k))
+	var gi := func(id: String) -> int:
+		return IT.GROUP_ORDER.find(_group(id))
+	var tw := func(id: String) -> float:
+		return float(ITEMS.get(id, {}).get("w", 0.3)) * int(main.inv.get(id, 0))
+	out.sort_custom(func(a: String, b: String) -> bool:
+		match sort_mode:
+			1:
+				return _name(a) < _name(b)
+			2:
+				var wa: float = tw.call(a)
+				var wb: float = tw.call(b)
+				return wa > wb if absf(wa - wb) > 0.001 else _name(a) < _name(b)
+			3:
+				var ca := int(main.inv.get(a, 0))
+				var cb := int(main.inv.get(b, 0))
+				return ca > cb if ca != cb else _name(a) < _name(b)
+		# по типу: орудия первыми, затем по группам, затем по названию
+		var ta := int(ITEMS.get(a, {}).has("tool"))
+		var tb := int(ITEMS.get(b, {}).has("tool"))
+		if ta != tb:
+			return ta > tb
+		var ga: int = gi.call(a)
+		var gb: int = gi.call(b)
+		if ga != gb:
+			return ga < gb
+		return _name(a) < _name(b))
 	return out
 
 func count(id: String) -> int:
 	return int(main.inv.get(id, 0))
+
+## Сколько можно потратить: всё, кроме надетого и лежащего в руке, на поясе и за спиной.
+func available(id: String) -> int:
+	var have := count(id)
+	if main == null or main.hero == null:
+		return have
+	if main.hero.tools != null:
+		have -= int(main.hero.tools.equipped_count(id))
+	for slot: String in main.worn:
+		if String(main.worn[slot]) == id:
+			have -= 1
+	return maxi(have, 0)
+
+## Вместимость короба с учётом надетого рюкзака, кг.
+func capacity() -> float:
+	var c := CAPACITY
+	if main != null:
+		var id := String(main.worn.get("back", ""))
+		if id != "":
+			c += float(ITEMS.get(id, {}).get("cap", 0.0))
+	return c
+
+## Множитель погружения в снег от снегоступов и лыж (1 — без них).
+func snow_k() -> float:
+	var id := String(main.worn.get("snow", "")) if main != null else ""
+	return float(ITEMS.get(id, {}).get("snow_k", 1.0)) if id != "" else 1.0
+
+## Множитель скорости по снегу (лыжи ускоряют).
+func snow_speed() -> float:
+	var id := String(main.worn.get("snow", "")) if main != null else ""
+	return float(ITEMS.get(id, {}).get("snow_speed", 1.0)) if id != "" else 1.0
 
 func add_item(id: String, n: int = 1) -> bool:
 	if n <= 0:
@@ -256,6 +385,8 @@ func add_item(id: String, n: int = 1) -> bool:
 	return int(main.inv[id]) >= n
 
 func remove_item(id: String, n: int = 1) -> bool:
+	if n <= 0:
+		return true
 	var worn_count := 0
 	for slot: String in main.worn:
 		if String(main.worn[slot]) == id:
@@ -269,7 +400,7 @@ func remove_item(id: String, n: int = 1) -> bool:
 		main.hero.tools.sync()
 	return true
 
-## Вес в коробе: то, что в руке и на поясе, не считается.
+## Вес в коробе: то, что в руке, на поясе, за спиной и надето, не считается.
 func weight() -> float:
 	var w := 0.0
 	var tools: Node = main.hero.tools if main.hero != null else null
@@ -288,7 +419,7 @@ func can_add(kind: String, amount: int = 1) -> bool:
 		return true
 	if main != null and bool(main.get("creative_mode")):
 		return true
-	return weight() + float(ITEMS.get(kind, {}).get("w", 0.3)) * float(amount) <= CAPACITY + 0.001
+	return weight() + float(ITEMS.get(kind, {}).get("w", 0.3)) * float(amount) <= capacity() + 0.001
 
 func _name(kind: String) -> String:
 	if ITEMS.has(kind):
@@ -319,7 +450,10 @@ func station_ok(st: String) -> bool:
 		return bool(main.call("station_near", st))
 	return false
 
-## Рецепты: сначала руками, потом у огня/печи (если рядом).
+func _ready_now(id: String) -> bool:
+	return missing(id).is_empty() and station_ok(_station(id)) and _tool_ok(id)
+
+## Все рецепты (с учётом фильтра): сначала то, что можно сделать сейчас.
 func recipes() -> Array:
 	var out: Array = []
 	for id: String in EXTRA:
@@ -327,6 +461,11 @@ func recipes() -> Array:
 	for id: String in ITEMS:
 		if ITEMS[id].has("craft"):
 			out.append(id)
+	if cfilter != "all":
+		out = out.filter(func(id: String) -> bool:
+			if cfilter == "ready":
+				return _ready_now(id)
+			return _group(id) == cfilter)
 	var readiness := func(id: String) -> Array:
 		var miss: Dictionary = missing(id)
 		var total := 0
@@ -350,11 +489,7 @@ func missing(id: String) -> Dictionary:
 	var out := {}
 	var rc := recipe(id)
 	for k: String in rc:
-		var worn_count := 0
-		for slot: String in main.worn:
-			if String(main.worn[slot]) == k:
-				worn_count += 1
-		var have: int = count(k) - (int(main.hero.tools.equipped_count(k)) if main.hero.tools != null else 0) - worn_count
+		var have := available(k)
 		if have < int(rc[k]):
 			out[k] = int(rc[k]) - have
 	return out
@@ -368,6 +503,25 @@ func _tool_ok(id: String) -> bool:
 			return false
 	# --- /core ---
 	return not EXTRA_TOOL.has(id) or main.hero.has_tool(String(EXTRA_TOOL[id]))
+
+## Что мешает сделать вещь, по-русски: станция, орудия, материалы с источниками. "" — можно.
+func craft_block_reason(id: String) -> String:
+	var parts := PackedStringArray()
+	var st := _station(id)
+	if st != "" and not station_ok(st):
+		parts.append("нужно: " + String(STATION_NAME.get(st, st)))
+	if not _tool_ok(id):
+		var lack := PackedStringArray()
+		for t: String in ITEMS.get(id, {}).get("need", []):
+			if count(t) <= 0:
+				lack.append(_name(t).to_lower())
+		if EXTRA_TOOL.has(id) and not main.hero.has_tool(String(EXTRA_TOOL[id])):
+			lack.append(_name(String(EXTRA_TOOL[id])).to_lower())
+		parts.append("нужны орудия: " + ", ".join(lack))
+	var miss := missing(id)
+	if not miss.is_empty():
+		parts.append("не хватает: " + "; ".join(IT.shortage_text(miss)))
+	return ". ".join(parts)
 
 func craft(id: String) -> bool:
 	if not missing(id).is_empty() or not station_ok(_station(id)) or not _tool_ok(id):
@@ -383,7 +537,7 @@ func craft(id: String) -> bool:
 		for k: String in rc:
 			consumed_weight += float(ITEMS.get(k, {}).get("w", 0.3)) * float(rc[k])
 		var output_weight := float(ITEMS.get(id, {}).get("w", 0.3)) * float(output_count)
-		if weight() - consumed_weight + output_weight > CAPACITY + 0.001:
+		if weight() - consumed_weight + output_weight > capacity() + 0.001:
 			main._say("В коробе нет места для готового предмета")
 			return false
 		for k: String in rc:
@@ -406,11 +560,28 @@ func craft(id: String) -> bool:
 
 func _use() -> void:
 	if tab == 1:
+		if rsel == "":
+			return
+		if not _ready_now(rsel):
+			var why := craft_block_reason(rsel)
+			main._say(("Нельзя сделать: " + why) if why != "" else "Нельзя сделать")
+			return
 		craft(rsel)
+		return
+	if tab == 2:
+		if sel != "":
+			_wear_toggle(sel)
+		return
+	if tab == 3:
+		map_off = Vector2.ZERO
 		return
 	if sel == "":
 		return
-	if ITEMS.get(sel, {}).has("tool"):
+	var d: Dictionary = ITEMS.get(sel, {})
+	if d.has("wear"):
+		_wear_toggle(sel)
+		return
+	if d.has("tool"):
 		# --- combat: состояние рук и пояса — только через hero_tools ---
 		var tools: Node = main.hero.tools
 		if tools.held == sel:
@@ -418,12 +589,24 @@ func _use() -> void:
 		else:
 			tools.draw(sel)
 		return
-	if not ITEMS.get(sel, {}).has("eat"):
+	if sel == "bandage":
+		main.bandage()
+		_pick_default()
 		return
-	var e: Array = ITEMS[sel]["eat"]
+	if not d.has("eat") and not d.has("cure"):
+		return
+	if String(d.get("cure", "")) == "fracture" and not main.injuries.has("перелом ноги"):
+		main._say("Перелома нет: шина пригодится позже")
+		return
+	# сначала списываем вещь: съеденное не остаётся в коробе и не пропадает без эффекта
+	var id := sel
+	if not remove_item(id, 1):
+		main._say("Эту вещь сейчас нельзя использовать")
+		return
+	var e: Array = d.get("eat", [0.0, 0.0, 0.0])
 	# --- core: миска и ложка (сытнее), горячее греет — main.core_eat() ---
 	if main.has_method("core_eat"):
-		e = main.core_eat(sel, e)
+		e = main.core_eat(id, e)
 	# --- /core ---
 	main.hunger = clampf(float(main.hunger) + float(e[0]), 0.0, 1.0)
 	main.thirst = clampf(float(main.thirst) + float(e[1]), 0.0, 1.0)
@@ -432,9 +615,25 @@ func _use() -> void:
 		main.flash.color.a = 0.25
 		main._say("Мухомор! Отравление")
 	else:
-		main._say("Съел: " + _name(sel).to_lower())
+		if float(e[2]) > 0.0:
+			main.health = minf(1.0, float(main.health) + float(e[2]))
+		main._say(("Применил: " if d.has("cure") else "Съел: ") + _name(id).to_lower())
+	if d.has("cure"):
+		_cure(String(d["cure"]))
 	main.hero.pack_eat()
-	_take(sel)
+	_pick_default()
+
+## Лечебное действие вещи: wound — рана и кровь, fracture — перелом (шина).
+func _cure(kind: String) -> void:
+	match kind:
+		"wound":
+			main.bleed = 0.0
+			for k in main.injuries.keys():
+				if String(k).begins_with("рана"):
+					main.injuries[k] = minf(float(main.injuries[k]), 8.0)
+		"fracture":
+			main.injuries["перелом ноги"] = minf(float(main.injuries["перелом ноги"]), 36.0)
+			main._say("Шина наложена: нога заживает быстрее")
 
 func _belt() -> void:
 	var tools: Node = main.hero.tools
@@ -456,154 +655,235 @@ func _belt() -> void:
 func _drop() -> void:
 	if sel == "":
 		return
+	var id := sel
+	# сначала убираем вещь из короба; если не вышло (надета, в руке) — на землю ничего не кладём
+	if not remove_item(id, 1):
+		main._say("Сначала снимите эту вещь")
+		return
 	# охота (hunt.gd): шкура, мясо, тушка ложатся на землю моделью
 	if main.get("hunt") != null:
 		var yaw: float = main.hero.body.rotation.y
-		main.hunt.drop_item(sel, main.hero.position + Vector3(sin(yaw), 0, cos(yaw)) * 0.8)
-	main._say("Выбросил: " + _name(sel).to_lower())
-	_take(sel)
-
-func _take(kind: String) -> void:
-	remove_item(kind, 1)
+		main.hunt.drop_item(id, main.hero.position + Vector3(sin(yaw), 0, cos(yaw)) * 0.8)
+	main._say("Выбросил: " + _name(id).to_lower())
 	_pick_default()
 
+# ---------- ввод: касания и мышь сведены к одним действиям ----------
+
+## Окно прокручиваемого списка текущей вкладки: Rect2(x, y, ширина, высота).
+func _view() -> Rect2:
+	match tab:
+		0:
+			return Rect2(GRID.x, GRID.y, COLS * PCELL + (COLS - 1) * PGAP, PROWS * (PCELL + PGAP) - PGAP)
+		1:
+			return Rect2(GRID.x, GRID.y, 574, LIST_B - GRID.y)
+	return Rect2(GRID.x, 124.0, 574, LIST_B - 124.0)
+
+func _row_h() -> float:
+	return PCELL + PGAP if tab == 0 else ROW_H
+
+func _items_count() -> int:
+	match tab:
+		0:
+			return int(ceil(float(_kinds().size()) / COLS))
+		1:
+			return recipes().size()
+	return _wearables().size()
+
+func _vis_rows() -> int:
+	var v := _view()
+	return int((v.size.y + (PGAP if tab == 0 else 0.0)) / _row_h())
+
+func _max_scroll() -> float:
+	return maxf(0.0, float(_items_count() - _vis_rows()) * _row_h())
+
+## Прокрутка, привязанная к строкам.
+func _scroll_now() -> float:
+	if tab > 2:
+		return 0.0
+	var rh := _row_h()
+	scr[tab] = clampf(float(scr[tab]), 0.0, _max_scroll())
+	return roundf(float(scr[tab]) / rh) * rh
+
+func _scroll_by(rows: float) -> void:
+	if tab > 2:
+		return
+	scr[tab] = clampf(float(scr[tab]) + rows * _row_h(), 0.0, _max_scroll())
+	sheet.queue_redraw()
+
 func _sheet_input(e: InputEvent) -> void:
-	var rs := recipes() if tab == 1 else []
-	var max_scroll := maxf(0.0, float(rs.size()) * ROW_H - (640.0 - GRID.y))
-	if e is InputEventScreenTouch and e.pressed and e.position.y < 100.0 and e.position.x > 210.0 and e.position.x < 800.0:
-		tab = clampi(int((e.position.x - 210.0) / 175.0), 0, 3)
-		sheet.queue_redraw()
-		return
-	if tab == 2 and e is InputEventScreenTouch:
-		var clothing_touch := e as InputEventScreenTouch
-		if clothing_touch.pressed:
-			if clothing_touch.position.x < 610.0 and clothing_touch.position.y >= GRID.y and clothing_touch.position.y <= 640.0:
-				var clothing_list := _wearables()
-				var clothing_index := int((clothing_touch.position.y - GRID.y) / ROW_H)
-				if clothing_index >= 0 and clothing_index < clothing_list.size():
-					sel = clothing_list[clothing_index]
-			elif clothing_touch.position.x >= 640.0 and clothing_touch.position.y >= 500.0 and sel != "":
-				_wear_toggle(sel)
-			sheet.queue_redraw()
-		return
-	if tab == 1:
-		if e is InputEventMouseButton:
-			var mb := e as InputEventMouseButton
-			if mb.button_index == MOUSE_BUTTON_WHEEL_UP and mb.pressed:
-				craft_scroll = maxf(0.0, craft_scroll - ROW_H * 2.0)
-				sheet.queue_redraw()
-				return
-			if mb.button_index == MOUSE_BUTTON_WHEEL_DOWN and mb.pressed:
-				craft_scroll = minf(max_scroll, craft_scroll + ROW_H * 2.0)
-				sheet.queue_redraw()
-				return
-			if mb.button_index == MOUSE_BUTTON_LEFT:
-				if mb.pressed and mb.position.x >= 604.0 and mb.position.x <= 642.0 and mb.position.y >= GRID.y and mb.position.y <= 640.0 and max_scroll > 0.0:
-					_craft_dragging = true
-					_craft_drag_mode = "scrollbar"
-					var track_top := GRID.y
-					var track_h_mouse := 516.0
-					var thumb_h_mouse := maxf(42.0, track_h_mouse * track_h_mouse / (float(rs.size()) * ROW_H))
-					var thumb_y_mouse := track_top + (track_h_mouse - thumb_h_mouse) * craft_scroll / max_scroll
-					_craft_bar_offset = mb.position.y - thumb_y_mouse if mb.position.y >= thumb_y_mouse and mb.position.y <= thumb_y_mouse + thumb_h_mouse else thumb_h_mouse * 0.5
-					var next_top_mouse := clampf(mb.position.y - _craft_bar_offset, track_top, track_top + track_h_mouse - thumb_h_mouse)
-					craft_scroll = (next_top_mouse - track_top) / maxf(track_h_mouse - thumb_h_mouse, 1.0) * max_scroll
-					sheet.queue_redraw()
-					return
-				if mb.pressed and mb.position.x < 604.0 and mb.position.y >= GRID.y and mb.position.y <= 640.0:
-					_craft_dragging = true
-					_craft_drag_mode = "list"
-					_craft_drag_y = mb.position.y
-					_craft_scroll_start = craft_scroll
-					var row_i := int((mb.position.y - GRID.y + craft_scroll) / ROW_H)
-					if row_i >= 0 and row_i < rs.size():
-						rsel = rs[row_i]
-					sheet.queue_redraw()
-					return
-				elif not mb.pressed:
-					_craft_dragging = false
-		if e is InputEventScreenTouch:
-			var touch := e as InputEventScreenTouch
-			if not touch.pressed:
-				_craft_dragging = false
-				return
-			if touch.position.y >= GRID.y and touch.position.y <= 640.0:
-				if touch.position.x >= 604.0 and touch.position.x <= 642.0 and max_scroll > 0.0:
-					_craft_dragging = true
-					_craft_drag_mode = "scrollbar"
-					var track_h_touch := 516.0
-					var thumb_h_touch := maxf(42.0, track_h_touch * track_h_touch / (float(rs.size()) * ROW_H))
-					var thumb_y_touch := GRID.y + (track_h_touch - thumb_h_touch) * craft_scroll / max_scroll
-					_craft_bar_offset = touch.position.y - thumb_y_touch if touch.position.y >= thumb_y_touch and touch.position.y <= thumb_y_touch + thumb_h_touch else thumb_h_touch * 0.5
-					var next_top_touch := clampf(touch.position.y - _craft_bar_offset, GRID.y, GRID.y + track_h_touch - thumb_h_touch)
-					craft_scroll = (next_top_touch - GRID.y) / maxf(track_h_touch - thumb_h_touch, 1.0) * max_scroll
-				elif touch.position.x < 604.0:
-					_craft_dragging = true
-					_craft_drag_mode = "list"
-					_craft_drag_y = touch.position.y
-					_craft_scroll_start = craft_scroll
-					var row_i := int((touch.position.y - GRID.y + craft_scroll) / ROW_H)
-					if row_i >= 0 and row_i < rs.size():
-						rsel = rs[row_i]
-				sheet.queue_redraw()
-				return
-		if e is InputEventScreenDrag and _craft_dragging:
-			var drag := e as InputEventScreenDrag
-			if _craft_drag_mode == "scrollbar":
-				var track_h_drag := 516.0
-				var thumb_h_drag := maxf(42.0, track_h_drag * track_h_drag / (float(rs.size()) * ROW_H))
-				var top_drag := clampf(drag.position.y - _craft_bar_offset, GRID.y, GRID.y + track_h_drag - thumb_h_drag)
-				craft_scroll = (top_drag - GRID.y) / maxf(track_h_drag - thumb_h_drag, 1.0) * max_scroll
+	if e is InputEventScreenTouch:
+		var st := e as InputEventScreenTouch
+		if st.pressed:
+			_ptr_down(st.position, true)
+		else:
+			_ptr_up()
+	elif e is InputEventScreenDrag:
+		_ptr_move((e as InputEventScreenDrag).position)
+	elif e is InputEventMouseButton:
+		var mb := e as InputEventMouseButton
+		if mb.button_index == MOUSE_BUTTON_WHEEL_UP and mb.pressed:
+			_scroll_by(-1.0)
+		elif mb.button_index == MOUSE_BUTTON_WHEEL_DOWN and mb.pressed:
+			_scroll_by(1.0)
+		elif mb.button_index == MOUSE_BUTTON_LEFT:
+			if mb.pressed:
+				_ptr_down(mb.position, false)
 			else:
-				craft_scroll = clampf(_craft_scroll_start - (drag.position.y - _craft_drag_y), 0.0, max_scroll)
-			sheet.queue_redraw()
-			return
-		if e is InputEventMouseMotion and _craft_dragging:
-			var motion := e as InputEventMouseMotion
-			if _craft_drag_mode == "scrollbar":
-				var track_h_motion := 516.0
-				var thumb_h_motion := maxf(42.0, track_h_motion * track_h_motion / (float(rs.size()) * ROW_H))
-				var top_motion := clampf(motion.position.y - _craft_bar_offset, GRID.y, GRID.y + track_h_motion - thumb_h_motion)
-				craft_scroll = (top_motion - GRID.y) / maxf(track_h_motion - thumb_h_motion, 1.0) * max_scroll
-			else:
-				craft_scroll = clampf(_craft_scroll_start - (motion.position.y - _craft_drag_y), 0.0, max_scroll)
-			sheet.queue_redraw()
-			return
-	if not (e is InputEventMouseButton and e.pressed and e.button_index == MOUSE_BUTTON_LEFT):
+				_ptr_up()
+	elif e is InputEventMouseMotion and _drag != "":
+		_ptr_move((e as InputEventMouseMotion).position)
+
+func _ptr_down(pos: Vector2, from_touch: bool) -> void:
+	# одно касание приходит и как касание, и как эмулированная мышь: второе игнорируем
+	var now := Time.get_ticks_msec()
+	if not from_touch and now - _last_down_ms < 150 and pos.distance_to(_last_down_pos) < 6.0:
 		return
-	var pos: Vector2 = e.position
-	if pos.y < 100.0 and pos.x > 210.0 and pos.x < 800.0:
+	if from_touch:
+		_last_down_ms = now
+		_last_down_pos = pos
+	_down_pos = pos
+	_drag = ""
+	_drag_moved = 0.0
+	if pos.y < 100.0 and pos.x > 210.0 and pos.x < 910.0:
 		tab = clampi(int((pos.x - 210.0) / 175.0), 0, 3)
+		if tab == 0:
+			_pick_default()
 		sheet.queue_redraw()
 		return
-	if tab == 2:
-		if pos.x < 610.0 and pos.y >= GRID.y and pos.y <= 640.0:
-			var wearable := _wearables()
-			var wi := int((pos.y - GRID.y) / ROW_H)
-			if wi >= 0 and wi < wearable.size():
-				sel = wearable[wi]
-		elif pos.x >= 640.0 and pos.y >= 500.0 and sel != "":
-			_wear_toggle(sel)
+	if tab <= 1 and pos.y >= CHIP_Y and pos.y < CHIP_Y + CHIP_H and pos.x >= 30.0 and pos.x <= 610.0:
+		for c: Array in _chips():
+			if (c[2] as Rect2).has_point(pos):
+				_chip_pressed(String(c[0]))
+				break
 		sheet.queue_redraw()
 		return
 	if tab == 3:
-		return
-	if tab == 1:
-		if pos.x < 610.0 and pos.y >= GRID.y and pos.y <= 640.0:
-			var i := int((pos.y - GRID.y + craft_scroll) / ROW_H)
-			if i >= 0 and i < rs.size():
-				rsel = rs[i]
+		if Rect2(76.0, 142.0, 29.0 * 18.0, 25.0 * 18.0).has_point(pos):
+			_drag = "map"
+			_drag_pos = pos
+		elif map_off != Vector2.ZERO and Rect2(644.0, 570.0, 280.0, 48.0).has_point(pos):
+			map_off = Vector2.ZERO
 		sheet.queue_redraw()
 		return
-	var p: Vector2 = pos - GRID
-	var cx := int(p.x / (CELL + GAP))
-	var cy := int(p.y / (CELL + GAP))
-	if p.x >= 0 and p.y >= 0 and cx < COLS and cy < ROWS:
-		var i := cy * COLS + cx
-		var ks := _kinds()
-		if i < ks.size():
-			sel = ks[i]
-			sheet.queue_redraw()
+	if tab == 2 and Rect2(660.0, 548.0, 250.0, 56.0).has_point(pos):
+		if sel != "":
+			_wear_toggle(sel)
+		sheet.queue_redraw()
+		return
+	var v := _view()
+	var ms := _max_scroll()
+	if ms > 0.0 and pos.x >= TRACK_X - 6.0 and pos.x <= TRACK_X + 34.0 and pos.y >= v.position.y and pos.y <= v.end.y:
+		_drag = "bar"
+		var th := _thumb()
+		_bar_off = pos.y - th.position.y if th.has_point(pos) else th.size.y * 0.5
+		_bar_apply(pos.y)
+		sheet.queue_redraw()
+		return
+	if pos.x >= v.position.x and pos.x <= v.end.x + 12.0 and pos.y >= v.position.y and pos.y <= v.end.y:
+		_drag = "list"
+		_drag_y = pos.y
+		_drag_scr = float(scr[tab])
+
+func _ptr_move(pos: Vector2) -> void:
+	match _drag:
+		"list":
+			var dy := pos.y - _drag_y
+			_drag_moved = maxf(_drag_moved, absf(dy))
+			scr[tab] = clampf(_drag_scr - dy, 0.0, _max_scroll())
+		"bar":
+			_bar_apply(pos.y)
+		"map":
+			map_off -= (pos - _drag_pos) / 18.0
+			map_off = Vector2(clampf(map_off.x, -400.0, 400.0), clampf(map_off.y, -400.0, 400.0))
+			_drag_pos = pos
+	sheet.queue_redraw()
+
+func _ptr_up() -> void:
+	if _drag == "list" and _drag_moved < 14.0:
+		_tap(_down_pos)
+	_drag = ""
+	sheet.queue_redraw()
+
+## Полоса прокрутки: рейка и ползунок.
+func _track() -> Rect2:
+	var v := _view()
+	return Rect2(TRACK_X, v.position.y, 22.0, v.size.y)
+
+func _thumb() -> Rect2:
+	var t := _track()
+	var ms := _max_scroll()
+	var total := float(_items_count()) * _row_h()
+	var h := maxf(42.0, t.size.y * minf(1.0, t.size.y / maxf(total, 1.0)))
+	var y := t.position.y + (t.size.y - h) * (float(scr[tab]) / ms if ms > 0.0 else 0.0)
+	return Rect2(t.position.x + 3.0, y, 16.0, h)
+
+func _bar_apply(py: float) -> void:
+	var t := _track()
+	var th := _thumb()
+	var top := clampf(py - _bar_off, t.position.y, t.end.y - th.size.y)
+	scr[tab] = (top - t.position.y) / maxf(t.size.y - th.size.y, 1.0) * _max_scroll()
+
+## Короткое касание списка: выбрать вещь, рецепт или одежду под пальцем.
+func _tap(pos: Vector2) -> void:
+	var v := _view()
+	var off := _scroll_now()
+	match tab:
+		0:
+			var p := pos - v.position + Vector2(0, off)
+			var cx := int(p.x / (PCELL + PGAP))
+			var cy := int(p.y / (PCELL + PGAP))
+			if p.x >= 0 and p.y >= 0 and cx < COLS:
+				var i := cy * COLS + cx
+				var ks := _kinds()
+				if i < ks.size():
+					sel = ks[i]
+		1:
+			var rs := recipes()
+			var i2 := int((pos.y - v.position.y + off) / ROW_H)
+			if i2 >= 0 and i2 < rs.size():
+				rsel = rs[i2]
+		2:
+			var ws := _wearables()
+			var i3 := int((pos.y - v.position.y + off) / ROW_H)
+			if i3 >= 0 and i3 < ws.size():
+				sel = ws[i3]
+
+## Подписи и области фильтров над списком: [[id, подпись, Rect2], ...].
+func _chips() -> Array:
+	var ids: Array = []
+	if tab == 0:
+		ids = IT.GROUP_ORDER.duplicate()
+		ids.append("sort")
+	else:
+		ids = ["all", "ready", "food", "mat", "tool", "wear", "ware"]
+	var out: Array = []
+	var n := ids.size()
+	var gap := 4.0
+	var w := (574.0 - gap * (n - 1)) / n
+	for i in n:
+		var id: String = ids[i]
+		var label := String(IT.GROUPS.get(id, ""))
+		if id == "ready":
+			label = "Можно"
+		elif id == "sort":
+			label = SORTS[sort_mode]
+		out.append([id, label, Rect2(GRID.x + i * (w + gap), CHIP_Y, w, CHIP_H)])
+	return out
+
+func _chip_pressed(id: String) -> void:
+	if tab == 0:
+		if id == "sort":
+			sort_mode = (sort_mode + 1) % SORTS.size()
+		else:
+			filter = id
+		scr[0] = 0.0
+		_pick_default()
+	else:
+		cfilter = id
+		scr[1] = 0.0
+		var rs := recipes()
+		if not rs.has(rsel):
+			rsel = rs[0] if not rs.is_empty() else ""
 
 # ---------- рисование листа ----------
 
@@ -615,7 +895,7 @@ const BAD_C := Color(0.62, 0.16, 0.1)
 func _draw_sheet() -> void:
 	var ci := sheet
 	var f := ThemeDB.fallback_font
-	var sz := Vector2(980, 782)
+	var sz := Vector2(SHEET_W, SHEET_H)
 	# тень и лист с рваным краем, пятна краски
 	var sh := PackedVector2Array()
 	for p in _edge:
@@ -646,8 +926,6 @@ func _draw_sheet() -> void:
 		var lbl: String = ["Короб", "Ремесло", "Одежда", "Карта"][t]
 		ci.draw_string(f, Vector2(r.position.x, r.position.y + 48), lbl, HORIZONTAL_ALIGNMENT_CENTER, r.size.x, 36, INK if on else Color(INK, 0.6))
 	var w := weight()
-	ci.draw_string_outline(f, Vector2(sz.x - 220, 66), "%.1f/%d кг" % [w, int(CAPACITY)], HORIZONTAL_ALIGNMENT_RIGHT, 190, 28, 6, Color(0.93, 0.9, 0.82))
-	ci.draw_string(f, Vector2(sz.x - 220, 66), "%.1f/%d кг" % [w, int(CAPACITY)], HORIZONTAL_ALIGNMENT_RIGHT, 190, 28, INK)
 	ci.draw_string(f, Vector2(36, 70), "Тайга", HORIZONTAL_ALIGNMENT_LEFT, -1, 40, Color(INK, 0.85))
 	if tab == 0:
 		_draw_pack(ci, f, w)
@@ -664,11 +942,52 @@ func _cell_bg(ci: CanvasItem, r: Rect2) -> void:
 	ci.draw_line(r.position, Vector2(r.end.x, r.position.y), UI.BORDER, 2.0)
 	ci.draw_line(r.position, Vector2(r.position.x, r.end.y), UI.BORDER, 2.0)
 
+## Строка текста, которая сама уменьшает шрифт, чтобы поместиться в ширину.
+func _fit_text(ci: CanvasItem, f: Font, pos: Vector2, t: String, w: float, fs: int, min_fs: int, col: Color, align: int = HORIZONTAL_ALIGNMENT_LEFT) -> void:
+	var s := fs
+	while s > min_fs and f.get_string_size(t, HORIZONTAL_ALIGNMENT_LEFT, -1, s).x > w:
+		s -= 1
+	ci.draw_string(f, pos, t, align, w, s, col)
+
+func _draw_chips(ci: CanvasItem, f: Font) -> void:
+	for c: Array in _chips():
+		var id: String = c[0]
+		var r: Rect2 = c[2]
+		var on: bool = (tab == 0 and id == filter) or (tab == 1 and id == cfilter)
+		ci.draw_rect(r, UI.PANEL_HOVER if on else UI.PANEL_SOFT)
+		ci.draw_rect(r, UI.ACCENT if on else UI.BORDER, false, 3.0 if on else 1.5)
+		if id == "sort":
+			ci.draw_string(f, r.position + Vector2(0, 15), "сорт.", HORIZONTAL_ALIGNMENT_CENTER, r.size.x, 14, Color(INK, 0.6))
+			_fit_text(ci, f, r.position + Vector2(0, 34), String(c[1]), r.size.x - 4.0, 21, 13, UI.ACCENT_HI, HORIZONTAL_ALIGNMENT_CENTER)
+		else:
+			_fit_text(ci, f, r.position + Vector2(0, 28), String(c[1]), r.size.x - 6.0, 22, 12, INK if on else Color(INK, 0.75), HORIZONTAL_ALIGNMENT_CENTER)
+
+## Рейка прокрутки списка текущей вкладки.
+func _draw_scrollbar(ci: CanvasItem) -> void:
+	var t := _track()
+	ci.draw_rect(t, Color(0.22, 0.19, 0.14, 0.38))
+	if _max_scroll() > 0.0:
+		var th := _thumb()
+		ci.draw_rect(th, UI.ACCENT)
+		ci.draw_rect(Rect2(th.position.x + 4.0, th.position.y + 5.0, 8.0, maxf(8.0, th.size.y - 10.0)), Color(1.0, 0.88, 0.7, 0.55))
+
 func _wearables() -> Array:
 	var out: Array = []
-	for id: String in _kinds():
+	for id: String in _all_kinds():
 		if ITEMS.get(id, {}).has("wear"):
 			out.append(id)
+	return out
+
+## Все вещи короба без фильтра (для вкладки одежды).
+func _all_kinds() -> Array:
+	var out: Array = []
+	for k in main.inv.keys():
+		if int(main.inv[k]) > 0:
+			out.append(String(k))
+	out.sort_custom(func(a: String, b: String) -> bool:
+		var sa := SLOTS.find(String(ITEMS.get(a, {}).get("wear", "")))
+		var sb := SLOTS.find(String(ITEMS.get(b, {}).get("wear", "")))
+		return sa < sb if sa != sb else _name(a) < _name(b))
 	return out
 
 func _wear_toggle(id: String) -> void:
@@ -676,6 +995,12 @@ func _wear_toggle(id: String) -> void:
 	if slot == "":
 		return
 	if String(main.worn.get(slot, "")) == id:
+		# снимаемый рюкзак возвращается в вес: нельзя, если вещи не поместятся
+		if slot == "back" and not bool(main.get("creative_mode")):
+			var cap_after := CAPACITY
+			if weight() + float(ITEMS.get(id, {}).get("w", 0.3)) > cap_after + 0.001:
+				main._say("Сначала разгрузите короб: без рюкзака вещи не поместятся")
+				return
 		main.worn.erase(slot)
 		if main.hero != null:
 			main.hero.refresh_clothing()
@@ -686,56 +1011,102 @@ func _wear_toggle(id: String) -> void:
 		main.hero.refresh_clothing()
 	main._say("Надето: " + _name(id).to_lower())
 
+func _effects(id: String) -> PackedStringArray:
+	var d: Dictionary = ITEMS.get(id, {})
+	var eff := PackedStringArray()
+	if d.has("eat"):
+		var e: Array = d["eat"]
+		if float(e[0]) != 0.0:
+			eff.append("сытость %+d%%" % int(round(float(e[0]) * 100.0)))
+		if float(e[1]) != 0.0:
+			eff.append("жажда %+d%%" % int(round(float(e[1]) * 100.0)))
+		if float(e[2]) != 0.0:
+			eff.append("здоровье %+d%%" % int(round(float(e[2]) * 100.0)))
+	if d.has("warm") and not d.has("wear"):
+		eff.append("согревает")
+	if d.has("wear"):
+		eff.append("слот: " + String(SLOT_NAME.get(String(d["wear"]), "")).to_lower())
+		if float(d.get("warm", 0.0)) > 0.0:
+			eff.append("тепло +%d%%" % int(round(float(d["warm"]) * 100.0)))
+	if d.has("cap"):
+		eff.append("ноша +%d кг" % int(d["cap"]))
+	if d.has("snow_k"):
+		eff.append("вязнешь в снегу на %d%% меньше" % int(round((1.0 - float(d["snow_k"])) * 100.0)))
+	if d.has("snow_speed"):
+		eff.append("по снегу быстрее")
+	if d.has("cap_water"):
+		eff.append("вмещает %d глотка воды" % int(d["cap_water"]))
+	if String(d.get("cure", "")) == "wound":
+		eff.append("лечит раны, останавливает кровь")
+	elif String(d.get("cure", "")) == "fracture":
+		eff.append("шина при переломе ноги")
+	return eff
+
 func _draw_clothes(ci: CanvasItem, f: Font) -> void:
 	var wearable := _wearables()
+	var v := _view()
+	var off := _scroll_now()
+	var rh := ROW_H
 	for i in wearable.size():
 		var id := String(wearable[i])
-		var y := GRID.y + i * ROW_H
+		var y := v.position.y + i * rh - off
+		if y < v.position.y - 1.0 or y + rh > v.end.y + 1.0:
+			continue
 		var slot := String(ITEMS[id].get("wear", ""))
 		var equipped := String(main.worn.get(slot, "")) == id
-		var r := Rect2(GRID.x, y, 574, ROW_H - 5)
+		var r := Rect2(v.position.x, y, 566, rh - 5)
 		ci.draw_rect(r, UI.PANEL_HOVER if equipped else UI.PANEL_SOFT)
-		ci.draw_rect(r, UI.BORDER, false, 1.5)
+		ci.draw_rect(r, UI.ACCENT if id == sel else UI.BORDER, false, 3.0 if id == sel else 1.5)
 		icon(ci, id, r.position + Vector2(26, 21), 17.0)
-		ci.draw_string(f, r.position + Vector2(56, 30), _name(id), HORIZONTAL_ALIGNMENT_LEFT, 300, 24, INK)
-		ci.draw_string(f, r.position + Vector2(370, 30), "Надето" if equipped else "В коробе", HORIZONTAL_ALIGNMENT_RIGHT, 170, 22, OK_C if equipped else Color(INK, 0.65))
+		_fit_text(ci, f, r.position + Vector2(56, 30), _name(id), 230.0, 24, 14, INK)
+		ci.draw_string(f, r.position + Vector2(290, 30), String(SLOT_NAME.get(slot, "")), HORIZONTAL_ALIGNMENT_LEFT, 120, 18, Color(INK, 0.6))
+		ci.draw_string(f, r.position + Vector2(400, 30), "Надето" if equipped else "В коробе", HORIZONTAL_ALIGNMENT_RIGHT, 156, 22, UI.GOOD if equipped else Color(INK, 0.65))
+	if wearable.is_empty():
+		ci.draw_multiline_string(f, v.position + Vector2(0, 60), "Одежды нет. Сшейте её во вкладке «Ремесло»: кожа, мех, лыко.", HORIZONTAL_ALIGNMENT_LEFT, 540, 26, 3, Color(INK, 0.7))
+	_draw_scrollbar(ci)
 	var dr := Rect2(640, 124, 304, 500)
 	ci.draw_rect(dr, Color(0.8, 0.7, 0.5, 0.55))
 	ci.draw_rect(dr, Color(0.45, 0.33, 0.2), false, 3.0)
-	ci.draw_string(f, Vector2(656, 166), "Экипировка", HORIZONTAL_ALIGNMENT_LEFT, 270, 28, INK)
-	var y2 := 218.0
+	ci.draw_string(f, Vector2(656, 158), "Экипировка", HORIZONTAL_ALIGNMENT_LEFT, 270, 28, INK)
+	var y2 := 196.0
 	var total_warm := 0.0
-	for slot in ["head", "body", "feet"]:
-		var id := String(main.worn.get(slot, ""))
-		if id != "":
-			total_warm += float(ITEMS.get(id, {}).get("warm", 0.0))
-		var slot_name: String = {"head": "Голова", "body": "Туловище", "feet": "Ноги"}.get(slot, slot)
-		ci.draw_string(f, Vector2(660, y2), "%s: %s" % [slot_name, _name(id) if id != "" else "пусто"], HORIZONTAL_ALIGNMENT_LEFT, 265, 22, INK)
-		y2 += 48.0
-	ci.draw_string(f, Vector2(660, 382), "Тепло одежды: +%d%%" % int(round(total_warm * 100.0)), HORIZONTAL_ALIGNMENT_LEFT, 265, 24, OK_C)
-	ci.draw_rect(Rect2(660, 520, 250, 62), UI.PANEL_HOVER)
-	ci.draw_rect(Rect2(660, 520, 250, 62), UI.BORDER, false, 2.0)
+	for slot: String in SLOTS:
+		var id2 := String(main.worn.get(slot, ""))
+		if id2 != "":
+			total_warm += float(ITEMS.get(id2, {}).get("warm", 0.0))
+			icon(ci, id2, Vector2(676, y2 - 6), 11.0)
+		_fit_text(ci, f, Vector2(698, y2), "%s: %s" % [SLOT_NAME.get(slot, slot), _name(id2) if id2 != "" else "пусто"], 236.0, 21, 13, INK if id2 != "" else Color(INK, 0.55))
+		y2 += 40.0
+	ci.draw_string(f, Vector2(660, 500), "Тепло одежды: +%d%%" % int(round(total_warm * 100.0)), HORIZONTAL_ALIGNMENT_LEFT, 265, 23, OK_C)
+	ci.draw_string(f, Vector2(660, 526), "Вместимость: %d кг" % int(capacity()), HORIZONTAL_ALIGNMENT_LEFT, 265, 21, OK_C)
 	var selected_slot := String(ITEMS.get(sel, {}).get("wear", ""))
 	var is_worn := selected_slot != "" and String(main.worn.get(selected_slot, "")) == sel
-	ci.draw_string(f, Vector2(660, 559), "Снять" if is_worn else "Надеть выбранное", HORIZONTAL_ALIGNMENT_CENTER, 250, 24, INK)
-	ci.draw_multiline_string(f, Vector2(660, 600), "Одежда сохраняется и повышает сопротивление холоду.", HORIZONTAL_ALIGNMENT_LEFT, 250, 20, 2, Color(INK, 0.75))
+	var br := Rect2(660, 548, 250, 56)
+	ci.draw_rect(br, UI.PANEL_HOVER if selected_slot != "" else UI.PANEL_SOFT)
+	ci.draw_rect(br, UI.BORDER, false, 2.0)
+	_fit_text(ci, f, br.position + Vector2(0, 37), "Снять" if is_worn else ("Надеть: " + _name(sel) if selected_slot != "" else "Выберите одежду"), br.size.x - 12.0, 24, 14, INK if selected_slot != "" else Color(INK, 0.5), HORIZONTAL_ALIGNMENT_CENTER)
 
+# ---------- карта ----------
+
+## Карта: открыты только исследованные клетки 16×16 м; ориентиры (места) подписаны.
+## Палец двигает карту, «К себе» возвращает к герою.
 func _draw_map(ci: CanvasItem, f: Font) -> void:
 	var cells: Dictionary = main.explored_map if main != null else {}
-	var center_x := floori(main.hero.position.x / 16.0)
-	var center_z := floori(main.hero.position.z / 16.0)
+	var center_x := floori(main.hero.position.x / 16.0) + roundi(map_off.x)
+	var center_z := floori(main.hero.position.z / 16.0) + roundi(map_off.y)
 	var cell_size := 18.0
 	var origin := Vector2(76.0, 142.0)
 	var cols := 29
 	var rows := 25
 	var map_rect := Rect2(origin, Vector2(cols * cell_size, rows * cell_size))
-	ci.draw_rect(map_rect, Color(0.28, 0.31, 0.25, 0.22))
+	ci.draw_rect(map_rect, Color(0.07, 0.09, 0.07, 0.9))
+	var marks: Dictionary = {}
 	for rz in rows:
 		for rx in cols:
 			var gx := center_x + rx - cols / 2
 			var gz := center_z + rz - rows / 2
 			var key := "%d,%d" % [gx, gz]
-			var r := Rect2(origin + Vector2(rx, rz) * cell_size, Vector2(cell_size - 1.0, cell_size - 1.0))
+			var r := Rect2(origin + Vector2(rx, rz) * cell_size, Vector2(cell_size, cell_size))
 			if not cells.has(key):
 				continue
 			var data: Dictionary = cells[key]
@@ -747,168 +1118,220 @@ func _draw_map(ci: CanvasItem, f: Font) -> void:
 			if bool(data.get("water", false)) or bool(data.get("lake", false)) or bool(data.get("river", false)):
 				col = Color(0.25, 0.46, 0.55) if bool(data.get("water", false)) or bool(data.get("lake", false)) else Color(0.34, 0.56, 0.62)
 			ci.draw_rect(r, col)
-		ci.draw_rect(map_rect, Color(0.28, 0.2, 0.13), false, 3.0)
-	var marker := origin + Vector2(cols / 2.0, rows / 2.0) * cell_size + Vector2(cell_size * 0.5, cell_size * 0.5)
-	ci.draw_colored_polygon(PackedVector2Array([marker + Vector2(0, -8), marker + Vector2(6, 6), marker + Vector2(-6, 6)]), Color(0.82, 0.22, 0.12))
+			var site := String(data.get("site", ""))
+			if site != "":
+				marks[site] = r.get_center()
+	# туман войны: контур неисследованного
+	ci.draw_rect(map_rect, Color(0.28, 0.2, 0.13), false, 3.0)
+	for nm: String in marks:
+		var p: Vector2 = marks[nm]
+		ci.draw_colored_polygon(PackedVector2Array([p + Vector2(0, -7), p + Vector2(6, 0), p + Vector2(0, 7), p + Vector2(-6, 0)]), Color(0.95, 0.8, 0.35))
+		var tw := f.get_string_size(nm, HORIZONTAL_ALIGNMENT_LEFT, -1, 15).x
+		var tx := clampf(p.x - tw * 0.5, map_rect.position.x + 2.0, map_rect.end.x - tw - 2.0)
+		ci.draw_string_outline(f, Vector2(tx, p.y - 10.0), nm, HORIZONTAL_ALIGNMENT_LEFT, -1, 15, 5, Color(0.05, 0.07, 0.05))
+		ci.draw_string(f, Vector2(tx, p.y - 10.0), nm, HORIZONTAL_ALIGNMENT_LEFT, -1, 15, Color(0.98, 0.93, 0.75))
+	# герой (если он в окне карты)
+	var hc := Vector2(floorf(main.hero.position.x / 16.0), floorf(main.hero.position.z / 16.0))
+	var hp := origin + (hc - Vector2(center_x - cols / 2, center_z - rows / 2)) * cell_size + Vector2(cell_size, cell_size) * 0.5
+	if map_rect.has_point(hp):
+		var yaw := float(main.hero.body.rotation.y)
+		var dirv := Vector2(sin(yaw), cos(yaw))
+		var side := Vector2(-dirv.y, dirv.x)
+		ci.draw_colored_polygon(PackedVector2Array([hp + dirv * 9.0, hp - dirv * 6.0 + side * 6.0, hp - dirv * 3.0, hp - dirv * 6.0 - side * 6.0]), Color(0.82, 0.22, 0.12))
+	# север
+	ci.draw_string(f, map_rect.position + Vector2(map_rect.size.x * 0.5 - 8.0, 20.0), "С", HORIZONTAL_ALIGNMENT_LEFT, -1, 18, Color(0.95, 0.93, 0.8, 0.75))
 	var info := Rect2(620, 142, 324, 482)
 	ci.draw_rect(info, Color(0.8, 0.7, 0.5, 0.55))
 	ci.draw_rect(info, Color(0.45, 0.33, 0.2), false, 3.0)
-	ci.draw_string(f, Vector2(640, 184), "Исследованная местность", HORIZONTAL_ALIGNMENT_LEFT, 285, 26, INK)
-	ci.draw_string(f, Vector2(640, 222), "Открыто участков: %d" % cells.size(), HORIZONTAL_ALIGNMENT_LEFT, 285, 22, INK)
-	var legends := [[Color(0.28, 0.43, 0.24), "Лес"], [Color(0.38, 0.43, 0.29), "Болото"], [Color(0.25, 0.46, 0.55), "Вода / озеро"], [Color(0.34, 0.56, 0.62), "Река"], [Color(0.28, 0.25, 0.2), "Гарь"]]
+	ci.draw_string(f, Vector2(640, 178), "Исследованная местность", HORIZONTAL_ALIGNMENT_LEFT, 285, 24, INK)
+	ci.draw_string(f, Vector2(640, 208), "Открыто участков: %d" % cells.size(), HORIZONTAL_ALIGNMENT_LEFT, 285, 20, INK)
+	var legends := [[Color(0.28, 0.43, 0.24), "Лес"], [Color(0.38, 0.43, 0.29), "Болото"], [Color(0.25, 0.46, 0.55), "Озеро"], [Color(0.34, 0.56, 0.62), "Река"], [Color(0.28, 0.25, 0.2), "Гарь"], [Color(0.95, 0.8, 0.35), "Ориентир"]]
 	for i in legends.size():
-		var yy := 280.0 + i * 48.0
-		ci.draw_rect(Rect2(644, yy - 18, 28, 24), legends[i][0])
-		ci.draw_string(f, Vector2(688, yy), legends[i][1], HORIZONTAL_ALIGNMENT_LEFT, 230, 22, INK)
-	ci.draw_multiline_string(f, Vector2(644, 550), "Карта открывается по мере исследования. Неизведанные участки не показываются.", HORIZONTAL_ALIGNMENT_LEFT, 275, 24, 3, Color(INK, 0.75))
+		var yy := 246.0 + i * 34.0
+		ci.draw_rect(Rect2(644, yy - 17, 26, 20), legends[i][0])
+		ci.draw_string(f, Vector2(682, yy), legends[i][1], HORIZONTAL_ALIGNMENT_LEFT, 230, 20, INK)
+	var names := marks.keys()
+	names.sort()
+	var ny := 466.0
+	ci.draw_string(f, Vector2(640, ny - 4), "Ориентиры в окне:", HORIZONTAL_ALIGNMENT_LEFT, 285, 19, Color(INK, 0.8))
+	for i in mini(names.size(), 3):
+		ci.draw_string(f, Vector2(650, ny + 22 + i * 24), String(names[i]), HORIZONTAL_ALIGNMENT_LEFT, 270, 19, INK)
+	ci.draw_multiline_string(f, Vector2(644, 556), "Неизведанное не показано. Тяните карту пальцем.", HORIZONTAL_ALIGNMENT_LEFT, 280, 18, 2, Color(INK, 0.7))
+	if map_off != Vector2.ZERO:
+		var br := Rect2(644, 574, 280, 40)
+		ci.draw_rect(br, UI.PANEL_HOVER)
+		ci.draw_rect(br, UI.BORDER, false, 2.0)
+		ci.draw_string(f, br.position + Vector2(0, 28), "К себе", HORIZONTAL_ALIGNMENT_CENTER, br.size.x, 22, INK)
+
+# ---------- вкладка «Короб» ----------
 
 func _draw_pack(ci: CanvasItem, f: Font, w: float) -> void:
 	var tools: Node = main.hero.tools
+	_draw_chips(ci, f)
 	var ks := _kinds()
-	for i in COLS * ROWS:
-		var r := Rect2(GRID + Vector2((i % COLS) * (CELL + GAP), (i / COLS) * (CELL + GAP)), Vector2(CELL, CELL))
+	var v := _view()
+	var off := _scroll_now()
+	var rh := PCELL + PGAP
+	for i in ks.size():
+		var k: String = ks[i]
+		var r := Rect2(v.position + Vector2((i % COLS) * rh, (i / COLS) * rh - off), Vector2(PCELL, PCELL))
+		if r.position.y < v.position.y - 1.0 or r.end.y > v.end.y + 1.0:
+			continue
 		_cell_bg(ci, r)
-		if i < ks.size():
-			var k: String = ks[i]
-			icon(ci, k, r.get_center() + Vector2(0, -6), 34.0)
-			var n := "%d" % int(main.inv[k])
-			ci.draw_string_outline(f, r.end - Vector2(56, 10), n, HORIZONTAL_ALIGNMENT_RIGHT, 50, 26, 6, PAPER)
-			ci.draw_string(f, r.end - Vector2(56, 10), n, HORIZONTAL_ALIGNMENT_RIGHT, 50, 26, INK)
-			# метка: в руке / на поясе
-			var tag := ""
-			if tools != null and tools.held == k:
-				tag = "рука"
-			elif tools != null and tools.belt.has(k):
-				tag = "пояс"
-			if tag != "":
-				ci.draw_rect(Rect2(r.position + Vector2(4, 4), Vector2(56, 24)), Color(0.46, 0.31, 0.18, 0.9))
-				ci.draw_string(f, r.position + Vector2(4, 23), tag, HORIZONTAL_ALIGNMENT_CENTER, 56, 18, Color(0.98, 0.93, 0.8))
-			if k == sel:
-				ci.draw_rect(Rect2(r.position - Vector2(3, 3), r.size + Vector2(6, 6)), Color(0.72, 0.3, 0.12), false, 5.0)
+		icon(ci, k, r.get_center() + Vector2(0, -8), 31.0)
+		var n := "%d" % int(main.inv[k])
+		ci.draw_string_outline(f, r.end - Vector2(54, 8), n, HORIZONTAL_ALIGNMENT_RIGHT, 48, 24, 6, PAPER)
+		ci.draw_string(f, r.end - Vector2(54, 8), n, HORIZONTAL_ALIGNMENT_RIGHT, 48, 24, INK)
+		# метка: в руке / на поясе / за спиной / надето
+		var tag := ""
+		if tools != null and tools.held == k:
+			tag = "рука"
+		elif tools != null and tools.belt.has(k):
+			tag = "пояс"
+		elif tools != null and tools.get("back") == k:
+			tag = "спина"
+		else:
+			for slot: String in main.worn:
+				if String(main.worn[slot]) == k:
+					tag = "надето"
+		if tag != "":
+			ci.draw_rect(Rect2(r.position + Vector2(4, 4), Vector2(56, 22)), Color(0.46, 0.31, 0.18, 0.92))
+			ci.draw_string(f, r.position + Vector2(4, 21), tag, HORIZONTAL_ALIGNMENT_CENTER, 56, 16, Color(0.98, 0.93, 0.8))
+		if k == sel:
+			ci.draw_rect(Rect2(r.position - Vector2(3, 3), r.size + Vector2(6, 6)), Color(0.72, 0.3, 0.12), false, 5.0)
+	# пустые ячейки под списком — чтобы сетка читалась
 	if ks.is_empty():
-		ci.draw_string(f, GRID + Vector2(0, CELL * 1.5 + 10), "Пусто. Собирайте хворост, камни, ягоды и грибы.", HORIZONTAL_ALIGNMENT_LEFT, 560, 26, Color(INK, 0.7))
+		var msg := "Пусто. Собирайте хворост, камни, ягоды и грибы." if filter == "all" else "В этой группе пока ничего нет."
+		ci.draw_multiline_string(f, v.position + Vector2(0, PCELL * 1.4), msg, HORIZONTAL_ALIGNMENT_LEFT, 500, 26, 3, Color(INK, 0.7))
+	_draw_scrollbar(ci)
 	# ноша
-	var fr := clampf(w / CAPACITY, 0.0, 1.0)
-	var br := Rect2(GRID.x, 584, COLS * CELL + (COLS - 1) * GAP, 40)
+	var cap := capacity()
+	var fr := clampf(w / cap, 0.0, 1.0)
+	var br := Rect2(GRID.x, 584, v.size.x, 40)
 	ci.draw_rect(br, Color(0.6, 0.5, 0.34))
 	var fc := Color(0.45, 0.6, 0.3).lerp(Color(0.8, 0.45, 0.15), smoothstep(0.5, 0.8, fr)).lerp(Color(0.75, 0.18, 0.12), smoothstep(0.85, 1.0, fr))
 	ci.draw_rect(Rect2(br.position, Vector2(br.size.x * fr, br.size.y)), fc)
 	ci.draw_rect(br, INK, false, 3.0)
-	ci.draw_string_outline(f, br.position + Vector2(14, 30), "Ноша: %.1f / %d кг" % [w, int(CAPACITY)], HORIZONTAL_ALIGNMENT_LEFT, -1, 26, 6, Color(PAPER, 0.8))
-	ci.draw_string(f, br.position + Vector2(14, 30), "Ноша: %.1f / %d кг" % [w, int(CAPACITY)], HORIZONTAL_ALIGNMENT_LEFT, -1, 26, INK)
-	# снаряжение: рука и пояс
+	var nt := "Ноша: %.1f / %d кг" % [w, int(cap)]
+	ci.draw_string_outline(f, br.position + Vector2(14, 30), nt, HORIZONTAL_ALIGNMENT_LEFT, -1, 26, 6, Color(PAPER, 0.8))
+	ci.draw_string(f, br.position + Vector2(14, 30), nt, HORIZONTAL_ALIGNMENT_LEFT, -1, 26, INK)
+	# снаряжение: рука, пояс, спина
 	var er := Rect2(640, 124, 304, 128)
 	ci.draw_rect(er, Color(0.8, 0.7, 0.5, 0.55))
 	ci.draw_rect(er, Color(0.45, 0.33, 0.2), false, 3.0)
-	var slots := [["Рука", tools.held if tools != null else ""], ["Пояс", tools.belt[0] if tools != null and tools.belt.size() > 0 else ""], ["Пояс", tools.belt[1] if tools != null and tools.belt.size() > 1 else ""]]
-	for i in 3:
-		var sr := Rect2(er.position + Vector2(12 + i * 98, 10), Vector2(86, 86))
+	var back_id: String = String(tools.get("back")) if tools != null and tools.get("back") != null else ""
+	var slots := [["Рука", tools.held if tools != null else ""], ["Пояс", tools.belt[0] if tools != null and tools.belt.size() > 0 else ""], ["Пояс", tools.belt[1] if tools != null and tools.belt.size() > 1 else ""], ["Спина", back_id]]
+	for i in 4:
+		var sr := Rect2(er.position + Vector2(10 + i * 72, 10), Vector2(64, 86))
 		_cell_bg(ci, sr)
 		var id: String = slots[i][1]
-		if id != "":
-			icon(ci, id, sr.get_center(), 30.0)
-		ci.draw_string(f, Vector2(sr.position.x, er.end.y - 8), slots[i][0], HORIZONTAL_ALIGNMENT_CENTER, sr.size.x, 20, Color(INK, 0.8))
+		if id != "" and id != "log":
+			icon(ci, id, sr.get_center() + Vector2(0, -4), 22.0)
+		ci.draw_string(f, Vector2(sr.position.x, er.end.y - 8), slots[i][0], HORIZONTAL_ALIGNMENT_CENTER, sr.size.x, 19, Color(INK, 0.8))
 	# описание выбранного
 	var dr := Rect2(640, 264, 304, 360)
 	ci.draw_rect(dr, Color(0.8, 0.7, 0.5, 0.55))
 	ci.draw_rect(dr, Color(0.45, 0.33, 0.2), false, 3.0)
 	if sel != "" and main.inv.has(sel):
-		ci.draw_circle(Vector2(dr.get_center().x, 330), 56, Color(0.74, 0.63, 0.44, 0.7))
-		icon(ci, sel, Vector2(dr.get_center().x, 330), 46.0)
-		ci.draw_string(f, Vector2(dr.position.x, 424), _name(sel), HORIZONTAL_ALIGNMENT_CENTER, dr.size.x, 34, INK)
+		ci.draw_circle(Vector2(dr.get_center().x, 326), 52, Color(0.74, 0.63, 0.44, 0.7))
+		icon(ci, sel, Vector2(dr.get_center().x, 326), 42.0)
+		_fit_text(ci, f, Vector2(dr.position.x + 8, 408), _name(sel), dr.size.x - 16, 32, 18, INK, HORIZONTAL_ALIGNMENT_CENTER)
 		var iw := float(ITEMS.get(sel, {}).get("w", 0.3))
-		ci.draw_string(f, Vector2(dr.position.x, 456), "%d шт. · %.2f кг" % [int(main.inv[sel]), iw * int(main.inv[sel])], HORIZONTAL_ALIGNMENT_CENTER, dr.size.x, 22, Color(INK, 0.75))
+		ci.draw_string(f, Vector2(dr.position.x, 436), "%d шт. · %.2f кг" % [int(main.inv[sel]), iw * int(main.inv[sel])], HORIZONTAL_ALIGNMENT_CENTER, dr.size.x, 21, Color(INK, 0.75))
 		var desc: String = ITEMS.get(sel, {}).get("desc", "")
-		ci.draw_multiline_string(f, Vector2(dr.position.x + 16, 490), desc, HORIZONTAL_ALIGNMENT_LEFT, dr.size.x - 32, 23, 4, INK)
-		if ITEMS.get(sel, {}).has("eat"):
-			var e: Array = ITEMS[sel]["eat"]
-			var eff := PackedStringArray()
-			if float(e[0]) != 0.0:
-				eff.append("сытость %+d%%" % int(round(float(e[0]) * 100.0)))
-			if float(e[1]) != 0.0:
-				eff.append("жажда %+d%%" % int(round(float(e[1]) * 100.0)))
-			if float(e[2]) != 0.0:
-				eff.append("здоровье %+d%%" % int(round(float(e[2]) * 100.0)))
-			ci.draw_multiline_string(f, Vector2(dr.position.x + 16, 600), ", ".join(eff), HORIZONTAL_ALIGNMENT_LEFT, dr.size.x - 32, 21, 2, BAD_C if float(e[2]) < 0.0 else OK_C)
+		ci.draw_multiline_string(f, Vector2(dr.position.x + 14, 466), desc, HORIZONTAL_ALIGNMENT_LEFT, dr.size.x - 28, 20, 5, INK)
+		var eff := _effects(sel)
+		if not eff.is_empty():
+			var bad: bool = ITEMS.get(sel, {}).has("eat") and float((ITEMS[sel]["eat"] as Array)[2]) < 0.0
+			ci.draw_multiline_string(f, Vector2(dr.position.x + 14, 578), ", ".join(eff), HORIZONTAL_ALIGNMENT_LEFT, dr.size.x - 28, 19, 2, BAD_C if bad else OK_C)
 	else:
 		ci.draw_string(f, Vector2(dr.position.x, 440), "Выберите вещь", HORIZONTAL_ALIGNMENT_CENTER, dr.size.x, 28, Color(INK, 0.6))
 
+# ---------- вкладка «Ремесло» ----------
+
 func _draw_craft(ci: CanvasItem, f: Font) -> void:
+	_draw_chips(ci, f)
 	var rs := recipes()
 	if rsel == "" or not rs.has(rsel):
-		rsel = rs[0] if not rs.is_empty() else ""
-	var max_scroll := maxf(0.0, float(rs.size()) * ROW_H - (640.0 - GRID.y))
-	craft_scroll = clampf(craft_scroll, 0.0, max_scroll)
+		if cfilter == "all" or not rs.is_empty():
+			rsel = rs[0] if not rs.is_empty() else ""
+		else:
+			rsel = ""
+	var v := _view()
+	var off := _scroll_now()
 	for i in rs.size():
 		var id: String = rs[i]
-		var y := GRID.y + i * ROW_H - craft_scroll
-		if y < GRID.y or y + ROW_H > 640.0:
+		var y := v.position.y + i * ROW_H - off
+		if y < v.position.y - 1.0 or y + ROW_H > v.end.y + 1.0:
 			continue
-		var r := Rect2(GRID.x, y, 574, ROW_H - 6)
-		var ok := missing(id).is_empty() and station_ok(_station(id)) and _tool_ok(id)
+		var r := Rect2(v.position.x, y, 566, ROW_H - 6)
+		var ok := _ready_now(id)
 		ci.draw_rect(r, Color(0.8, 0.7, 0.5, 0.75 if ok else 0.35))
 		if id == rsel:
 			ci.draw_rect(Rect2(r.position - Vector2(2, 2), r.size + Vector2(4, 4)), Color(0.72, 0.3, 0.12), false, 4.0)
 		icon(ci, id, r.position + Vector2(26, 22), 17.0)
 		var nm := "Разделать тушку" if id == "meat_raw" else ("Расколоть камни" if id == "flint" else _name(id))
-		ci.draw_string(f, r.position + Vector2(56, 32), nm, HORIZONTAL_ALIGNMENT_LEFT, 220, 25, INK if ok else Color(INK, 0.55))
+		_fit_text(ci, f, r.position + Vector2(52, 31), nm, 208.0, 24, 13, INK if ok else Color(INK, 0.55))
 		# состав: значки с количеством, недостающее — красным
-		var x := r.position.x + 290
+		var x := r.position.x + 266
 		var rc := recipe(id)
 		var miss := missing(id)
 		for k: String in rc:
+			if x > r.end.x - 52:
+				break
 			icon(ci, k, Vector2(x + 14, y + 22), 13.0)
-			ci.draw_string(f, Vector2(x + 30, y + 32), "%d" % int(rc[k]), HORIZONTAL_ALIGNMENT_LEFT, -1, 22, BAD_C if miss.has(k) else OK_C)
-			x += 66
-	var track := Rect2(610, GRID.y, 20, 516)
-	ci.draw_rect(track, Color(0.22, 0.19, 0.14, 0.38))
-	if max_scroll > 0.0:
-		var thumb_h := maxf(42.0, track.size.y * track.size.y / (float(rs.size()) * ROW_H))
-		var thumb_y := track.position.y + (track.size.y - thumb_h) * craft_scroll / max_scroll
-		ci.draw_rect(Rect2(track.position.x + 3.0, thumb_y, 14.0, thumb_h), UI.ACCENT)
-		ci.draw_rect(Rect2(track.position.x + 7.0, thumb_y + 5.0, 6.0, maxf(8.0, thumb_h - 10.0)), Color(1.0, 0.88, 0.7, 0.55))
+			ci.draw_string(f, Vector2(x + 30, y + 32), "%d" % int(rc[k]), HORIZONTAL_ALIGNMENT_LEFT, -1, 21, BAD_C if miss.has(k) else OK_C)
+			x += 60
+	_draw_scrollbar(ci)
 	if rs.is_empty():
-		ci.draw_string(f, GRID + Vector2(0, 40), "Нечего мастерить", HORIZONTAL_ALIGNMENT_LEFT, -1, 26, Color(INK, 0.6))
+		ci.draw_string(f, v.position + Vector2(0, 44), "Нет рецептов в этой группе", HORIZONTAL_ALIGNMENT_LEFT, 540, 26, Color(INK, 0.6))
 	var dr := Rect2(640, 124, 304, 500)
 	ci.draw_rect(dr, Color(0.8, 0.7, 0.5, 0.55))
 	ci.draw_rect(dr, Color(0.45, 0.33, 0.2), false, 3.0)
 	if rsel == "":
 		return
-	ci.draw_circle(Vector2(dr.get_center().x, 200), 60, Color(0.74, 0.63, 0.44, 0.7))
-	icon(ci, rsel, Vector2(dr.get_center().x, 200), 48.0)
-	ci.draw_string(f, Vector2(dr.position.x, 300), _name(rsel), HORIZONTAL_ALIGNMENT_CENTER, dr.size.x, 32, INK)
+	ci.draw_circle(Vector2(dr.get_center().x, 180), 44, Color(0.74, 0.63, 0.44, 0.7))
+	icon(ci, rsel, Vector2(dr.get_center().x, 180), 36.0)
+	var title := "Разделать тушку" if rsel == "meat_raw" else ("Расколоть камни" if rsel == "flint" else _name(rsel))
+	_fit_text(ci, f, Vector2(dr.position.x + 8, 252), title, dr.size.x - 16, 29, 16, INK, HORIZONTAL_ALIGNMENT_CENTER)
 	var desc: String = ITEMS.get(rsel, {}).get("desc", "")
 	if rsel == "flint":
 		desc = "Ударить камень о камень: отлетает острый скол."
 	elif rsel == "meat_raw":
 		desc = "Разделать тушку ножом: две порции мяса."
-	ci.draw_multiline_string(f, Vector2(dr.position.x + 16, 336), desc, HORIZONTAL_ALIGNMENT_LEFT, dr.size.x - 32, 22, 3, INK)
-	var y2 := 420.0
-	ci.draw_string(f, Vector2(dr.position.x + 16, y2), "Нужно:", HORIZONTAL_ALIGNMENT_LEFT, -1, 24, INK)
+	ci.draw_multiline_string(f, Vector2(dr.position.x + 14, 280), desc, HORIZONTAL_ALIGNMENT_LEFT, dr.size.x - 28, 19, 4, INK)
+	var out_n := int(EXTRA_OUT.get(rsel, ITEMS.get(rsel, {}).get("out", 1)))
+	var y2 := 378.0
+	ci.draw_string(f, Vector2(dr.position.x + 14, y2), "Нужно%s:" % ("  (даст ×%d)" % out_n if out_n > 1 else ""), HORIZONTAL_ALIGNMENT_LEFT, dr.size.x - 28, 21, INK)
 	var rc2 := recipe(rsel)
 	var miss2 := missing(rsel)
 	for k: String in rc2:
-		y2 += 32
-		var have := count(k)
-		ci.draw_string(f, Vector2(dr.position.x + 24, y2), "%s  %d / %d" % [_name(k), mini(have, int(rc2[k])), int(rc2[k])], HORIZONTAL_ALIGNMENT_LEFT, dr.size.x - 40, 22, BAD_C if miss2.has(k) else OK_C)
+		y2 += 25
+		var have := available(k)
+		_fit_text(ci, f, Vector2(dr.position.x + 22, y2), "%s  %d / %d" % [_name(k), mini(have, int(rc2[k])), int(rc2[k])], dr.size.x - 36, 20, 13, BAD_C if miss2.has(k) else OK_C)
 	var st := _station(rsel)
-	if st != "" and not station_ok(st):
-		y2 += 34
-		ci.draw_string(f, Vector2(dr.position.x + 24, y2), "Нужен " + {"fire": "костёр", "stove": "печь", "camp": "верстак, стол или колода"}.get(st, st), HORIZONTAL_ALIGNMENT_LEFT, -1, 22, BAD_C)
-	elif not _tool_ok(rsel):
-		y2 += 34
-		# --- core: перечислить, чего нет из нужного (нож, горшок, кружка…) ---
-		var lack := PackedStringArray()
-		for t: String in ITEMS.get(rsel, {}).get("need", []):
+	var need_t: Array = ITEMS.get(rsel, {}).get("need", [])
+	if not need_t.is_empty():
+		y2 += 25
+		var have_t := true
+		var names := PackedStringArray()
+		for t: String in need_t:
+			names.append(_name(t).to_lower())
 			if count(t) <= 0:
-				lack.append(_name(t).to_lower())
-		if EXTRA_TOOL.has(rsel):
-			lack.append("нож")
-		ci.draw_string(f, Vector2(dr.position.x + 24, y2), "Нужен: " + ", ".join(lack), HORIZONTAL_ALIGNMENT_LEFT, dr.size.x - 40, 22, BAD_C)
-		# --- /core ---
-	elif not miss2.is_empty():
-		y2 += 34
-		ci.draw_string(f, Vector2(dr.position.x + 24, y2), "Не хватает материала", HORIZONTAL_ALIGNMENT_LEFT, -1, 22, BAD_C)
+				have_t = false
+		_fit_text(ci, f, Vector2(dr.position.x + 22, y2), "Орудия: " + ", ".join(names), dr.size.x - 36, 19, 12, OK_C if have_t else BAD_C)
+	if EXTRA_TOOL.has(rsel):
+		y2 += 25
+		_fit_text(ci, f, Vector2(dr.position.x + 22, y2), "Орудие: нож", dr.size.x - 36, 19, 12, OK_C if main.hero.has_tool(String(EXTRA_TOOL[rsel])) else BAD_C)
+	if st != "":
+		y2 += 25
+		_fit_text(ci, f, Vector2(dr.position.x + 22, y2), "Место: " + String(STATION_NAME.get(st, st)), dr.size.x - 36, 19, 12, OK_C if station_ok(st) else BAD_C)
+	# где добыть недостающее
+	if not miss2.is_empty():
+		var lines := IT.shortage_text(miss2)
+		var txt := "Не хватает: " + "; ".join(lines)
+		var yy := y2 + 24.0
+		ci.draw_multiline_string(f, Vector2(dr.position.x + 14, yy), txt, HORIZONTAL_ALIGNMENT_LEFT, dr.size.x - 28, 17, maxi(1, int((dr.end.y - yy - 8.0) / 19.0)), BAD_C)
 
 ## Значок вещи: простой рисунок кистью (круги, эллипсы, штрихи).
 static func icon(ci: CanvasItem, kind: String, c: Vector2, r: float) -> void:

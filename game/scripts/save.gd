@@ -21,7 +21,7 @@ extends Node
 
 const PATH := "user://save.json"
 const BIN := "user://save.bin"
-const VERSION := 1
+const VERSION := 2   # 2: новые вещи/постройки (одежда, рюкзаки, печь, коптильня, погреб…), чистка неизвестных id
 const AUTOSAVE := 120.0
 
 var main: Node3D
@@ -181,8 +181,47 @@ func load_game() -> bool:
 	apply(parsed as Dictionary)
 	return true
 
+## Привести старое сохранение к текущему формату. Идемпотентна; новые разделы и ключи просто
+## отсутствуют в старых файлах (их читают с значениями по умолчанию), здесь убираем только то,
+## чего больше нет в игре: неизвестные вещи в коробе/на теле/в хранилищах и постройках.
+static func migrate(d: Dictionary) -> Dictionary:
+	var IT = preload("res://scripts/items.gd")
+	var v := int(d.get("version", 1))
+	var m: Variant = d.get("main", null)
+	if m is Dictionary:
+		var inv: Dictionary = {}
+		for k: Variant in (m.get("inv", {}) as Dictionary):
+			if IT.DEF.has(String(k)):
+				inv[String(k)] = m["inv"][k]
+		m["inv"] = inv
+		var worn: Dictionary = {}
+		for slot: Variant in (m.get("worn", {}) as Dictionary):
+			var id := String(m["worn"][slot])
+			if IT.DEF.has(id):
+				worn[String(slot)] = id
+		m["worn"] = worn
+		var belt: Array = []
+		for b: Variant in m.get("belt", []):
+			if IT.DEF.has(String(b)):
+				belt.append(b)
+		m["belt"] = belt
+		if not IT.DEF.has(String(m.get("held", ""))):
+			m["held"] = ""
+	var camp: Variant = d.get("camp", null)
+	if camp is Dictionary:
+		for e: Variant in (camp.get("list", []) as Array):
+			if e is Dictionary and e.has("store"):
+				var st: Dictionary = {}
+				for k: Variant in (e["store"] as Dictionary):
+					if IT.DEF.has(String(k)):
+						st[String(k)] = e["store"][k]
+				e["store"] = st
+	d["version"] = maxi(v, VERSION)
+	return d
+
 ## Раздать разделы системам по порядку реестра.
 func apply(d: Dictionary) -> void:
+	d = migrate(d)
 	for r: Array in _reg:
 		var o: Object = r[1]
 		if d.has(r[0]) and o != null and is_instance_valid(o) and o.has_method("from_save"):

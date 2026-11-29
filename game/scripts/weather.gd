@@ -31,6 +31,8 @@ var ice := 0.0
 var mist := 0.0
 ## цветение черёмухи (поздняя весна)
 var blossom := 0.0
+## весеннее половодье 0..1: талая вода поднимает реки (main.set_flood, до 0,35 м)
+var flood := 0.0
 var t_cloud := 0.1
 var t_precip := 0.0
 var t_fog := 0.0
@@ -230,6 +232,8 @@ func step(dh: float) -> void:
 		autumn = smoothstep(3.85, 4.0, s) * 0.2
 		leaf_drop = 0.0
 	# цветение черёмухи: когда листва уже распустилась, к концу весны
+	# половодье: таяние снега в начале весны, спад к лету; ливни его подкрепляют
+	flood = smoothstep(2.0, 2.35, s) * (1.0 - smoothstep(2.55, 3.0, s)) * (0.75 + 0.25 * clampf(wet, 0.0, 1.0)) if s >= 2.0 and s < 3.0 else 0.0
 	blossom = smoothstep(2.55, 2.7, s) * (1.0 - smoothstep(2.88, 3.02, s)) if s < 3.2 else 0.0
 	# туман в низинах: на рассвете в безветрие, после дождя (мокро, но уже не льёт), в туманную погоду
 	var h: float = main.t_hours
@@ -271,7 +275,7 @@ func apply(mats_a: Array, mats_b: Array, terrain: ShaderMaterial, blade: ShaderM
 	var freeze_now := clampf(-temp * 0.5, 0.0, 1.0)
 	var rain_now := precip if temp >= 0.5 else 0.0
 	var dry_now := clampf(autumn * 0.8 + (1.0 - smoothstep(0.0, 0.4, temp)) * 0.3, 0.0, 1.0)
-	var values := PackedFloat32Array([snow, wet, autumn, leaf_drop, wind, blossom, freeze_now, rain_now, dry_now, ice, gust])
+	var values := PackedFloat32Array([snow, wet, autumn, leaf_drop, wind, blossom, freeze_now, rain_now, dry_now, ice, gust, flood])
 	var changed := _last_shader_weather.size() != values.size()
 	if not changed:
 		for i in values.size():
@@ -306,10 +310,11 @@ func apply(mats_a: Array, mats_b: Array, terrain: ShaderMaterial, blade: ShaderM
 	blade.set_shader_parameter("dry", dry_now)
 	blade.set_shader_parameter("wind", wind)
 	water.set_shader_parameter("ice", ice)
+	main.set_flood(flood)
 	water.set_shader_parameter("rain", rain_now)
 
 # --- core: сохранение (save.gd, раздел «weather») ---
-const _SAVE_KEYS := ["next_change", "cloud", "precip", "fogv", "wind", "gust", "gust_target", "gust_timer", "wind_angle", "wind_angle_target", "temp", "snow", "wet", "autumn", "leaf_drop", "ice", "mist", "blossom", "t_cloud", "t_precip", "t_fog", "t_wind", "_hours_acc"]
+const _SAVE_KEYS := ["next_change", "cloud", "precip", "fogv", "wind", "gust", "gust_target", "gust_timer", "wind_angle", "wind_angle_target", "temp", "snow", "wet", "autumn", "leaf_drop", "ice", "mist", "blossom", "t_cloud", "t_precip", "t_fog", "t_wind", "_hours_acc", "flood"]
 
 func to_save() -> Dictionary:
 	var d := {"kind": kind, "rng_state": rng.state}
