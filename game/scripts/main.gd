@@ -9,9 +9,13 @@ const CELL := 64.0
 const MAP_SEED := 20261127 # fallback для старых сохранений
 const PENDING_SEED_PATH := "user://pending_world_seed.txt"
 var map_seed: int = MAP_SEED
-var explored_map: Dictionary = {}
+const MapFog := preload("res://scripts/map_fog.gd")
+var fog                      # map_fog.gd: туман войны и карта (создаётся при первом открытии)
+var _picked := {}            # подобранные ягоды, грибы, камни…: "x*10,z*10,вид" → true (не возвращаются после загрузки)
 var _map_reveal_t := 0.0
 const FOREST_DENSITY_MULTIPLIER := 1.7
+const FOREST_DENSITY_V3 := 2.5   # gen_ver 3: ориентир плана — 2,5× прежней плотности
+var eco   # ecology.gd (gen_ver >= 3)
 const FOREST_DENSITY_SPECIES := ["spruce", "pine", "birch", "larch", "aspen", "bare", "spruce_dead", "bush", "fern", "reeds", "moss", "flower", "twig", "berry", "bilberry", "mushroom", "fir", "cedar", "willow", "alder", "cherry", "rose", "horsetail", "hummock", "sedge", "juniper", "stlanik", "rowan", "anthill", "mossrock", "stump_rot", "stump_mush", "fungus_snag", "birch_dead", "mosslog", "ledum", "cloudberry", "cranberry", "cotton", "lingon", "ernik", "raspberry", "currant", "bells", "daisy", "angelica", "brushpile", "chanterelle", "cones"]
 
 var n_hill := FastNoiseLite.new()
@@ -117,6 +121,7 @@ func _ready() -> void:
 	boot_label.text = "TAIGA\nФормирование рельефа…"
 	await _make_terrain()
 	_make_water()
+	_make_edge_skirt()
 	boot_label.text = "TAIGA\nСоздание леса и растительности…"
 	await _scatter_all(boot_label)
 	locations.build_props()
@@ -417,6 +422,7 @@ func block_push(x: float, z: float, rad: float) -> Vector3:
 
 func _resolve_world_seed() -> void:
 	# Новый мир получает собственный seed; продолжение читает seed до генерации рельефа.
+	gen_ver = GEN_VER
 	if FileAccess.file_exists(PENDING_SEED_PATH):
 		var pending := FileAccess.open(PENDING_SEED_PATH, FileAccess.READ)
 		if pending != null:
@@ -439,6 +445,7 @@ func _resolve_world_seed() -> void:
 				var md: Dictionary = (parsed as Dictionary).get("main", {})
 				if md.has("map_seed"):
 					map_seed = int(md["map_seed"])
+					gen_ver = int(md.get("gen_ver", 1))   # сохранение без gen_ver — прежняя раскладка леса
 					return
 	var rng := RandomNumberGenerator.new()
 	rng.randomize()
@@ -446,26 +453,22 @@ func _resolve_world_seed() -> void:
 	if map_seed == 0:
 		map_seed = MAP_SEED
 
+func fog_map():
+	if fog == null:
+		fog = MapFog.new()
+		fog.setup(self)
+	return fog
+
 func _reveal_map_area() -> void:
-	# Открываем только пройденную местность. Храним компактные данные по клеткам 16×16 м.
-	var cx := floori(hero.position.x / 16.0)
-	var cz := floori(hero.position.z / 16.0)
-	for dz in range(-2, 3):
-		for dx in range(-2, 3):
-			var gx := cx + dx
-			var gz := cz + dz
-			var key := "%d,%d" % [gx, gz]
-			if explored_map.has(key):
-				continue
-			var wx := (float(gx) + 0.5) * 16.0
-			var wz := (float(gz) + 0.5) * 16.0
-			explored_map[key] = {
-				"zone": zone(wx, wz),
-				"river": river_dist(wx, wz) < 9.0,
-				"lake": lake_k(wx, wz) > 0.28,
-				"water": height(wx, wz) < water_level(wx, wz) + 0.25,
-				"site": String(locations.site_at(Vector3(wx, 0, wz)).get("name", "")) if locations != null else ""
-			}
+	# Туман войны: открываем клетки 8 м вокруг героя (map_fog.gd)
+	if hero == null or terrain_hs.is_empty():
+		return
+	fog_map().reveal(hero.position)
+
+## Мягкая граница мира: 0 в глубине, 1 у самого края (последние ~30 м — непролазный бурелом и туман).
+func edge_k(x: float, z: float) -> float:
+	var e := maxf(absf(x), absf(z))
+	return smoothstep(SIZE * 0.5 - 48.0, SIZE * 0.5 - 12.0, e)
 
 func _setup_noise() -> void:
 	n_hill.seed = map_seed + 1640; n_hill.frequency = 0.004; n_hill.fractal_octaves = 4
@@ -744,6 +747,12 @@ func _update_sky() -> void:
 		# туман в низинах: высотная дымка над рекой и в лощинах (утром и после дождя)
 		env.fog_height = WATER_Y + 1.6 + mist * 1.6
 		env.fog_height_density = mist * 0.22
+		# у края мира туман сгущается: дальний край земли скрыт, герой идёт «в молоко»
+		if hero != null:
+			var ek := edge_k(hero.position.x, hero.position.z)
+			if ek > 0.0:
+				env.fog_depth_begin = lerpf(env.fog_depth_begin, 5.0, ek)
+				env.fog_depth_end = lerpf(env.fog_depth_end, 46.0, ek)
 		# болото: в топи воздух плотнее, зеленовато-серая дымка у земли; плавно, без скачка на границе
 		var in_bog := 0.0
 		if hero != null:
@@ -891,6 +900,72 @@ func _make_terrain() -> void:
 		if cz % 2 == 0:
 			await get_tree().process_frame
 
+## Кромка мира: земля продолжается за краем карты плоской «юбкой» с теми же высотами, что на границе.
+## В тумане (у края он сгущается, см. edge_k) она неотличима от дальней тайги, поэтому обрыва в пустоту нет.
+func _make_edge_skirt() -> void:
+	var half := SIZE * 0.5
+	var ds := [0.0, 40.0, 160.0, 700.0]
+	var per := 64                      # отсчётов на сторону (шаг 8 м)
+	var m := per * 4
+	var verts := PackedVector3Array()
+	var cols := PackedColorArray()
+	var norms := PackedVector3Array()
+	for d: float in ds:
+		var hk := half + d
+		for i in m:
+			var t := float(i) / float(per)
+			var side := int(floor(t))
+			var u := t - float(side)
+			var x := 0.0
+			var z := 0.0
+			match side:
+				0:
+					x = -hk + 2.0 * hk * u
+					z = -hk
+				1:
+					x = hk
+					z = -hk + 2.0 * hk * u
+				2:
+					x = hk - 2.0 * hk * u
+					z = hk
+				_:
+					x = -hk
+					z = hk - 2.0 * hk * u
+			var bx := clampf(x, -half + 0.01, half - 0.01)
+			var bz := clampf(z, -half + 0.01, half - 0.01)
+			var y := maxf(grid_height(bx, bz), WATER_Y + 0.35) - 0.05
+			verts.append(Vector3(x, y, z))
+			var fd := forest_density(bx, bz)
+			cols.append(Color(0.2 - fd * 0.05, 0.3 - fd * 0.06, 0.15 - fd * 0.03))
+			norms.append(Vector3.UP)
+	var idx := PackedInt32Array()
+	for k in ds.size() - 1:
+		for i in m:
+			var a := k * m + i
+			var b := k * m + (i + 1) % m
+			var c := (k + 1) * m + i
+			var e := (k + 1) * m + (i + 1) % m
+			idx.append_array([a, b, c, b, e, c])
+	var arr := []
+	arr.resize(Mesh.ARRAY_MAX)
+	arr[Mesh.ARRAY_VERTEX] = verts
+	arr[Mesh.ARRAY_NORMAL] = norms
+	arr[Mesh.ARRAY_COLOR] = cols
+	arr[Mesh.ARRAY_INDEX] = idx
+	var mesh := ArrayMesh.new()
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr)
+	var mat := StandardMaterial3D.new()
+	mat.vertex_color_use_as_albedo = true
+	mat.roughness = 1.0
+	mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	mesh.surface_set_material(0, mat)
+	var mi := MeshInstance3D.new()
+	mi.mesh = mesh
+	mi.name = "EdgeSkirt"
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	mi.extra_cull_margin = 1000.0
+	add_child(mi)
+
 func _make_water() -> void:
 	var plane := PlaneMesh.new()
 	plane.size = Vector2(SIZE, SIZE)
@@ -996,6 +1071,10 @@ func _process(delta: float) -> void:
 	_visual_uniform_t -= delta
 	if _visual_uniform_t <= 0.0:
 		_visual_uniform_t = 0.1
+		_season_t -= 0.1
+		if _season_t <= 0.0:
+			_season_t = 2.0
+			update_veg_season()
 		for m in veg.fade_list:
 			m.set_shader_parameter("hero_pos", hp)
 			m.set_shader_parameter("cam_pos", cp)
@@ -1019,7 +1098,7 @@ func _process(delta: float) -> void:
 			_respawn()
 	_map_reveal_t -= delta
 	if _map_reveal_t <= 0.0 and hero != null:
-		_map_reveal_t = 1.5
+		_map_reveal_t = 0.5
 		_reveal_map_area()
 	_near_t -= delta
 	if _near_t <= 0.0:
@@ -1429,6 +1508,24 @@ var _near_at := Vector3(1e9, 0, 0)
 var _near_t := 0.0
 var _near_update_interval := 0.2
 var _tree_id := 0
+## Версия генерации мира: 1 — старые сохранения (раскладка леса не зависела от seed, id деревьев — порядковые),
+## 2 — раскладка от seed+ячейка, id дерева — хэш вида и позиции (стабилен при смене порядка правил),
+## 3 — экологическая раскладка (ecology.gd, nature_rules.gd): породы по влажности/высоте/экспозиции, возрасты, разрежение крон.
+const GEN_VER := 3
+var gen_ver := GEN_VER
+var _tree_ids := {}
+
+## id дерева для сохранения срубленных. gen_ver 1 — порядковый номер; gen_ver 2 — хэш (вид, позиция) ≥ 1e9.
+func _next_tree_id(o: Vector3, kind: String) -> int:
+	if gen_ver < 2:
+		_tree_id += 1
+		return _tree_id
+	var h := ((roundi(o.x * 8.0) * 73856093) ^ (roundi(o.z * 8.0) * 19349663) ^ (kind.hash() * 83492791)) & 0x3fffffff
+	var id := 1000000000 + h
+	while _tree_ids.has(id):
+		id += 1
+	_tree_ids[id] = true
+	return id
 
 ## Детальные деревья только вблизи: в радиусе NEAR_R дерево берётся из полной модели.
 ## Дальняя лёгкая модель на краю круга не прячется щелчком, а перетекает в детальную
@@ -1506,7 +1603,7 @@ func find_pick(p: Vector3) -> Array:
 			for it in pickables[k]:
 				var q: Vector3 = it[0]
 				var dd := Vector2(q.x - p.x, q.z - p.z).length_squared()
-				if dd < bd:
+				if dd < bd and (gen_ver < 3 or veg_in_season(String(it[1]))):
 					bd = dd
 					best = it
 	return best
@@ -1531,6 +1628,28 @@ func _record_resource(kind: String, amount: int = 1) -> bool:
 	resource_gained[kind] = int(resource_gained.get(kind, 0)) + received
 	return true
 
+func _pick_key(q: Vector3, kind: String) -> String:
+	return "%d,%d,%s" % [roundi(q.x * 10.0), roundi(q.z * 10.0), kind]
+
+## После загрузки убрать из мира то, что игрок уже подобрал (иначе ресурсы появляются заново).
+func _restore_picked(keys: Array) -> void:
+	_picked = {}
+	for k: Variant in keys:
+		_picked[String(k)] = true
+	if _picked.is_empty():
+		return
+	for cell: Variant in pickables.keys():
+		var arr: Array = pickables[cell]
+		for it: Array in arr.duplicate():
+			var q: Vector3 = it[0]
+			if not _picked.has(_pick_key(q, String(it[1]))):
+				continue
+			arr.erase(it)
+			var mm: MultiMesh = it[2]
+			mm.set_instance_transform(it[3], Transform3D(Basis().scaled(Vector3(0.001, 0.001, 0.001)), q - Vector3(0, 5, 0)))
+		if arr.is_empty():
+			pickables.erase(cell)
+
 func take_pick(it: Array) -> bool:
 	# Подбор — атомарная операция: предмет остаётся в мире, если инвентарь не принимает его.
 	if it.size() < 4:
@@ -1551,6 +1670,7 @@ func take_pick(it: Array) -> bool:
 		if not stored:
 			_say("Не удалось положить ресурс в короб")
 			return false
+	_picked[_pick_key(q, kind)] = true
 	(pickables[k] as Array).erase(it)
 	if (pickables[k] as Array).is_empty():
 		pickables.erase(k)
@@ -1726,7 +1846,7 @@ func hurt(amount: float, from: Vector3, kind: String) -> void:
 func _die(kind: String) -> void:
 	hero.state = "dead"
 	dead_t = 6.0
-	var who: String = {"wolf": "волки", "bear": "медведь", "tiger": "тигр", "boar": "кабан", "moose": "лось", "wolverine": "росомаха"}.get(kind, "")
+	var who: String = {"wolf": "волки", "bear": "медведь", "tiger": "тигр", "boar": "кабан", "moose": "лось", "wolverine": "росомаха", "fall": "падение с высоты"}.get(kind, "")
 	dead_lbl.text = "Вы погибли" + ("\n" + who if who != "" else "")
 	dead_lbl.visible = true
 
@@ -1761,6 +1881,42 @@ func _chunk_seed(cx: int, cz: int) -> int:
 	return map_seed + cx * 73856093 + cz * 19349663
 
 const SCATTER_SLICE_USEC := 25000
+
+## Сезонная видимость растений (цветы, грибы, папоротники под снегом): uniform show_k у копий материалов вида (pv.seasonalize).
+const ECO := preload("res://scripts/ecology.gd")
+const SEASONAL_KINDS := ["fern", "horsetail", "flower", "fireweed", "bells", "daisy", "angelica", "mushroom", "chanterelle"]
+var _season_last := {}
+var _season_t := 0.0
+
+## Положение в году 0..4 (0 — начало осени, 1 — зима, 2 — весна, 3 — лето).
+func veg_season_s() -> float:
+	return weather.year_pos() * 4.0 if weather != null else 0.0
+
+## Есть ли вид в сезоне (ягоды, грибы): сбор вне сезона невозможен.
+func veg_in_season(kind: String) -> bool:
+	return ECO.in_window(kind, veg_season_s())
+
+func update_veg_season(force: bool = false) -> void:
+	if weather == null:
+		return
+	var s := veg_season_s()
+	for kind: String in pv.season_mats:
+		var v: float = ECO.season_show(kind, s, weather.snow)
+		if not force and absf(v - float(_season_last.get(kind, -1.0))) < 0.02:
+			continue
+		_season_last[kind] = v
+		for m: ShaderMaterial in pv.season_mats[kind]:
+			m.set_shader_parameter("show_k", v)
+
+## Перепись растительности (для nature_test и замеров): вид -> [x, z, масштаб, ...].
+var veg_census := {}
+func _census_add(kind: String, x: float, z: float, s: float) -> void:
+	if not veg_census.has(kind):
+		veg_census[kind] = []
+	var a: Array = veg_census[kind]
+	a.append(x)
+	a.append(z)
+	a.append(s)
 
 func _scatter_all(progress_label: Label = null) -> void:
 	# вид, попыток на клетку 32 м, масштаб, дальность видимости, тень, правило
@@ -1850,6 +2006,11 @@ func _scatter_all(progress_label: Label = null) -> void:
 		["mushroom", 36, Vector2(0.8, 1.3), 30.0, false, "g_mush"],
 		["chanterelle", 24, Vector2(0.8, 1.2), 30.0, false, "g_mush"],
 	]
+	if gen_ver >= 3:
+		rules = preload("res://scripts/nature_rules.gd").RULES.duplicate()
+		eco = preload("res://scripts/ecology.gd").new()
+		eco.setup(self)
+	var _scatter_t0 := Time.get_ticks_msec()
 	var tree_count := 0
 	var cache := {}
 	var cache_lod := {}
@@ -1857,6 +2018,8 @@ func _scatter_all(progress_label: Label = null) -> void:
 	for r in rules:
 		if not cache.has(r[0]):
 			cache[r[0]] = _variants(r[0])
+			if gen_ver >= 3 and r[0] in SEASONAL_KINDS:
+				pv.seasonalize(String(r[0]), cache[r[0]])
 			if r[0] in TREE_KINDS:
 				pv.lod = true
 				cache_lod[r[0]] = _variants(r[0])
@@ -1865,7 +2028,8 @@ func _scatter_all(progress_label: Label = null) -> void:
 	for cz in cells:
 		for cx in cells:
 			var rng := RandomNumberGenerator.new()
-			rng.seed = cz * 1000 + cx
+			# gen_ver 2: раскладка зависит от seed мира и ячейки; gen_ver 1 (старые сохранения) — прежняя фиксированная
+			rng.seed = (cz * 1000 + cx) if gen_ver < 2 else _chunk_seed(cx, cz) ^ 0x5bd1e995
 			var x0 := cx * CELL - SIZE * 0.5
 			var z0 := cz * CELL - SIZE * 0.5
 			for r in rules:
@@ -1879,7 +2043,8 @@ func _scatter_all(progress_label: Label = null) -> void:
 				var pick_kind: String = r[0] if r[0] in PICK else ""
 				var attempts := int(r[1]) * 4
 				if r[0] in FOREST_DENSITY_SPECIES:
-					attempts = int(round(float(attempts) * FOREST_DENSITY_MULTIPLIER))
+					attempts = int(round(float(attempts) * (FOREST_DENSITY_V3 if gen_ver >= 3 else FOREST_DENSITY_MULTIPLIER)))
+				var v3_tree: bool = gen_ver >= 3 and r[0] in TREE_KINDS and (String(r[5]).begins_with("e_") )
 				for k in attempts:
 					var x := x0 + rng.randf() * CELL
 					var z := z0 + rng.randf() * CELL
@@ -1888,6 +2053,13 @@ func _scatter_all(progress_label: Label = null) -> void:
 					var vi := rng.randi() % vars.size()
 					var sc: Vector2 = r[2]
 					var s := rng.randf_range(sc.x, sc.y)
+					if v3_tree and String(r[5]) != "e_young_conifer":
+						s = eco.tree_scale(String(r[0]), eco.env_at(x, z), rng)
+					if gen_ver >= 3 and (r[0] in TREE_KINDS or r[0] in ["bare", "spruce_dead", "birch_dead", "snag", "snag_b", "fungus_snag"]):
+						var cr: float = eco.crown_r(String(r[0]), s)
+						if not eco.spacing_ok(x, z, cr):
+							continue
+						eco.spacing_add(x, z, cr)
 					var b := Basis(Vector3.UP, rng.randf() * TAU).scaled(Vector3(s, s * rng.randf_range(0.9, 1.1), s))
 					if r[0] == "log":
 						# наклон по рельефу: концы лежат на земле
@@ -1897,6 +2069,7 @@ func _scatter_all(progress_label: Label = null) -> void:
 						var tilt := atan2(h1 - h0, 5.0)
 						b = Basis(ax0.cross(Vector3.UP).normalized(), tilt) * b
 					per_var[vi].append(Transform3D(b, Vector3(x, height(x, z) - 0.05, z)))
+					_census_add(String(r[0]), x, z, s)
 					if r[0] in TREE_KINDS:
 						tree_count += 1
 					var by: float = height(x, z) - 0.05
@@ -1918,7 +2091,7 @@ func _scatter_all(progress_label: Label = null) -> void:
 						_add_solid([1, o - ax1 * 2.3 + b.y * 0.3, o + ax1 * 2.3 + b.y * 0.28, 0.31 * s, 0.0])
 					else:
 						var br: float = BLOCK_R.get(r[0], 0.0)
-						if br > 0.0 and not (r[0] == "spruce" and r[5] == "under"):
+						if br > 0.0 and not (r[0] == "spruce" and (r[5] == "under" or r[5] == "e_young_conifer")):
 							_add_blocker(x, z, br * s)
 					if r[0] == "log":
 						var ax: Vector3 = b.x.normalized()
@@ -1947,6 +2120,7 @@ func _scatter_all(progress_label: Label = null) -> void:
 					mmi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
 					mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON if r[4] else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 					add_child(mmi)
+					_tools_records(mm, xs, String(r[0]), vars[vi])
 					# Кадр уступаем только когда бюджет времени исчерпан: один кадр на каждую группу
 					# давал тысячи кадров загрузки; деревья регистрируются ниже без пропусков.
 					if Time.get_ticks_usec() - _scatter_slice_t0 > SCATTER_SLICE_USEC:
@@ -1962,8 +2136,7 @@ func _scatter_all(progress_label: Label = null) -> void:
 							var gk := Vector2i(floori(o.x / 16.0), floori(o.z / 16.0))
 							if not tree_grid.has(gk):
 								tree_grid[gk] = []
-							_tree_id += 1
-							tree_grid[gk].append([mm, i, xs[i], key, _tree_id])
+							tree_grid[gk].append([mm, i, xs[i], key, _next_tree_id(o, String(r[0]))])
 					if pick_kind != "":
 						var pk := pick_kind
 						if pk == "mushroom" and vi < 2:
@@ -2010,7 +2183,7 @@ func _scatter_all(progress_label: Label = null) -> void:
 			mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
 			add_child(mmi)
 			print("SCATTER_START_GROVE variant=", vi, " instances=", mm.instance_count)
-	print("SCATTER_TREE_TOTAL=", tree_count, " fallback_grove=", tree_count < 12)
+	print("SCATTER_TREE_TOTAL=", tree_count, " fallback_grove=", tree_count < 12, " gen_ver=", gen_ver, " scatter_ms=", Time.get_ticks_msec() - _scatter_t0)
 
 func _split_cell(xs: Array, x0: float, z0: float, fine: bool) -> Array:
 	if not fine:
@@ -2243,6 +2416,8 @@ func _accept(kind: String, x: float, z: float, rng: RandomNumberGenerator) -> bo
 		return kind == "rock" and y > WATER_Y - 0.8 and rng.randf() < 0.3
 	if kind.begins_with("g_"):
 		return locations != null and locations.accept(kind, x, z, rng)
+	if kind.begins_with("e_"):
+		return eco != null and eco.accept(kind, x, z, rng)
 	var slope := 1.0 - normal_at(x, z).y
 	var fd := forest_density(x, z)
 	var bio := biome(x, z)
@@ -2410,7 +2585,7 @@ func _core_tick(dt: float) -> void:
 func to_save() -> Dictionary:
 	var SV = preload("res://scripts/save.gd")
 	var t: Node = hero.tools
-	return {"t_hours": t_hours, "day": day_count, "map_seed": map_seed, "explored_map": explored_map.duplicate(true), "hunger": hunger, "thirst": thirst, "warmth": warmth,
+	return {"t_hours": t_hours, "day": day_count, "map_seed": map_seed, "gen_ver": gen_ver, "fog": fog_map().to_save(), "picked": _picked.keys(), "hunger": hunger, "thirst": thirst, "warmth": warmth,
 		"stamina": stamina, "health": health, "bleed": bleed, "injuries": injuries.duplicate(),
 		"inv": inv.duplicate(), "worn": worn.duplicate(true), "pos": SV.enc(hero.position), "yaw": float(hero.body.rotation.y),
 		"cam_yaw": float(rig.rotation.y), "held": String(t.held) if t != null else "",
@@ -2432,7 +2607,12 @@ func _bundle_save(t: Node) -> Array:
 func from_save(d: Dictionary) -> void:
 	var SV = preload("res://scripts/save.gd")
 	map_seed = int(d.get("map_seed", map_seed))
-	explored_map = d.get("explored_map", {}).duplicate(true)
+	gen_ver = int(d.get("gen_ver", gen_ver))
+	if d.has("fog"):
+		fog_map().from_save(d["fog"])
+	else:
+		fog_map().clear()
+	_restore_picked(d.get("picked", []))
 	t_hours = float(d.get("t_hours", t_hours))
 	day_count = int(d.get("day", day_count))
 	hunger = float(d.get("hunger", hunger))

@@ -59,7 +59,7 @@ float whash3(vec3 p) { p = mod(p, 1024.0); p = fract(p * 0.1031); p += dot(p, p.
 uniform float autumn_red = 0.55;
 vec3 autumn_col(vec3 base, float g, float r) {
 	vec3 a = lin(base);
-	a = mix(a, lin(vec3(0.86, 0.72, 0.26)), (1.0 - smoothstep(0.0, 0.35, r)) * 0.5);
-	a = mix(a, lin(vec3(0.72, 0.3, 0.14)), smoothstep(0.6, 1.0, r) * autumn_red);
+	a = mix(a, lin(vec3(0.78, 0.66, 0.24)), (1.0 - smoothstep(0.0, 0.35, r)) * 0.5);
+	a = mix(a, lin(vec3(0.6, 0.26, 0.13)), smoothstep(0.6, 1.0, r) * autumn_red);
 	return a * mix(0.62, 1.05, g);
 }

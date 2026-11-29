@@ -637,6 +637,7 @@ func _foe_in_front(dist: float) -> Node3D:
 			x.position.y = main.ground_at(x.position.x, x.position.z)
 			x.heading = yaw + PI * 0.5
 			x.state = "rest"
+			x.visible = true
 			_td["an"] = x
 			_td["an_p"] = x.position
 			main.animals._rebuild_grid()   # зверя переставили скачком: сетка (раз в 0,75 с) устарела
@@ -665,6 +666,7 @@ func _test(delta: float) -> void:
 		pin_an.position = _td["an_p"]
 		pin_an.speed = 0.0
 		pin_an.state = "rest"
+		pin_an.visible = true
 	var hero: Node3D = main.hero
 	var T: Node = hero.tools
 	var w: Node = main.tools_world
@@ -673,6 +675,9 @@ func _test(delta: float) -> void:
 		if not anx.dead:
 			anx.position = _td["an_p"]
 			anx.state = "rest"
+			# Зверя шаг симуляции мог усыпить и скрыть (animals.gd: visible = ... state != "sleep") между кадрами;
+			# под нагрузкой тик с накопленным временем это делает чаще. Скрытый зверь не попадает ни в _foe, ни в melee_sweep.
+			anx.visible = true
 	if _td.has("look"):
 		var lk: Array = _td["look"]
 		_look(lk[0], lk[1], lk[2], lk[3])

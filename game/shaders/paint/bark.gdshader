@@ -15,13 +15,17 @@ varying vec3 wp;
 varying float ly;
 varying vec3 wn;
 varying float vis;
+varying float inst_h;
+// сезонная видимость вида (цветы, грибы, папоротники под снегом): доля экземпляров по хешу позиции (копия материала на вид)
+uniform float show_k : hint_range(0.0, 1.0) = 1.0;
 
 void vertex() {
 	wp = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
 	ly = VERTEX.y;
 	wn = normalize((MODEL_MATRIX * vec4(NORMAL, 0.0)).xyz);
 	vis = dist_vis(INSTANCE_CUSTOM, MODEL_MATRIX[3].xyz);
-	if (abs(vis) < 0.001) {
+	inst_h = whash3(floor(MODEL_MATRIX[3].xyz));
+	if (abs(vis) < 0.001 || inst_h > show_k) {
 		VERTEX = vec3(0.0);
 	}
 }

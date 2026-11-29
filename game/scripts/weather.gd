@@ -31,6 +31,7 @@ var ice := 0.0
 var mist := 0.0
 ## цветение черёмухи (поздняя весна)
 var blossom := 0.0
+var spring := 0.0   # свежая молодая листва: конец весны — начало лета
 ## весеннее половодье 0..1: талая вода поднимает реки (main.set_flood, до 0,35 м)
 var flood := 0.0
 var t_cloud := 0.1
@@ -234,6 +235,7 @@ func step(dh: float) -> void:
 	# цветение черёмухи: когда листва уже распустилась, к концу весны
 	# половодье: таяние снега в начале весны, спад к лету; ливни его подкрепляют
 	flood = smoothstep(2.0, 2.35, s) * (1.0 - smoothstep(2.55, 3.0, s)) * (0.75 + 0.25 * clampf(wet, 0.0, 1.0)) if s >= 2.0 and s < 3.0 else 0.0
+	spring = smoothstep(2.5, 2.95, s) * (1.0 - smoothstep(3.05, 3.5, s)) if s >= 2.0 and s < 3.6 else 0.0
 	blossom = smoothstep(2.55, 2.7, s) * (1.0 - smoothstep(2.88, 3.02, s)) if s < 3.2 else 0.0
 	# туман в низинах: на рассвете в безветрие, после дождя (мокро, но уже не льёт), в туманную погоду
 	var h: float = main.t_hours
@@ -275,7 +277,7 @@ func apply(mats_a: Array, mats_b: Array, terrain: ShaderMaterial, blade: ShaderM
 	var freeze_now := clampf(-temp * 0.5, 0.0, 1.0)
 	var rain_now := precip if temp >= 0.5 else 0.0
 	var dry_now := clampf(autumn * 0.8 + (1.0 - smoothstep(0.0, 0.4, temp)) * 0.3, 0.0, 1.0)
-	var values := PackedFloat32Array([snow, wet, autumn, leaf_drop, wind, blossom, freeze_now, rain_now, dry_now, ice, gust, flood])
+	var values := PackedFloat32Array([snow, wet, autumn, leaf_drop, wind, blossom, freeze_now, rain_now, dry_now, ice, gust, flood, spring])
 	var changed := _last_shader_weather.size() != values.size()
 	if not changed:
 		for i in values.size():
@@ -292,6 +294,7 @@ func apply(mats_a: Array, mats_b: Array, terrain: ShaderMaterial, blade: ShaderM
 		m.set_shader_parameter("leaf_drop", leaf_drop)
 		m.set_shader_parameter("wind", wind)
 		m.set_shader_parameter("blossom", blossom)
+		m.set_shader_parameter("spring", spring)
 	for m in mats_b:
 		m.set_shader_parameter("snow", snow)
 		m.set_shader_parameter("wet", wet)
@@ -299,6 +302,7 @@ func apply(mats_a: Array, mats_b: Array, terrain: ShaderMaterial, blade: ShaderM
 		m.set_shader_parameter("leaf_drop", leaf_drop)
 		m.set_shader_parameter("wind", wind)
 		m.set_shader_parameter("blossom", blossom)
+		m.set_shader_parameter("spring", spring)
 	terrain.set_shader_parameter("snow", snow)
 	terrain.set_shader_parameter("wet", wet)
 	terrain.set_shader_parameter("snow_m", snow * 0.42)

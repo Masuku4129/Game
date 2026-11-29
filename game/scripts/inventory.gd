@@ -53,7 +53,8 @@ var filter := "all"     # фильтр короба
 var cfilter := "all"    # фильтр ремесла ("ready" — только то, что можно сделать сейчас)
 var sort_mode := 0
 var scr := [0.0, 0.0, 0.0]   # прокрутка (px): короб, ремесло, одежда
-var map_off := Vector2.ZERO  # сдвиг карты, клеток
+var map_zoom := 0            # 0 — весь мир, 1 — крупный план у героя
+var map_pan := Vector2.ZERO  # сдвиг крупного плана от героя, м
 var _base_dist := 12.0
 var _base_pitch := 45.0
 var _base_yaw := 0.0
@@ -85,6 +86,7 @@ func _ready() -> void:
 	sheet.offset_bottom = -16.0
 	sheet.mouse_filter = Control.MOUSE_FILTER_STOP
 	sheet.visible = false
+	sheet.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR   # карта: мягкие края тумана
 	sheet.draw.connect(_draw_sheet)
 	sheet.gui_input.connect(_sheet_input)
 	add_child(sheet)
@@ -240,7 +242,10 @@ func _update_buttons() -> void:
 		else:
 			btn_use.visible = true
 			btn_use.text = "К себе"
-			btn_use.disabled = false
+			btn_use.disabled = map_zoom == 0 or map_pan == Vector2.ZERO
+			btn_belt.visible = true
+			btn_belt.disabled = false
+			btn_belt.text = "Весь мир" if map_zoom == 1 else "Крупно"
 		return
 	btn_use.modulate = Color.WHITE
 	btn_belt.visible = true
@@ -573,7 +578,7 @@ func _use() -> void:
 			_wear_toggle(sel)
 		return
 	if tab == 3:
-		map_off = Vector2.ZERO
+		map_pan = Vector2.ZERO
 		return
 	if sel == "":
 		return
@@ -636,6 +641,10 @@ func _cure(kind: String) -> void:
 			main._say("Шина наложена: нога заживает быстрее")
 
 func _belt() -> void:
+	if tab == 3:
+		map_zoom = 1 - map_zoom
+		map_pan = Vector2.ZERO
+		return
 	var tools: Node = main.hero.tools
 	# --- combat: лук — за спину и обратно в короб ---
 	if sel != "" and ITEMS.get(sel, {}).get("back", false):
@@ -758,11 +767,9 @@ func _ptr_down(pos: Vector2, from_touch: bool) -> void:
 		sheet.queue_redraw()
 		return
 	if tab == 3:
-		if Rect2(76.0, 142.0, 29.0 * 18.0, 25.0 * 18.0).has_point(pos):
+		if MAP_RECT.has_point(pos) and map_zoom == 1:
 			_drag = "map"
 			_drag_pos = pos
-		elif map_off != Vector2.ZERO and Rect2(644.0, 570.0, 280.0, 48.0).has_point(pos):
-			map_off = Vector2.ZERO
 		sheet.queue_redraw()
 		return
 	if tab == 2 and Rect2(660.0, 548.0, 250.0, 56.0).has_point(pos):
@@ -793,8 +800,8 @@ func _ptr_move(pos: Vector2) -> void:
 		"bar":
 			_bar_apply(pos.y)
 		"map":
-			map_off -= (pos - _drag_pos) / 18.0
-			map_off = Vector2(clampf(map_off.x, -400.0, 400.0), clampf(map_off.y, -400.0, 400.0))
+			map_pan -= (pos - _drag_pos) / MAP_CLOSE_SCALE
+			map_pan = Vector2(clampf(map_pan.x, -float(main.SIZE) * 0.5, float(main.SIZE) * 0.5), clampf(map_pan.y, -float(main.SIZE) * 0.5, float(main.SIZE) * 0.5))
 			_drag_pos = pos
 	sheet.queue_redraw()
 
@@ -1088,80 +1095,137 @@ func _draw_clothes(ci: CanvasItem, f: Font) -> void:
 
 # ---------- карта ----------
 
-## Карта: открыты только исследованные клетки 16×16 м; ориентиры (места) подписаны.
-## Палец двигает карту, «К себе» возвращает к герою.
+const MAP_RECT := Rect2(40.0, 124.0, 560.0, 500.0)   # окно карты в координатах листа 980×782 (кнопки ниже, с y=650)
+const MAP_CLOSE_SCALE := 2.6                         # пикселей на метр при крупном плане
+
+## Центр окна карты в метрах и масштаб (пикселей на метр) для текущего режима.
+func _map_view() -> Array:
+	var half := float(main.SIZE) * 0.5
+	if map_zoom == 0:
+		return [Vector2.ZERO, minf(MAP_RECT.size.x, MAP_RECT.size.y) / float(main.SIZE)]
+	var hp := Vector2(main.hero.position.x, main.hero.position.z)
+	var c := hp + map_pan
+	return [Vector2(clampf(c.x, -half, half), clampf(c.y, -half, half)), MAP_CLOSE_SCALE]
+
+func _m2s(w: Vector2, view: Array) -> Vector2:
+	return MAP_RECT.get_center() + (w - (view[0] as Vector2)) * float(view[1])
+
+## Карта: туман войны (рисуется только то, что исследовано, см. map_fog.gd), ориентиры, метка героя, север.
+## Режимы: «Весь мир» и «Крупно»; в крупном плане карту двигают пальцем, «К себе» возвращает к герою.
 func _draw_map(ci: CanvasItem, f: Font) -> void:
-	var cells: Dictionary = main.explored_map if main != null else {}
-	var center_x := floori(main.hero.position.x / 16.0) + roundi(map_off.x)
-	var center_z := floori(main.hero.position.z / 16.0) + roundi(map_off.y)
-	var cell_size := 18.0
-	var origin := Vector2(76.0, 142.0)
-	var cols := 29
-	var rows := 25
-	var map_rect := Rect2(origin, Vector2(cols * cell_size, rows * cell_size))
-	ci.draw_rect(map_rect, Color(0.07, 0.09, 0.07, 0.9))
-	var marks: Dictionary = {}
-	for rz in rows:
-		for rx in cols:
-			var gx := center_x + rx - cols / 2
-			var gz := center_z + rz - rows / 2
-			var key := "%d,%d" % [gx, gz]
-			var r := Rect2(origin + Vector2(rx, rz) * cell_size, Vector2(cell_size, cell_size))
-			if not cells.has(key):
-				continue
-			var data: Dictionary = cells[key]
-			var col := Color(0.28, 0.43, 0.24)
-			match int(data.get("zone", 0)):
-				1: col = Color(0.28, 0.25, 0.2)
-				2: col = Color(0.38, 0.43, 0.29)
-				4: col = Color(0.43, 0.39, 0.31)
-			if bool(data.get("water", false)) or bool(data.get("lake", false)) or bool(data.get("river", false)):
-				col = Color(0.25, 0.46, 0.55) if bool(data.get("water", false)) or bool(data.get("lake", false)) else Color(0.34, 0.56, 0.62)
-			ci.draw_rect(r, col)
-			var site := String(data.get("site", ""))
-			if site != "":
-				marks[site] = r.get_center()
-	# туман войны: контур неисследованного
-	ci.draw_rect(map_rect, Color(0.28, 0.2, 0.13), false, 3.0)
-	for nm: String in marks:
-		var p: Vector2 = marks[nm]
-		ci.draw_colored_polygon(PackedVector2Array([p + Vector2(0, -7), p + Vector2(6, 0), p + Vector2(0, 7), p + Vector2(-6, 0)]), Color(0.95, 0.8, 0.35))
-		var tw := f.get_string_size(nm, HORIZONTAL_ALIGNMENT_LEFT, -1, 15).x
-		var tx := clampf(p.x - tw * 0.5, map_rect.position.x + 2.0, map_rect.end.x - tw - 2.0)
-		ci.draw_string_outline(f, Vector2(tx, p.y - 10.0), nm, HORIZONTAL_ALIGNMENT_LEFT, -1, 15, 5, Color(0.05, 0.07, 0.05))
-		ci.draw_string(f, Vector2(tx, p.y - 10.0), nm, HORIZONTAL_ALIGNMENT_LEFT, -1, 15, Color(0.98, 0.93, 0.75))
-	# герой (если он в окне карты)
-	var hc := Vector2(floorf(main.hero.position.x / 16.0), floorf(main.hero.position.z / 16.0))
-	var hp := origin + (hc - Vector2(center_x - cols / 2, center_z - rows / 2)) * cell_size + Vector2(cell_size, cell_size) * 0.5
-	if map_rect.has_point(hp):
+	var fog = main.fog_map()
+	var view := _map_view()
+	var sc: float = view[1]
+	var wsize := float(main.SIZE) * sc
+	ci.draw_rect(MAP_RECT, Color(0.10, 0.12, 0.09))
+	# граница мира и неисследованное: тёмная местность со штриховкой тумана
+	var wr := Rect2(_m2s(Vector2(-float(main.SIZE) * 0.5, -float(main.SIZE) * 0.5), view), Vector2(wsize, wsize))
+	var vis := wr.intersection(MAP_RECT)
+	if vis.size.x > 0.0 and vis.size.y > 0.0:
+		ci.draw_rect(vis, Color(0.17, 0.18, 0.14))
+		var ty := ceilf(vis.position.y / 16.0) * 16.0
+		while ty < vis.end.y:
+			var x0 := vis.position.x
+			ci.draw_line(Vector2(x0, ty), Vector2(vis.end.x, ty), Color(0.26, 0.27, 0.21, 0.35), 1.0)
+			ty += 16.0
+		var tex: Texture2D = fog.texture()
+		var tsz := Vector2(tex.get_size())
+		var src := Rect2((vis.position - wr.position) / wsize * tsz, vis.size / wsize * tsz)
+		ci.draw_texture_rect_region(tex, vis, src)
+	# рамка карты и «край мира»
+	ci.draw_rect(wr.intersection(MAP_RECT), Color(0.62, 0.45, 0.25, 0.9), false, 2.0)
+	# ориентиры
+	var lms: Array = fog.landmarks()
+	for lm: Dictionary in lms:
+		var sp := _m2s(Vector2(float(lm["x"]), float(lm["z"])), view)
+		if not MAP_RECT.grow(-8.0).has_point(sp):
+			continue
+		_map_icon(ci, String(lm["kind"]), sp)
+		var named: bool = map_zoom == 1 or String(lm["kind"]) in ["site", "cabin"]
+		if named:
+			var nm := String(lm["name"])
+			var tw := f.get_string_size(nm, HORIZONTAL_ALIGNMENT_LEFT, -1, 15).x
+			var tx := clampf(sp.x - tw * 0.5, MAP_RECT.position.x + 4.0, MAP_RECT.end.x - tw - 4.0)
+			var ty2 := sp.y - 12.0 if sp.y - 12.0 > MAP_RECT.position.y + 16.0 else sp.y + 24.0
+			ci.draw_string_outline(f, Vector2(tx, ty2), nm, HORIZONTAL_ALIGNMENT_LEFT, -1, 15, 5, Color(0.05, 0.07, 0.05))
+			ci.draw_string(f, Vector2(tx, ty2), nm, HORIZONTAL_ALIGNMENT_LEFT, -1, 15, Color(0.98, 0.93, 0.75))
+	# герой: стрелка по направлению взгляда
+	var hsp := _m2s(Vector2(main.hero.position.x, main.hero.position.z), view)
+	if MAP_RECT.grow(-6.0).has_point(hsp):
 		var yaw := float(main.hero.body.rotation.y)
 		var dirv := Vector2(sin(yaw), cos(yaw))
 		var side := Vector2(-dirv.y, dirv.x)
-		ci.draw_colored_polygon(PackedVector2Array([hp + dirv * 9.0, hp - dirv * 6.0 + side * 6.0, hp - dirv * 3.0, hp - dirv * 6.0 - side * 6.0]), Color(0.82, 0.22, 0.12))
-	# север
-	ci.draw_string(f, map_rect.position + Vector2(map_rect.size.x * 0.5 - 8.0, 20.0), "С", HORIZONTAL_ALIGNMENT_LEFT, -1, 18, Color(0.95, 0.93, 0.8, 0.75))
-	var info := Rect2(620, 142, 324, 482)
+		var arrow := PackedVector2Array([hsp + dirv * 11.0, hsp - dirv * 8.0 + side * 7.5, hsp - dirv * 4.0, hsp - dirv * 8.0 - side * 7.5])
+		var outline := arrow.duplicate()
+		outline.append(arrow[0])
+		ci.draw_colored_polygon(arrow, Color(0.86, 0.2, 0.1))
+		ci.draw_polyline(outline, Color(1, 0.95, 0.85), 2.0, true)
+	# север: компас в углу окна (север — вверх, к уменьшению z)
+	var cc := MAP_RECT.position + Vector2(MAP_RECT.size.x - 36.0, 38.0)
+	ci.draw_circle(cc, 24.0, Color(0.08, 0.1, 0.07, 0.75))
+	ci.draw_arc(cc, 24.0, 0.0, TAU, 32, Color(0.62, 0.45, 0.25), 2.0, true)
+	ci.draw_colored_polygon(PackedVector2Array([cc + Vector2(0, -19), cc + Vector2(6, 2), cc + Vector2(-6, 2)]), Color(0.9, 0.35, 0.2))
+	ci.draw_colored_polygon(PackedVector2Array([cc + Vector2(0, 19), cc + Vector2(5, 2), cc + Vector2(-5, 2)]), Color(0.75, 0.75, 0.7))
+	ci.draw_string(f, cc + Vector2(-6, -27), "С", HORIZONTAL_ALIGNMENT_LEFT, -1, 16, Color(0.98, 0.93, 0.8))
+	ci.draw_rect(MAP_RECT, Color(0.45, 0.33, 0.2), false, 3.0)
+	# правая панель
+	var info := Rect2(620, 124, 324, 500)
 	ci.draw_rect(info, Color(0.8, 0.7, 0.5, 0.55))
 	ci.draw_rect(info, Color(0.45, 0.33, 0.2), false, 3.0)
-	ci.draw_string(f, Vector2(640, 178), "Исследованная местность", HORIZONTAL_ALIGNMENT_LEFT, 285, 24, INK)
-	ci.draw_string(f, Vector2(640, 208), "Открыто участков: %d" % cells.size(), HORIZONTAL_ALIGNMENT_LEFT, 285, 20, INK)
-	var legends := [[Color(0.28, 0.43, 0.24), "Лес"], [Color(0.38, 0.43, 0.29), "Болото"], [Color(0.25, 0.46, 0.55), "Озеро"], [Color(0.34, 0.56, 0.62), "Река"], [Color(0.28, 0.25, 0.2), "Гарь"], [Color(0.95, 0.8, 0.35), "Ориентир"]]
-	for i in legends.size():
-		var yy := 246.0 + i * 34.0
-		ci.draw_rect(Rect2(644, yy - 17, 26, 20), legends[i][0])
-		ci.draw_string(f, Vector2(682, yy), legends[i][1], HORIZONTAL_ALIGNMENT_LEFT, 230, 20, INK)
-	var names := marks.keys()
-	names.sort()
-	var ny := 466.0
-	ci.draw_string(f, Vector2(640, ny - 4), "Ориентиры в окне:", HORIZONTAL_ALIGNMENT_LEFT, 285, 19, Color(INK, 0.8))
-	for i in mini(names.size(), 3):
-		ci.draw_string(f, Vector2(650, ny + 22 + i * 24), String(names[i]), HORIZONTAL_ALIGNMENT_LEFT, 270, 19, INK)
-	ci.draw_multiline_string(f, Vector2(644, 556), "Неизведанное не показано. Тяните карту пальцем.", HORIZONTAL_ALIGNMENT_LEFT, 280, 18, 2, Color(INK, 0.7))
-	if map_off != Vector2.ZERO:
-		var br := Rect2(644, 574, 280, 40)
-		ci.draw_rect(br, UI.PANEL_HOVER)
-		ci.draw_rect(br, UI.BORDER, false, 2.0)
-		ci.draw_string(f, br.position + Vector2(0, 28), "К себе", HORIZONTAL_ALIGNMENT_CENTER, br.size.x, 22, INK)
+	ci.draw_string(f, Vector2(640, 160), "Карта местности", HORIZONTAL_ALIGNMENT_LEFT, 285, 26, INK)
+	var share: float = fog.explored_share()
+	ci.draw_string(f, Vector2(640, 192), "Исследовано: %d%%" % roundi(share * 100.0), HORIZONTAL_ALIGNMENT_LEFT, 285, 20, INK)
+	var bar := Rect2(640, 202, 284, 10)
+	ci.draw_rect(bar, Color(0.25, 0.18, 0.1, 0.5))
+	ci.draw_rect(Rect2(bar.position, Vector2(bar.size.x * clampf(share * 2.5, 0.0, 1.0), bar.size.y)), Color(0.3, 0.45, 0.2))
+	var north: float = -main.hero.position.z
+	var east: float = main.hero.position.x
+	var pos_txt := "Вы: %s %d м, %s %d м" % ["С" if north >= 0.0 else "Ю", absi(roundi(north)), "В" if east >= 0.0 else "З", absi(roundi(east))]
+	ci.draw_string(f, Vector2(640, 238), pos_txt, HORIZONTAL_ALIGNMENT_LEFT, 285, 19, Color(INK, 0.85))
+	var legend := [["cabin", "Изба"], ["fire", "Костёр, печь"], ["cache", "Схрон, погреб"], ["well", "Колодец"], ["shelter", "Шалаш"], ["raft", "Плот"], ["site", "Найденное место"]]
+	for i in legend.size():
+		var yy := 276.0 + i * 31.0
+		_map_icon(ci, String(legend[i][0]), Vector2(658, yy - 6.0))
+		ci.draw_string(f, Vector2(682, yy), String(legend[i][1]), HORIZONTAL_ALIGNMENT_LEFT, 240, 20, INK)
+	var yy2 := 276.0 + legend.size() * 31.0
+	ci.draw_rect(Rect2(646, yy2 - 17.0, 24, 18), Color(0.36, 0.60, 0.68))
+	ci.draw_string(f, Vector2(682, yy2), "Вода", HORIZONTAL_ALIGNMENT_LEFT, 240, 20, INK)
+	var seen := 0
+	for lm: Dictionary in lms:
+		if String(lm["kind"]) == "site":
+			seen += 1
+	ci.draw_string(f, Vector2(640, yy2 + 36.0), "Найдено мест: %d" % seen, HORIZONTAL_ALIGNMENT_LEFT, 285, 19, Color(INK, 0.85))
+	ci.draw_multiline_string(f, Vector2(640, yy2 + 66.0), "Неизведанное скрыто туманом: карта открывается там, где вы прошли.", HORIZONTAL_ALIGNMENT_LEFT, 285, 17, 3, Color(INK, 0.7))
+
+## Значок ориентира по виду (центр в точке p).
+func _map_icon(ci: CanvasItem, kind: String, p: Vector2) -> void:
+	var dark := Color(0.08, 0.06, 0.04)
+	match kind:
+		"cabin":
+			var poly := PackedVector2Array([p + Vector2(-8, 6), p + Vector2(-8, -2), p + Vector2(0, -9), p + Vector2(8, -2), p + Vector2(8, 6)])
+			ci.draw_colored_polygon(poly, Color(0.86, 0.62, 0.3))
+			ci.draw_rect(Rect2(p + Vector2(-2, 0), Vector2(4, 6)), dark)
+		"fire":
+			ci.draw_colored_polygon(PackedVector2Array([p + Vector2(0, -9), p + Vector2(6, 3), p + Vector2(0, 7), p + Vector2(-6, 3)]), Color(0.95, 0.5, 0.15))
+			ci.draw_colored_polygon(PackedVector2Array([p + Vector2(0, -3), p + Vector2(3, 3), p + Vector2(0, 5), p + Vector2(-3, 3)]), Color(1.0, 0.86, 0.35))
+		"cache":
+			ci.draw_rect(Rect2(p + Vector2(-7, -6), Vector2(14, 12)), Color(0.62, 0.5, 0.34))
+			ci.draw_rect(Rect2(p + Vector2(-7, -6), Vector2(14, 12)), dark, false, 2.0)
+			ci.draw_line(p + Vector2(-7, -1), p + Vector2(7, -1), dark, 2.0)
+		"well":
+			ci.draw_circle(p, 7.0, Color(0.4, 0.6, 0.75))
+			ci.draw_arc(p, 7.0, 0.0, TAU, 20, dark, 2.0, true)
+		"shelter":
+			ci.draw_colored_polygon(PackedVector2Array([p + Vector2(-8, 6), p + Vector2(0, -8), p + Vector2(8, 6)]), Color(0.5, 0.65, 0.35))
+			ci.draw_polyline(PackedVector2Array([p + Vector2(-8, 6), p + Vector2(0, -8), p + Vector2(8, 6), p + Vector2(-8, 6)]), dark, 2.0, true)
+		"raft":
+			ci.draw_rect(Rect2(p + Vector2(-9, -4), Vector2(18, 8)), Color(0.7, 0.5, 0.28))
+			ci.draw_rect(Rect2(p + Vector2(-9, -4), Vector2(18, 8)), dark, false, 2.0)
+			ci.draw_line(p + Vector2(-3, -4), p + Vector2(-3, 4), dark, 1.5)
+			ci.draw_line(p + Vector2(3, -4), p + Vector2(3, 4), dark, 1.5)
+		_:
+			ci.draw_colored_polygon(PackedVector2Array([p + Vector2(0, -8), p + Vector2(7, 0), p + Vector2(0, 8), p + Vector2(-7, 0)]), Color(0.95, 0.8, 0.35))
+			ci.draw_polyline(PackedVector2Array([p + Vector2(0, -8), p + Vector2(7, 0), p + Vector2(0, 8), p + Vector2(-7, 0), p + Vector2(0, -8)]), dark, 2.0, true)
 
 # ---------- вкладка «Короб» ----------
 

@@ -14,6 +14,9 @@ uniform float autumn_k = 1.0;
 uniform float leaf_drop = 0.0;
 uniform vec3 col_autumn = vec3(0.85, 0.55, 0.15);
 uniform float wet = 0.0;
+uniform float spring = 0.0;   // свежая молодая листва (поздняя весна, начало лета)
+// сезонная видимость вида (цветы, грибы, папоротники под снегом): доля экземпляров по хешу позиции (копия материала на вид)
+uniform float show_k : hint_range(0.0, 1.0) = 1.0;
 // цветение (черёмуха): bloom_k — доля цветков в кроне, blossom — сезон (поздняя весна)
 uniform float bloom_k = 0.0;
 uniform float blossom = 0.0;
@@ -33,7 +36,7 @@ void vertex() {
 	wn = normalize((MODEL_MATRIX * vec4(NORMAL, 0.0)).xyz);
 	vis = dist_vis(INSTANCE_CUSTOM, MODEL_MATRIX[3].xyz);
 	tree_r = whash3(floor(MODEL_MATRIX[3].xyz));
-	if (abs(vis) < 0.001) {
+	if (abs(vis) < 0.001 || tree_r > show_k) {
 		VERTEX = vec3(0.0);
 	}
 }
@@ -52,6 +55,7 @@ void fragment() {
 	// Large painted patches instead of noisy, muddy surface breakup.
 	c *= mix(0.88, 1.10, canopy_noise);
 	c = mix(c, autumn_col(col_autumn, g, tree_r), clamp(autumn * autumn_k * (0.8 + tree_r * 0.45), 0.0, 1.0) * COLOR.g);
+	c = mix(c, lin(col_light) * 1.08 + vec3(0.012, 0.02, 0.0), spring * 0.38 * autumn_k * (1.0 - g * 0.4));
 	c = mix(c, lin(col_bloom) * (0.75 + g * 0.3), bloom_k * blossom * smoothstep(0.35, 0.6, s + tree_r * 0.3));
 	c *= 1.0 - wet * 0.15;
 	c = mix(c, vec3(0.9, 0.93, 0.97), smoothstep(0.42, 0.74, wn.y + s * 0.2) * snow);

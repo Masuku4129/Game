@@ -385,39 +385,55 @@ func _register(s: Dictionary) -> void:
 	match String(s["type"]):
 		"campfire":
 			_add_block(s, Vector3.ZERO, 0.45)
+			_add_block(s, Vector3(-0.92, 0, 0), 0.1)   # стойки вертела по бокам огня
+			_add_block(s, Vector3(0.92, 0, 0), 0.1)
 			var la := _xf(s) * Vector3(-0.75, 0.17, -1.35)
 			var lb := _xf(s) * Vector3(0.8, 0.17, -1.32)
 			_add_solid(s, [1, la, lb, 0.17, 0.0])
 			_add_seat(s, Vector3(0, 0.36, -1.33), 0.0)
 		"leanto":
-			_add_block(s, Vector3(-1.25, 0, 0.75), 0.12)
-			_add_block(s, Vector3(1.25, 0, 0.75), 0.12)
-			for k in 5:
-				_add_block(s, Vector3(-1.0 + k * 0.5, 0, -1.25), 0.2)
+			# скат лапника ниже роста человека на всём протяжении, боковины до земли: внутрь только кнопкой «Сесть»
+			for gx: float in [-1.35, -0.45, 0.45, 1.35]:
+				for gz: float in [0.7, -0.2, -1.1]:
+					_add_block(s, Vector3(gx, 0, gz), 0.45)
 			_add_seat(s, Vector3(0, 0.4, -0.25), 0.0)
 		"tree_shelter":
 			_add_seat(s, Vector3(0, 0.4, 1.2), 0.0)
 			for sx: float in [-1.0, 1.0]:
 				for k in 4:
 					_add_block(s, Vector3(sx * (1.0 - k * 0.15), 0, 0.8 + k * 0.75), 0.2)
+			# конёк с лапником идёт от дерева к земле: под ним проход закрыт, ложе — через «Сесть»
+			for sx2: float in [-1.0, 1.0]:
+				_add_block(s, Vector3(sx2, 0, 0.35), 0.25)
+			for gz: float in [0.5, 1.25, 2.0, 2.75, 3.4]:
+				_add_block(s, Vector3(0, 0, gz), 0.4)
 		"snow_shelter":
 			for k in 12:
 				var a := TAU * (k + 0.5) / 12.0
 				if absf(wrapf(a, -PI, PI)) < 0.45:
 					continue
 				_add_block(s, Vector3(sin(a) * 1.45, 0, cos(a) * 1.45), 0.3)
-			_add_seat(s, Vector3(0, 0.42, -0.1), 0.0)
+			_add_block(s, Vector3.ZERO, 0.85)              # купол сплошной снаружи; лаз низкий — вползают через «Сесть»
+			_add_block(s, Vector3(0, 0, 1.5), 0.4)
+			_add_block(s, Vector3(-0.6, 0, 1.45), 0.25)
+			_add_block(s, Vector3(0.6, 0, 1.45), 0.25)
+			_add_seat(s, Vector3(0, 0.42, 0.6), 0.0)
 		"cache":
-			_add_block(s, Vector3.ZERO, 0.6)
+			# яма с жердями и лапником ниже колена: на неё можно встать; жердь-метка — препятствие
+			_add_solid(s, [0, Vector3(p.x, p.y, p.z), Vector3.ZERO, 0.78, 0.27])
+			_add_block(s, Vector3(0.88, 0, 0.35), 0.06)
 		"drying_rack":
 			_add_block(s, Vector3(-0.85, 0, 0), 0.16)
 			_add_block(s, Vector3(0.85, 0, 0), 0.16)
+			for k in 4:
+				_add_block(s, Vector3(-0.5 + k * 0.33, 0, 0), 0.12)   # перекладина с мясом на уровне груди
 		"smokehouse":
 			for k in 8:
 				var a2 := TAU * k / 8.0
 				_add_block(s, Vector3(sin(a2) * 0.58, 0, cos(a2) * 0.58), 0.3)
 		"clay_oven":
 			_add_block(s, Vector3.ZERO, 0.72)
+			_add_block(s, Vector3(0.58, 0, 0.78), 0.2)   # устье и труба сбоку
 		"fence":
 			for k in 7:
 				_add_block(s, Vector3(-1.35 + k * 0.45, 0, 0), 0.12)
@@ -426,7 +442,18 @@ func _register(s: Dictionary) -> void:
 			_add_block(s, Vector3(0.95, 0, 0), 0.12)
 		"chop_block":
 			_add_block(s, Vector3.ZERO, 0.32)
+			# доска на чурках — по колено, на неё можно сесть и встать
+			_add_solid(s, [1, _xf(s) * Vector3(-0.75, 0.17, 0.75), _xf(s) * Vector3(0.75, 0.17, 0.75), 0.19, 0.0])
 			_add_seat(s, Vector3(0, 0.36, 0.75), PI)
+		"cellar":
+			# дёрновый холм с люком: купол по высоте вровень с видимым (0,34 м), берестяная труба — препятствие
+			_add_solid(s, [0, Vector3(p.x, p.y, p.z), Vector3.ZERO, 1.1, 0.4])
+			_add_block(s, Vector3(-0.7, 0, -0.45), 0.07)
+		"snare":
+			_add_block(s, Vector3(-0.5, 0, -0.4), 0.05)   # согнутый стволик
+			_add_block(s, Vector3(-0.35, 0, -0.2), 0.08)  # его вершина с петлёй над ловушкой
+			_add_block(s, Vector3(-0.3, 0, 0.2), 0.05)    # колышки петли
+			_add_block(s, Vector3(0.3, 0, 0.2), 0.05)
 		"cabin":
 			if String(s["stage"]) == "done" or String(s["stage"]) == "building":
 				var hx := GEO.CW * 0.5
@@ -444,6 +471,14 @@ func _register(s: Dictionary) -> void:
 					_add_block(s, Vector3(hx, 0, z), 0.22)
 					z += step
 				if String(s["stage"]) == "done":
+					# снаружи: поленница у западной стены и крыльцо с лавкой у входа
+					for zz: float in [-0.6, -0.1, 0.4, 0.9, 1.4, 1.9]:
+						_add_block(s, Vector3(-3.4, 0, zz), 0.3)
+					_add_block(s, Vector3(1.75, 0, 3.95), 0.32)   # бочка
+					for px: float in [-1.0, 1.0]:
+						_add_block(s, Vector3(px, 0, 4.3), 0.1)   # стойки навеса над крыльцом
+					for bx: float in [1.2, 1.55, 1.9]:
+						_add_block(s, Vector3(bx, 0, 3.32), 0.22)   # скамья у стены
 					# дверь закрыта: внутрь только кнопкой «Войти» (отдельная локация), сквозь сруб не пройти
 					_add_block(s, Vector3(0, 0, hz + 0.05), 0.5)
 					var fy: float = GEO.floor_y()

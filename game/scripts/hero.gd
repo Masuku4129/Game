@@ -388,6 +388,9 @@ func _can_walk(p: Vector3) -> bool:
 	var y: float = main.ground_at(p.x, p.z)
 	if y - position.y > 0.7:
 		return false
+	# остановка перед обрывом: пешком (не на скользком склоне) в отвесный обрыв глубже EDGE_DROP не шагнуть
+	if not airborne and sliding < 0.35 and depth < 0.6 and _cliff_ahead(p):
+		return false
 	# обрыв вниз: шагнуть можно — дальше герой падает
 	if y < position.y - 0.6 or airborne:
 		return _free_at(p)
@@ -397,6 +400,27 @@ func _can_walk(p: Vector3) -> bool:
 	if n.y < 0.25:
 		return false
 	return _free_at(p)
+
+const EDGE_DROP := 2.5       # глубже — «обрыв»: идущий останавливается у края (падает только на скользком склоне)
+var _edge_msg_t := 0.0
+
+## Впереди по ходу шага (0,55 м от целевой точки) земля ниже ног больше чем на EDGE_DROP и это не вода.
+func _cliff_ahead(p: Vector3) -> bool:
+	var dv := Vector3(p.x - position.x, 0.0, p.z - position.z)
+	if dv.length() < 0.0001:
+		return false
+	dv = dv.normalized()
+	var qx := p.x + dv.x * 0.55
+	var qz := p.z + dv.z * 0.55
+	var g: float = main.ground_fast(qx, qz)
+	if g >= position.y - EDGE_DROP:
+		return false
+	if main.water_level(qx, qz) - g > 1.2:
+		return false   # прыжок в глубокую воду допустим
+	if _edge_msg_t <= 0.0:
+		_edge_msg_t = 4.0
+		main._say("Обрыв: дальше не пройти")
+	return true
 
 ## Точка свободна от препятствий. Если герой уже внутри препятствия (на него поставили
 ## кровать, рядом выросла постройка), шаги, уменьшающие проникновение, разрешены: выход всегда есть.
@@ -419,6 +443,25 @@ func _land(impact: float) -> void:
 		vel *= 0.2
 	if impact > 9.0:
 		main.stamina = maxf(0.0, float(main.stamina) - (impact - 9.0) * 0.08)
+	_fall_damage(impact)
+
+const FALL_SAFE := 7.0   # м/с удара (≈2,5 м свободного падения) — без последствий
+
+## Урон от падения: растёт с высотой; снег и мелкая вода смягчают удар, глубокая вода гасит совсем.
+func _fall_damage(impact: float) -> void:
+	var v := impact * (1.0 - clampf(maxf(sink, depth * 0.6), 0.0, 0.5) * 0.8)
+	if v <= FALL_SAFE or bool(main.creative_mode):
+		return
+	var dmg := clampf((v - FALL_SAFE) * 0.045, 0.0, 0.95)
+	main.health = maxf(0.0, float(main.health) - dmg)
+	main.flash.color.a = clampf(0.2 + dmg, 0.0, 0.6)
+	if v > 9.0:
+		main.injuries["рана: нога"] = float(main.injuries.get("рана: нога", 0.0)) + 24.0 + dmg * 80.0
+	if v > 12.5:
+		main.injuries["перелом ноги"] = 96.0
+	main._say("Тяжёлое падение" if v > 9.0 else "Ушиб при падении")
+	if float(main.health) <= 0.0:
+		main._die("fall")
 
 ## Подпись кнопки действия по обстановке ("" — кнопку скрыть).
 func action_label() -> String:
@@ -605,6 +648,7 @@ func _process_main(delta: float) -> void:
 		return
 	sitb = maxf(0.0, sitb - delta * 4.0)
 	climbb = maxf(0.0, climbb - delta * 4.0)
+	_edge_msg_t = maxf(0.0, _edge_msg_t - delta)
 	if tools != null and tools.busy():
 		move_vec = Vector2.ZERO
 	leg_l.rotation.z = 0.0
@@ -648,6 +692,13 @@ func _process_main(delta: float) -> void:
 			running = false
 		elif depth > 0.3:
 			wf = 1.0 - (depth - 0.3) * 0.55
+		# край мира: последние метры — непролазный бурелом и топь, идти всё тяжелее
+		var ek: float = main.edge_k(position.x, position.z)
+		if ek > 0.0:
+			wf *= 1.0 - ek * 0.85
+			if ek > 0.6 and _edge_msg_t <= 0.0:
+				_edge_msg_t = 6.0
+				main._say("Дальше непролазный бурелом и топь. Вернитесь.")
 		target = d * sp_base * mag * f * wf * _sink_slow() * main.move_factor() * (tools.speed_factor() if tools != null else 1.0) * (0.5 if crouch else 1.0)
 	else:
 		running = false
@@ -661,7 +712,8 @@ func _process_main(delta: float) -> void:
 	var s := 0.0 if airborne or depth > 0.6 else clampf((0.72 - n.y) / 0.42, 0.0, 1.0)
 	sliding = lerpf(sliding, s, minf(1.0, 5.0 * delta))
 	# Тяжёлый короб снижает не только скорость, но и отзывчивость разгона/торможения.
-	var accel := 11.0 * (1.0 - sliding * 0.75) * (1.0 - carried_load * 0.22)
+	# на крутом склоне трение падает быстро: от ~50° герой уже не удерживается и скользит вниз
+	var accel := 11.0 * (1.0 - minf(sliding * 2.2, 0.92)) * (1.0 - carried_load * 0.22)
 	if on_ice:
 		accel *= 0.45  # лёд скользкий: разгон и торможение вдвое длиннее
 	if airborne:
@@ -694,7 +746,7 @@ func _process_main(delta: float) -> void:
 			# упёрлись в крутую стену: если это скала, а не дерево — начинаем лезть
 			var q := position + d * 0.5
 			var nq: Vector3 = main.ground_normal(q.x, q.z)
-			if mag > 0.5 and nq.y < 0.25 and depth < 0.5 and not main.blocked(q.x, q.z, 0.2) and float(main.stamina) > 0.1:
+			if mag > 0.5 and nq.y < 0.25 and depth < 0.5 and not main.blocked(q.x, q.z, 0.2) and float(main.stamina) > 0.1 and main.ground_at(q.x, q.z) > position.y + 0.3:
 				state = "climb"
 			vel = Vector3.ZERO
 	position.x = p.x

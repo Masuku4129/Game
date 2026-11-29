@@ -145,6 +145,7 @@ class Card extends Button:
 	var k := 1.0            # масштаб интерфейса
 	var last_y := 0.0
 	var overflow := false   # что-то не поместилось даже в минимальном шрифте (для теста)
+	var pic: Texture2D     # значок постройки (res://icons/b_*.png), справа сверху рядом с названием
 	func _ready() -> void:
 		focus_mode = Control.FOCUS_NONE
 		for st in ["normal", "hover", "pressed", "disabled", "focus"]:
@@ -158,7 +159,14 @@ class Card extends Button:
 	func _draw() -> void:
 		paint(true)
 	## draw = false — только измерение (overflow) без рисования, для теста.
+	## Значок уменьшается (вплоть до отсутствия), пока текст карточки не поместится целиком.
 	func paint(draw: bool) -> void:
+		for sc: float in [1.0, 0.75, 0.5, 0.0]:
+			_paint(draw, sc)
+			if not overflow or pic == null:
+				return
+		_paint(draw, 0.0)
+	func _paint(draw: bool, isc: float) -> void:
 		overflow = false
 		var f := ThemeDB.fallback_font
 		var r := Rect2(Vector2(4, 4), size - Vector2(8, 8))
@@ -169,26 +177,37 @@ class Card extends Button:
 		var px := 14.0 * k
 		var w := size.x - px * 2.0
 		var y := 12.0 * k
+		var isz := 0.0
+		if pic != null and isc > 0.0:
+			isz = minf(size.y * 0.5, 110.0 * k) * isc
+			if draw:
+				draw_texture_rect(pic, Rect2(size.x - px * 0.6 - isz, 10.0 * k, isz, isz), false)
 		# высота строки и базовая линия — от размера шрифта (метрики шрифта в разных средах расходятся)
 		var tfs := maxi(int(22.0 * k), 10)
 		var tl: Array = [title]
-		if f.get_string_size(title, HORIZONTAL_ALIGNMENT_LEFT, -1, tfs).x > w:
+		var tw := w - (isz + 6.0 * k if isz > 0.0 else 0.0)
+		if f.get_string_size(title, HORIZONTAL_ALIGNMENT_LEFT, -1, tfs).x > tw:
 			tfs = maxi(int(19.0 * k), 9)
-			tl = _wrap(f, title, w, tfs)
+			tl = _wrap(f, title, tw, tfs)
 			if tl.size() > 2:
 				overflow = true
 		for t: String in tl:
 			if draw:
-				draw_string(f, Vector2(px, y + tfs * 1.05), t, HORIZONTAL_ALIGNMENT_LEFT, w, tfs, UI.TEXT)
+				draw_string(f, Vector2(px, y + tfs * 1.05), t, HORIZONTAL_ALIGNMENT_LEFT, tw, tfs, UI.TEXT)
 			y += tfs * 1.25
 		y += 5.0 * k
+		var ibot := 10.0 * k + isz
 		# цена: до 3 строк — в столбик, больше — в 2 колонки мелким шрифтом
 		var n := lines.size()
 		if n > 0:
 			var cols := 1 if (n <= 2 or (n == 3 and note == "")) else 2
 			var rows := ceili(float(n) / cols)
 			var gap := 8.0 * k
+			if cols == 2 and isz > 0.0:
+				y = maxf(y, ibot)
 			var cw := (w - gap * (cols - 1)) / cols
+			if cols == 1 and isz > 0.0 and y < ibot:
+				cw -= isz + 6.0 * k
 			var lfs := maxi(int((19.0 if cols == 1 else 16.0) * k), 9)
 			var mn := maxi(int(12.0 * k), 8)
 			for l: Array in lines:
@@ -551,6 +570,7 @@ func _fill_build_cards() -> void:
 		var d: Dictionary = camp.DEFS[k]
 		var cd := Card.new()
 		cd.title = d["name"]
+		cd.pic = preload("res://scripts/icons.gd").tex("b_" + k)
 		cd.pressed.connect(func(): camp.build.select(k))
 		cd.set_meta("kind", k)
 		cards.add_child(cd)

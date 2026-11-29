@@ -146,7 +146,7 @@ func _build(id: String) -> void:
 			g.tri("paint", Vector3(-0.04, 0.08, 0), Vector3(0.04, 0.1, 0), Vector3(0.06, 0.075, 0), col * 0.8)
 		"meat_dried":
 			for k in 3:
-				g.box("paint", Transform3D(Basis(Vector3.UP, k * 0.3), Vector3(k * 0.04, 0.01 + k * 0.012, k * 0.02)), Vector3(0.22, 0.012, 0.05), Color(0.42, 0.18, 0.12))
+				g.box("paint", Transform3D(Basis(Vector3.UP, k * 0.3), Vector3(k * 0.04, 0.01 + k * 0.012, k * 0.02)), Vector3(0.22, 0.014, 0.05), Color(0.62, 0.27, 0.17))
 			g.lashing(Vector3(0.03, 0.03, 0.02), Vector3.FORWARD, 0.02)
 		"fur_hat":
 			g.lathe("fur", Vector3.ZERO, [Vector2(0.0, 0.0), Vector2(0.12, 0.0), Vector2(0.13, 0.05), Vector2(0.11, 0.12), Vector2(0.06, 0.17), Vector2(0.0, 0.18)], Color(0.45, 0.33, 0.22), 14)
@@ -396,10 +396,10 @@ func _build(id: String) -> void:
 		"smoked_meat", "smoked_fish":
 			if id == "smoked_meat":
 				for k in 3:
-					g.box("paint", Transform3D(Basis(Vector3.UP, k * 0.35), Vector3(k * 0.04, 0.012 + k * 0.014, k * 0.02)), Vector3(0.22, 0.022, 0.06), Color(0.32, 0.16, 0.1))
+					g.box("paint", Transform3D(Basis(Vector3.UP, k * 0.35), Vector3(k * 0.04, 0.012 + k * 0.014, k * 0.02)), Vector3(0.22, 0.03, 0.07), Color(0.62, 0.34, 0.17))
 			else:
-				g.logp(Vector3(-0.18, 0.04, 0), Vector3(-0.02, 0.045, 0), 0.02, 0.04, Color(0.5, 0.34, 0.16), "paint", true, 10, 0.02)
-				g.logp(Vector3(-0.02, 0.045, 0), Vector3(0.15, 0.04, 0), 0.04, 0.012, Color(0.5, 0.34, 0.16), "paint", true, 10, 0.02)
+				g.logp(Vector3(-0.18, 0.04, 0), Vector3(-0.02, 0.045, 0), 0.02, 0.04, Color(0.72, 0.5, 0.2), "paint", true, 10, 0.02)
+				g.logp(Vector3(-0.02, 0.045, 0), Vector3(0.15, 0.04, 0), 0.04, 0.012, Color(0.72, 0.5, 0.2), "paint", true, 10, 0.02)
 				g.tri("paint", Vector3(0.14, 0.04, 0), Vector3(0.22, 0.08, 0), Vector3(0.22, 0.0, 0), Color(0.4, 0.27, 0.12))
 				g.tri("paint", Vector3(0.14, 0.04, 0), Vector3(0.22, 0.0, 0), Vector3(0.22, 0.08, 0), Color(0.4, 0.27, 0.12))
 		_:

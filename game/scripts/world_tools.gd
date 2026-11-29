@@ -741,6 +741,9 @@ func _res_near(p: Vector3, r: float, kinds: Array) -> Array:
 			for s: Array in main.res_spots[k]:
 				if not kinds.has(s[1]):
 					continue
+				# ягоды и грибы собираются только в своё время года (экология леса, gen_ver 3)
+				if main.has_method("veg_in_season") and main.gen_ver >= 3 and not main.veg_in_season(String(s[1])):
+					continue
 				var d := _dist2(p, s[0])
 				if d < bd:
 					bd = d
@@ -1530,6 +1533,23 @@ func restore_pending_tree_fells() -> void:
 		_restore_fell_record(pending_fells[tree_id], tree_rec)
 		pending_fells.erase(tree_id)
 
+## Убрать коллизию стоящего ствола (как при валке, см. _hide_tree), не трогая картинку.
+func _drop_tree_blocker(rec: Array) -> void:
+	var o: Vector3 = (rec[2] as Transform3D).origin
+	var r: float = float(main.BLOCK_R.get(kind_of(rec), 0.0)) * (rec[2] as Transform3D).basis.x.length()
+	if r <= 0.0:
+		return
+	var gk := Vector2i(floori(o.x / 8.0), floori(o.z / 8.0))
+	if not main.blockers.has(gk):
+		return
+	var obs: Array = main.blockers[gk]
+	var expected := Vector3(o.x, o.z, r)
+	for i in range(obs.size() - 1, -1, -1):
+		if obs[i].distance_to(expected) < 0.03:
+			obs.remove_at(i)
+	if obs.is_empty():
+		main.blockers.erase(gk)
+
 func from_save(d: Dictionary) -> void:
 	var SV = preload("res://scripts/save.gd")
 	var hid := {}
@@ -1538,6 +1558,7 @@ func from_save(d: Dictionary) -> void:
 	for k in main.tree_grid:
 		for rec: Array in main.tree_grid[k]:
 			if hid.has(int(rec[4])):
+				_drop_tree_blocker(rec)   # срубленное дерево не оставляет невидимый ствол после загрузки
 				var o: Vector3 = (rec[2] as Transform3D).origin
 				rec[2] = Transform3D(Basis().scaled(Vector3(0.0001, 0.0001, 0.0001)), Vector3(o.x, -500.0, o.z))
 				(rec[0] as MultiMesh).set_instance_transform(rec[1], rec[2])

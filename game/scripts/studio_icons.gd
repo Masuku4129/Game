@@ -7,6 +7,7 @@ extends Node3D
 const IT = preload("res://scripts/items.gd")
 const IM = preload("res://scripts/item_models.gd")
 const GEO = preload("res://scripts/build_geo.gd")
+const GEO_CAMP = preload("res://scripts/build_geo_camp.gd")
 const ST = preload("res://scripts/structures.gd")
 const CAB = preload("res://scripts/cabin.gd")
 const AM = preload("res://scripts/animal_model.gd")
@@ -15,8 +16,10 @@ const SIZE := 192
 
 var pv
 var geo
+var geo_camp
 var im
 var cam := Camera3D.new()
+var key := DirectionalLight3D.new()    # свет от камеры: тёмная кора и краска не уходят в чёрное
 var jobs: Array = []    # [id, Callable -> Node3D, yaw, pitch]
 var ji := 0
 var wait := 0
@@ -29,6 +32,7 @@ func _ready() -> void:
 		dir = OS.get_environment("SHOTS")
 	pv = load("res://scripts/pveg.gd").new()
 	geo = GEO.new(pv)
+	geo_camp = GEO_CAMP.new(pv)
 	im = IM.new(pv)
 	get_viewport().transparent_bg = true
 	for c in get_parent().get_children():
@@ -45,6 +49,9 @@ func _ready() -> void:
 	fill.light_energy = 0.35
 	fill.rotation_degrees = Vector3(-20, 150, 0)
 	add_child(fill)
+	key.light_energy = 0.7
+	key.light_color = Color(1.0, 0.96, 0.9)
+	add_child(key)
 	for id: String in IT.DEF:
 		jobs.append([id, im.make.bind(id), 35.0, 38.0])
 	for k: String in ST.ORDER:
@@ -82,6 +89,26 @@ func _building(k: String) -> Node3D:
 			c.add_child(geo.cabin(GEO.NC, 1.0, []))
 			c.add_child(geo.stove())
 			return c
+		# --- хозяйственные постройки (build_geo_camp.gd) ---
+		"drying_rack":
+			var r: Node3D = geo_camp.drying_rack()
+			for ld: String in ["load_meat", "load_fish", "load_hide"]:
+				var lo := r.get_node_or_null(ld)
+				if lo != null:
+					lo.visible = true
+			return r
+		"smokehouse":
+			return geo_camp.smokehouse()
+		"clay_oven":
+			return geo_camp.clay_oven()
+		"cellar":
+			return geo_camp.cellar()
+		"fence":
+			return geo_camp.fence()
+		"well":
+			return geo_camp.well()
+		"snare":
+			return geo_camp.snare()
 	return Node3D.new()
 
 func _animal(k: String) -> Node3D:
@@ -185,6 +212,7 @@ func _process(_d: float) -> void:
 		cam.near = maxf(0.01, d - r * 2.0)
 		cam.far = d + r * 3.0
 		cam.look_at(c, Vector3.UP)
+		key.global_transform = Transform3D(Basis.looking_at(c - cam.position + Vector3(0.0, -0.35, 0.0), Vector3.UP), Vector3.ZERO)
 	wait += 1
 	if wait < 5:
 		return

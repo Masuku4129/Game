@@ -21,7 +21,7 @@ extends Node
 
 const PATH := "user://save.json"
 const BIN := "user://save.bin"
-const VERSION := 2   # 2: новые вещи/постройки (одежда, рюкзаки, печь, коптильня, погреб…), чистка неизвестных id
+const VERSION := 3   # 2: новые вещи/постройки (одежда, рюкзаки, печь, коптильня, погреб…), чистка неизвестных id; 3: карта-маска fog вместо explored_map, gen_ver и picked в разделе main
 const AUTOSAVE := 120.0
 
 var main: Node3D
@@ -207,6 +207,11 @@ static func migrate(d: Dictionary) -> Dictionary:
 		m["belt"] = belt
 		if not IT.DEF.has(String(m.get("held", ""))):
 			m["held"] = ""
+		# v3: старая карта (словарь клеток 16 м) → маска клеток 8 м; без gen_ver мир строится по прежней раскладке леса
+		if m.has("explored_map"):
+			if not m.has("fog"):
+				m["fog"] = preload("res://scripts/map_fog.gd").from_legacy(m["explored_map"] if m["explored_map"] is Dictionary else {})
+			m.erase("explored_map")
 	var camp: Variant = d.get("camp", null)
 	if camp is Dictionary:
 		for e: Variant in (camp.get("list", []) as Array):
