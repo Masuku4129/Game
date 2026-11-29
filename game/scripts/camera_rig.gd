@@ -9,6 +9,8 @@ var touches := {}
 var last_pinch := 0.0
 var last_angle := 0.0
 var cam := Camera3D.new()
+var _lead := Vector3.ZERO
+var locked := false   # true — жесты камеры отключены (расстановка мебели)
 
 func _ready() -> void:
 	cam.fov = 45.0
@@ -21,54 +23,24 @@ func _process(delta: float) -> void:
 	if target != null:
 		# по горизонтали — плотно за героем, по высоте — мягко, чтобы не дёргало на кочках и прыжках
 		var tp: Vector3 = target.position
-		position.x = lerpf(position.x, tp.x, 1.0 - exp(-9.0 * delta))
-		position.z = lerpf(position.z, tp.z, 1.0 - exp(-9.0 * delta))
+		# камера чуть «ведёт» героя вперёд по ходу движения и мягко догоняет, а не прибита к спине
+		var hv: Variant = target.get("vel")
+		var v3 := hv as Vector3 if hv is Vector3 else Vector3.ZERO
+		_lead = _lead.lerp(Vector3(v3.x, 0.0, v3.z) * 0.32, 1.0 - exp(-2.2 * delta))
+		position.x = lerpf(position.x, tp.x + _lead.x, 1.0 - exp(-6.5 * delta))
+		position.z = lerpf(position.z, tp.z + _lead.z, 1.0 - exp(-6.5 * delta))
 		position.y = lerpf(position.y, tp.y, 1.0 - exp(-3.0 * delta))
 	_update()
 
-## Фактическая дистанция: камера приближается к герою, если между ними склон, скала или ствол.
-var _eff := -1.0
-const MIN_DIST := 4.0
-const RAY_STEPS := 18
-
-func _free_distance(world: Node, want: float) -> float:
-	if world == null:
-		return want
-	var sp := sin(deg_to_rad(pitch))
-	var cp := cos(deg_to_rad(pitch))
-	var yaw := Basis(Vector3.UP, rotation.y)
-	var head := global_position + Vector3(0, 1.2, 0)
-	var dir: Vector3 = yaw * Vector3(0, sp, cp)
-	var ok := want
-	for i in range(1, RAY_STEPS + 1):
-		var d := want * float(i) / float(RAY_STEPS)
-		var q: Vector3 = global_position + dir * d
-		q.y += 0.0
-		var margin := 0.45
-		var ground: float = world.ground_at(q.x, q.z)
-		var solid: float = world.solid_top(q.x, q.z)
-		var hit: bool = q.y < ground + margin or q.y < solid + margin
-		if not hit and q.y < ground + 1.6 and d > 2.0 and world.blocked(q.x, q.z, 0.25):
-			hit = true
-		if hit:
-			ok = maxf(MIN_DIST, want * float(i - 1) / float(RAY_STEPS) - 0.35)
-			break
-	return ok
-
+## Камера всегда на заданной дистанции (приближается только пальцами/колёсиком): автоприближения нет.
 func _update() -> void:
-	var want := distance
-	var w: Node = target.get("main") if target != null else null
-	var free := _free_distance(w, want)
-	if _eff < 0.0:
-		_eff = free
-	var dt := get_process_delta_time()
-	# к герою — быстро (чтобы стена не успела закрыть экран), обратно — плавно
-	_eff = lerpf(_eff, free, 1.0 - exp(-(22.0 if free < _eff else 3.5) * dt))
-	var d := minf(_eff, want)
+	var d := distance
 	cam.position = Vector3(0, sin(deg_to_rad(pitch)) * d, cos(deg_to_rad(pitch)) * d)
 	cam.look_at(global_position + Vector3(0, 1.0, 0), Vector3.UP)
 
 func _unhandled_input(e: InputEvent) -> void:
+	if locked:
+		return
 	if e is InputEventScreenTouch:
 		if e.pressed:
 			touches[e.index] = e.position

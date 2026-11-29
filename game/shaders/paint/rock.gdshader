@@ -3,8 +3,8 @@ render_mode cull_disabled;
 #include "res://shaders/paint/paint.gdshaderinc"
 #include "res://shaders/fade.gdshaderinc"
 // Камень гранями: плоские грани, тёплый серый, мох сверху, мазки.
-uniform vec3 col = vec3(0.48, 0.45, 0.38);
-uniform vec3 col_dark = vec3(0.27, 0.27, 0.25);
+uniform vec3 col = vec3(0.46, 0.46, 0.43);
+uniform vec3 col_dark = vec3(0.22, 0.23, 0.24);
 uniform vec3 moss = vec3(0.42, 0.54, 0.27);
 uniform float moss_k = 0.4;
 uniform float snow = 0.0;
@@ -34,6 +34,8 @@ void fragment() {
 	// Gentle broad color planes; avoid noisy speckle at mobile viewing distance.
 	c *= mix(0.94, 1.06, vnoise(wp.xz * 0.75));
 	c = mix(c, vec3(0.9, 0.93, 0.97), smoothstep(0.5, 0.75, wn.y + s * 0.2) * snow);
+	// грани, обращённые вбок, темнее и холоднее; верх светлее — читается объём
+	c *= mix(0.78, 1.08, clamp(wn.y * 0.5 + 0.5, 0.0, 1.0));
 	c *= 1.0 - wet * 0.3;
 	ALBEDO = cartoon(c);
 	NORMAL = n;

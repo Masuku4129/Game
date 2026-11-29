@@ -601,7 +601,7 @@ func _process_main(delta: float) -> void:
 		else:
 			f = minf(1.0 + along * slope * 0.2, 1.15)
 		var stam: float = main.stamina
-		running = mag > 0.92 and stam > 0.08 and (tools == null or tools.can_run()) and not crouch
+		running = mag > 0.92 and stam > 0.08 and (tools == null or tools.can_run()) and not crouch and not _in_cabin()
 		# Масса содержимого короба влияет на походку: пустой и перегруженный
 		# путник не должны двигаться с одинаковой скоростью и инерцией.
 		var sp_base := (run_speed if running else speed) * (1.0 - carried_load * 0.16)
@@ -737,7 +737,7 @@ func _process_main(delta: float) -> void:
 	var bog_anim := clampf(swamp_sink / 1.05, 0.0, 1.0) * clampf(swamp_depth / 0.45, 0.0, 1.0)
 	var bog_stride := 1.0 - bog_anim * 0.78
 	var sw := sin(phase)
-	if moving and signf(sw) != signf(last_sw) and main.feet != null and swimb < 0.2 and depth < 0.6:
+	if moving and signf(sw) != signf(last_sw) and main.feet != null and swimb < 0.2 and depth < 0.6 and not _in_cabin():
 		var side := 1.0 if sw > 0.0 else -1.0
 		var rgt := Vector3(cos(body.rotation.y), 0, -sin(body.rotation.y))
 		main.feet.stamp(position + rgt * side * 0.11, body.rotation.y)
@@ -807,7 +807,7 @@ func _process_main(delta: float) -> void:
 func _update_sink(delta: float) -> void:
 	var sk := Vector2.ZERO
 	if main.feet != null and not airborne and swimb < 0.2:
-		sk = main.feet.sink_at(position)
+		sk = main.feet.sink_at(position) if not _in_cabin() else Vector2.ZERO
 	sink = sk.x
 	mud_sink = lerpf(mud_sink, sk.y, minf(1.0, 3.0 * delta))
 
@@ -997,6 +997,12 @@ var m_ap: AnimationPlayer
 var m_cur := ""
 var _last_pos := Vector3.ZERO
 var _hspeed := 0.0
+
+## Герой внутри избы (отдельная локация): только ходьба, мир не трогаем.
+func _in_cabin() -> bool:
+	var c = main.camp.cabin_ctl if main != null and main.get("camp") != null else null
+	return c != null and c.inside
+
 var m_sk: Skeleton3D
 
 ## Высота таза в текущем кадре анимации (в метрах модели).

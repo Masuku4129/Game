@@ -93,30 +93,41 @@ func _scene_cabin_in() -> void:
 	if s.is_empty():
 		s = _make_cabin()
 	var cc = main.camp.cabin_ctl
+	s["furn"] = [{"kind": "bed", "x": -3.0, "z": -2.3, "rot": 0}, {"kind": "table", "x": 2.0, "z": 1.2, "rot": 0}, {"kind": "chest", "x": 3.6, "z": -2.6, "rot": 0}, {"kind": "bench", "x": 3.9, "z": 0.6, "rot": 0}]
 	cc.enter(s)
+	await _frames(70)
+	await _shot("cabin_in_front")
+	# камера вращается и наклоняется
+	main.rig.rotation.y = 0.9
+	main.rig.pitch = 32.0
 	await _frames(10)
-	await _shot("cabin_in_empty")
-	# поставить кровать там, где стоит герой, и проверить, что он не застрянет
-	var lp: Vector3 = (cc._xf(s) as Transform3D).affine_inverse() * main.hero.position
-	s["furn"].append({"kind": "bed", "x": lp.x, "z": lp.z, "rot": 0})
-	cc._finish_place()
+	await _shot("cabin_in_rot")
+	main.rig.rotation.y = 3.14
+	main.rig.pitch = 45.0
 	await _frames(10)
-	var before: Vector3 = main.hero.position
-	print("CABIN blocked_after_place=", main.blocked(before.x, before.z, 0.32), " hero_local=", (cc._xf(s) as Transform3D).affine_inverse() * before)
-	# проверка выхода из препятствия: герой в самом центре кровати, без выталкивания
-	var bed: Dictionary = s["furn"][s["furn"].size() - 1]
-	var w: Vector3 = (cc._xf(s) as Transform3D) * Vector3(bed["x"], 0, bed["z"])
-	main.hero.position = Vector3(w.x, main.hero.position.y, w.z)
-	var inside: bool = main.blocked(w.x, w.z, 0.32)
-	var p0: Vector3 = main.hero.position
-	main.hero.move_vec = Vector2(0, 1)
-	await _frames(90)
-	main.hero.move_vec = Vector2.ZERO
-	print("CABIN_STUCK_CHECK inside_bed=", inside, " moved=", p0.distance_to(main.hero.position), " still_blocked=", main.blocked(main.hero.position.x, main.hero.position.z, 0.32))
-	await _shot("cabin_in_bed")
+	await _shot("cabin_in_back")
+	# ходьба: на полном отклонении джойстика героя не должно разгонять в бег; сквозь перегородку не пройти
+	main.joy.value = Vector2(0, -1)
+	var sp := 0.0
+	for i in 150:
+		await _frames(1)
+		sp = maxf(sp, Vector2(main.hero.vel.x, main.hero.vel.z).length())
+	main.joy.value = Vector2.ZERO
+	var lp: Vector3 = cc._lp(main.hero.position)
+	print("CABIN_WALK maxspeed=", sp, " (walk=", main.hero.speed, ") hero_local=", lp, " y_rel=", main.hero.position.y - cc.org.y, " running=", main.hero.running)
+	main.rig.rotation.y = 0.0
+	main.rig.pitch = 40.0
+	await _frames(10)
+	await _shot("cabin_in_walk")
+	# выход в мир
 	cc.leave()
+	await _frames(30)
+	print("CABIN_LEFT hero_y=", main.hero.position.y, " ground=", main.height(main.hero.position.x, main.hero.position.z), " blockers_ok=", main.blockers.size() > 5)
+	await _shot("cabin_after_leave")
 
 func _scene_swamp() -> void:
+	if OS.get_environment("SHOT_UNSHADED") != "":
+		root.debug_draw = Viewport.DEBUG_DRAW_UNSHADED
 	var best := Vector3.INF
 	var bd := 0.0
 	for gx in range(-220, 220, 6):
@@ -132,6 +143,52 @@ func _scene_swamp() -> void:
 	await _shot("swamp_a")
 	_put_hero(best + Vector3(30, 0, 0), 2.0, 12.0)
 	await _shot("swamp_b")
+
+func _scene_cabin_night() -> void:
+	var s: Dictionary = {}
+	for c in main.camp.list:
+		if String(c["type"]) == "cabin":
+			s = c
+	if s.is_empty():
+		s = _make_cabin()
+	s["stove_lit"] = true
+	main.t_hours = 22.0
+	await _frames(90)
+	var p: Vector3 = s["pos"]
+	_put_hero(p + Vector3(0, 0, 6.5), 0.0, 10.0)
+	await _frames(30)
+	await _shot("cabinn_out")
+	var cc = main.camp.cabin_ctl
+	s["furn"] = [{"kind": "bed", "x": -3.0, "z": -2.3, "rot": 0}, {"kind": "table", "x": 2.0, "z": 1.2, "rot": 0}]
+	cc.enter(s)
+	await _frames(90)
+	main.rig.rotation.y = 0.6
+	await _frames(20)
+	await _shot("cabinn_in")
+	cc.leave()
+
+func _scene_swamp_winter() -> void:
+	main.day_count = int(main.weather.DAYS_PER_SEASON * 1.5) + 1
+	main.weather.snow = 1.0
+	main.weather.temp = -12.0
+	main.weather.next_change = 1.0e9
+	await _frames(120)
+	var best := Vector3.INF
+	var bd := 0.0
+	for gx in range(-220, 220, 6):
+		for gz in range(-220, 220, 6):
+			var dd: float = main.swamp_depth_at(gx, gz)
+			if dd > bd and main.height(gx, gz) > main.WATER_Y + 0.2:
+				bd = dd
+				best = Vector3(gx, 0, gz)
+	if best == Vector3.INF:
+		return
+	_put_hero(best, 0.5, 8.0)
+	await _frames(60)
+	await _shot("swampw_a")
+	_put_hero(best + Vector3(-12, 0, 8), 2.4, 12.0)
+	await _frames(30)
+	await _shot("swampw_b")
 
 func _scene_rocks() -> void:
 	var best := Vector3.INF
@@ -302,3 +359,54 @@ func _scene_thinkprof() -> void:
 		else:
 			tn += us; nn += 1
 	print("THINK far n=", nf, " avg_us=", tf / maxi(nf, 1), " max_us=", mxf, " | near n=", nn, " avg_us=", tn / maxi(nn, 1))
+
+## Хвойные вблизи: ищем ближайшую группу елей/пихт и снимаем с обычной камеры.
+func _scene_trees() -> void:
+	await _frames(5)
+	print("ENV amb=", main.env.ambient_light_color, " e=", main.env.ambient_light_energy, " sun=", main.sun.light_energy, " sat=", main.env.adjustment_saturation, " con=", main.env.adjustment_contrast, " br=", main.env.adjustment_brightness, " exp=", main.env.tonemap_exposure, " d=", main.day_factor)
+	var best := Vector3.INF
+	var bc := 0
+	for gx in range(-200, 200, 16):
+		for gz in range(-200, 200, 16):
+			var k := Vector2i(floori(gx / 16.0), floori(gz / 16.0))
+			var c := 0
+			for dx in range(-1, 2):
+				for dz in range(-1, 2):
+					var kk := Vector2i(k.x + dx, k.y + dz)
+					if main.tree_grid.has(kk):
+						for t in main.tree_grid[kk]:
+							if String(t[3]).begins_with("spruce") or String(t[3]).begins_with("fir"):
+								c += 1
+			if c > bc:
+				bc = c
+				best = Vector3(gx, 0, gz)
+	print("TREES best=", bc, " at ", best)
+	_put_hero(best, 0.7, 11.0)
+	await _shot("trees_a")
+	_put_hero(best + Vector3(12, 0, 6), 2.4, 14.0)
+	await _shot("trees_b")
+
+## Зима: хижина изнутри и снаружи при глубоком снеге.
+func _scene_cabin_winter() -> void:
+	var s: Dictionary = {}
+	for c in main.camp.list:
+		if String(c["type"]) == "cabin":
+			s = c
+	if s.is_empty():
+		s = _make_cabin()
+	main.day_count = int(main.weather.DAYS_PER_SEASON * 1.5) + 1
+	main.weather.snow = 1.0
+	main.weather.temp = -12.0
+	main.weather.next_change = 1.0e9
+	main.weather.precip = 0.6
+	main.weather.t_precip = 0.6
+	await _frames(120)
+	var cc = main.camp.cabin_ctl
+	s["furn"] = [{"kind": "bed", "x": -3.0, "z": -2.3, "rot": 0}]
+	cc.enter(s)
+	await _frames(90)
+	await _shot("cabin_winter_in")
+	cc.leave()
+	var p: Vector3 = s["pos"]
+	_put_hero(p + Vector3(0, 0, 6.5), 0.0, 10.0)
+	await _shot("cabin_winter_out")

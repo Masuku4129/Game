@@ -49,6 +49,7 @@ var boot_done := false
 ## поэтому оно не создаётся; world_tools проверяет его на null и работает через сохранение tools.hidden.
 var chunk_stream: Object = null
 var locations: Node3D = null
+var swamp_air := 0.0   # 0..1: герой в болоте (плотная зеленовато-серая дымка)
 var _fps_t := 0.0
 var weather
 var sfx
@@ -601,7 +602,7 @@ func _make_environment() -> void:
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
 	env.reflected_light_source = Environment.REFLECTION_SOURCE_SKY
 	env.tonemap_mode = Environment.TONE_MAPPER_FILMIC
-	env.tonemap_exposure = 1.1
+	env.tonemap_exposure = 1.25
 	env.tonemap_white = 1.6
 	env.fog_enabled = true
 	env.fog_density = 1.0
@@ -633,10 +634,12 @@ func _make_environment() -> void:
 	sun.directional_shadow_max_distance = 24.0
 	sun.directional_shadow_mode = DirectionalLight3D.SHADOW_ORTHOGONAL
 	sun.shadow_blur = 1.2
+	sun.light_cull_mask = 1   # слой 2 — внутренняя локация избы: солнце и луна её не освещают
 	add_child(sun)
 	moon = DirectionalLight3D.new()
 	moon.light_color = Color(0.55, 0.66, 0.95)
 	moon.rotation_degrees = Vector3(-48, 200, 0)
+	moon.light_cull_mask = 1
 	add_child(moon)
 	_update_sky()
 
@@ -685,17 +688,27 @@ func _update_sky() -> void:
 	var haze := hor.lerp(top, 0.25).darkened(0.05)
 	haze = haze.lerp(Color(0.62, 0.65, 0.67) * (0.15 + d * 0.85), maxf(fogv, wet_air) * 0.5)
 	env.fog_light_color = haze
-	env.fog_sun_scatter = 0.3 * d * (1.0 - cl) + dusk * 0.2
+	# закатное солнце «зажигает» дымку: золотой воздух в лесу, длинные светлые полосы между стволами
+	env.fog_sun_scatter = (0.18 + lowsun * 0.55) * d * (1.0 - cl) + dusk * 0.3
 	# рассеянный свет: днём от неба (голубой сверху + зелёный отсвет леса), ночью — лунный сизый
 	var amb_day := top.lerp(hor, 0.45).lerp(Color(0.5, 0.58, 0.42), 0.18)
+	# золотой час: рассеянный свет тёплый, тени остаются холодными за счёт цвета неба — контраст тёплого и холодного
+	amb_day = amb_day.lerp(Color(0.62, 0.45, 0.34), lowsun * d * 0.35 * (1.0 - cl))
 	var amb_night := Color(0.16, 0.2, 0.34)
 	env.ambient_light_color = amb_night.lerp(amb_day, d)
-	env.ambient_light_energy = lerpf(0.8, 1.75, d) * (1.0 + cl * 0.2)
+	env.ambient_light_energy = lerpf(0.8, 2.1, d) * (1.0 + cl * 0.2)
 	# цветокоррекция: осень теплее и насыщеннее, зима и дождь — приглушённее, ночь — бледнее
 	env.adjustment_saturation = clampf(0.86 + autumn * 0.02 + summer * 0.03 - winter * 0.12 - wet_air * 0.14 - fogv * 0.1 - (1.0 - d) * 0.2, 0.6, 1.2)
-	env.adjustment_contrast = 1.10 + lowsun * d * 0.04 - fogv * 0.05
-	env.adjustment_brightness = 1.02 + (1.0 - d) * 0.06
-	env.glow_intensity = 0.0
+	# контраст 1,10 обрезал в ноль каналы тёмной зелени (пиксели вида 0,50,0): тени становились чёрными пятнами
+	env.adjustment_contrast = 1.0 + lowsun * d * 0.03 - fogv * 0.03
+	env.adjustment_brightness = 1.08 + (1.0 - d) * 0.06 - winter * d * 0.1
+	env.tonemap_exposure = 1.25 - winter * d * 0.3   # снег не должен выгорать в чистый белый
+	# свечение: лампы, огонь и закат мягко «цветут»; днём выключено ради скорости
+	var glow_k := clampf((1.0 - d) * 1.2 + dusk * 0.8 + lowsun * d * 0.25, 0.0, 1.0)
+	env.glow_enabled = glow_k > 0.05
+	env.glow_intensity = 0.55 * glow_k
+	env.glow_bloom = 0.04 * glow_k
+	_update_vignette(d, cl, fogv)
 	if weather != null:
 		# глубинная дымка: в тумане и дождь начинается ближе и гуще
 		# камера ниже — видно дальше: дымка ближе, чтобы дальний край мира не появлялся на глазах
@@ -705,11 +718,50 @@ func _update_sky() -> void:
 		# туман в низинах: высотная дымка над рекой и в лощинах (утром и после дождя)
 		env.fog_height = WATER_Y + 1.6 + mist * 1.6
 		env.fog_height_density = mist * 0.22
+		# болото: в топи воздух плотнее, зеленовато-серая дымка у земли; плавно, без скачка на границе
+		var in_bog := 0.0
+		if hero != null:
+			in_bog = 1.0 if zone(hero.position.x, hero.position.z) == 2 else 0.0
+		swamp_air = lerpf(swamp_air, in_bog, minf(1.0, 0.8 * get_process_delta_time()))
+		if swamp_air > 0.01:
+			env.fog_depth_begin -= swamp_air * 14.0
+			env.fog_depth_end -= swamp_air * 34.0
+			env.fog_height = maxf(env.fog_height, WATER_Y + 2.6)
+			env.fog_height_density = maxf(env.fog_height_density, swamp_air * 0.3)
+			env.fog_light_color = env.fog_light_color.lerp(Color(0.34, 0.4, 0.3) * (0.3 + d * 0.7), swamp_air * 0.55)
 	if hero != null:
 		hero.torch.light_energy = 2.2 * (1.0 - d) * (1.6 if lamp_lit else 1.0)  # core: жирник
 		hero.torch.omni_range = 17.0 if lamp_lit else 11.0
 	
 	day_factor = d
+
+## Виньетка: края кадра темнее; сильнее ночью, в непогоду и в избе (там ещё и теплее).
+var _vig_mat: ShaderMaterial
+var _vig_k := 0.3
+
+func _update_vignette(d: float, cl: float, fogv: float) -> void:
+	if _vig_mat == null:
+		var cl_layer := CanvasLayer.new()
+		cl_layer.layer = -1
+		add_child(cl_layer)
+		var rect := ColorRect.new()
+		rect.set_anchors_preset(Control.PRESET_FULL_RECT)
+		rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		var sh := Shader.new()
+		sh.code = "shader_type canvas_item;\nuniform float strength = 0.3;\nuniform vec3 tint = vec3(0.02, 0.03, 0.05);\nvoid fragment() {\n\tvec2 q = UV * 2.0 - 1.0;\n\tq.x *= 0.8;\n\tfloat r = dot(q, q);\n\tCOLOR = vec4(tint, smoothstep(0.3, 1.5, r) * strength);\n}\n"
+		_vig_mat = ShaderMaterial.new()
+		_vig_mat.shader = sh
+		rect.material = _vig_mat
+		cl_layer.add_child(rect)
+	var inside: bool = camp != null and camp.get("cabin_ctl") != null and camp.cabin_ctl.inside
+	var strength := 0.07 + (1.0 - d) * 0.2 + cl * 0.05 + fogv * 0.04
+	var tint := Color(0.02, 0.03, 0.05)
+	if inside:
+		strength = 0.38
+		tint = Color(0.06, 0.03, 0.015)
+	_vig_k = lerpf(_vig_k, strength, 0.08)
+	_vig_mat.set_shader_parameter("strength", _vig_k)
+	_vig_mat.set_shader_parameter("tint", Vector3(tint.r, tint.g, tint.b))
 
 var hmap_tex: ImageTexture
 var terrain_hs := PackedFloat32Array()
@@ -1136,6 +1188,9 @@ func _grass_step() -> void:
 			if y < water_level(px, pz) + 0.15:
 				continue
 			if camp != null and camp.cleared(px, pz):  # build: под постройкой травы нет
+				continue
+			# на болоте луговой травы нет (там мох, кочки и осока); дешёвая отсечка по высоте
+			if y < WATER_Y + 4.6 and zone(px, pz) == 2:
 				continue
 			var fd := forest_density(px, pz)
 			var h1 := grid_height(px + 1.0, pz)
@@ -1672,7 +1727,7 @@ func _scatter_all(progress_label: Label = null) -> void:
 		["rock", 14, Vector2(1.8, 4.6), 95.0, true, "boulder"],
 		["stump", 3, Vector2(0.8, 1.2), 60.0, true, "under"],
 		["log", 2, Vector2(0.9, 1.1), 70.0, true, "under"],
-		["larch", 8, Vector2(0.85, 1.15), 80.0, true, "larch_t"],
+		["larch", 3, Vector2(0.85, 1.15), 80.0, true, "larch_t"],
 		["aspen", 8, Vector2(0.8, 1.15), 80.0, true, "edge"],
 		["berry", 25, Vector2(0.7, 1.3), 40.0, false, "under"],
 		["mushroom", 14, Vector2(0.8, 1.4), 30.0, false, "under"],

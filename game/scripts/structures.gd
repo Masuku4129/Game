@@ -253,9 +253,6 @@ func _rebuild(s: Dictionary) -> void:
 				n.add_child(cb)
 				if stage == "done":
 					_make_cabin_roof_snow(cb, s)
-					var st: Node3D = geo.stove()
-					st.name = "stove"
-					n.add_child(st)
 					var sm: GPUParticles3D = geo.smoke(0.7, 0.0)
 					sm.name = "chimney"
 					sm.position = GEO.chimney_top()
@@ -370,15 +367,11 @@ func _register(s: Dictionary) -> void:
 					_add_block(s, Vector3(hx, 0, z), 0.22)
 					z += step
 				if String(s["stage"]) == "done":
-					# пол — набор низких цилиндров на высоте пола; крыльцо
+					# дверь закрыта: внутрь только кнопкой «Войти» (отдельная локация), сквозь сруб не пройти
+					_add_block(s, Vector3(0, 0, hz + 0.05), 0.5)
 					var fy: float = GEO.floor_y()
-					for i in 3:
-						for j in 3:
-							var c := _xf(s) * Vector3(-1.2 + i * 1.2, 0, -1.35 + j * 1.35)
-							_add_solid(s, [2, Vector3(c.x, p.y, c.z), Vector3.ZERO, 0.95, fy])
 					var pc := _xf(s) * Vector3(0, 0, hz + 0.35)
 					_add_solid(s, [2, Vector3(pc.x, p.y, pc.z), Vector3.ZERO, 0.5, fy - 0.04])
-					cabin_ctl.register_furniture(s)
 
 ## Убрать мелкую растительность под постройкой: экземпляры MultiMesh (кроме деревьев и
 ## камней) сжимаются в ноль, траву под ней больше не сажаем; снег расчищаем.
@@ -480,7 +473,7 @@ func _process(delta: float) -> void:
 	_t -= delta
 	if _t <= 0.0:
 		_t = 0.25
-		hidden = _hero_in("snow_shelter", true)
+		hidden = cabin_ctl.inside or _hero_in("snow_shelter", true)
 
 ## Прожить dh игровых часов (dt — реальные секунды для анимации).
 func _step(dh: float, dt: float) -> void:
@@ -553,7 +546,29 @@ func _animate(s: Dictionary, _dt: float) -> void:
 		if st != null:
 			var lt2: OmniLight3D = st.get_node_or_null("light")
 			if lt2 != null:
-				lt2.light_energy = pw * (1.2 + 0.2 * sin(t * 9.0))
+				lt2.light_energy = pw * (1.2 + 0.25 * sin(t * 9.0) + 0.12 * sin(t * 23.0 + 1.3))
+		if s["type"] == "cabin":
+			_animate_cabin_glow(s, n, t)
+
+## Снаружи избы: фонарь у двери горит в сумерках, окно светится, когда в избе топят.
+func _animate_cabin_glow(s: Dictionary, n: Node3D, t: float) -> void:
+	var cb: Node3D = n.get_node_or_null("cabin")
+	if cb == null:
+		return
+	var dark := 1.0 - float(main.day_factor)
+	var inside: bool = cabin_ctl != null and cabin_ctl.inside and cabin_ctl.cur == s
+	var stove_on: bool = bool(s.get("stove_lit", false))
+	var flick := 1.0 + 0.08 * sin(t * 11.0) + 0.05 * sin(t * 27.0)
+	var wg: Node3D = cb.get_node_or_null("window_glow")
+	if wg != null:
+		wg.visible = stove_on and not inside and dark > 0.08
+	var lg: Node3D = cb.get_node_or_null("lantern_glow")
+	if lg != null:
+		lg.visible = dark > 0.3 and not inside
+	var pl: OmniLight3D = cb.get_node_or_null("porch_light")
+	if pl != null:
+		pl.visible = dark > 0.3 and not inside
+		pl.light_energy = 1.1 * flick
 
 ## Обновить видимые части после смены состояния.
 func _refresh(s: Dictionary) -> void:
@@ -580,12 +595,9 @@ func _refresh(s: Dictionary) -> void:
 			f.name = "food"
 			n.add_child(f)
 	elif s["type"] == "cabin" and String(s.get("stage", "")) == "done":
-		var st: Node3D = n.get_node_or_null("stove")
-		if st != null:
-			var lit2: bool = s["stove_lit"]
-			st.get_node("mouth_fire").visible = lit2
-			st.get_node("light").visible = lit2
-			(n.get_node("chimney") as GPUParticles3D).emitting = lit2
+		var ch := n.get_node_or_null("chimney") as GPUParticles3D
+		if ch != null:
+			ch.emitting = bool(s["stove_lit"])
 
 # Snow on the cabin roof: accumulation, melt, slide-off and eave drifts.
 const ROOF_SNOW_MAX := 0.24
@@ -1074,6 +1086,8 @@ func _hero_in(type: String, sitting: bool) -> bool:
 	return false
 
 func _cabin_at_hero() -> Dictionary:
+	if cabin_ctl != null and cabin_ctl.inside:
+		return cabin_ctl.cur
 	var hp: Vector3 = main.hero.position
 	for s: Dictionary in list:
 		if s["type"] == "cabin" and String(s["stage"]) == "done":

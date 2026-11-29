@@ -243,7 +243,7 @@ void fragment() {
 	vec3 mudt = c * (1.0 - smoothstep(0.0, 0.15, t) * 0.6) * (1.0 - wall * 0.3);
 	c = mix(mudt, sc, cover);
 	c *= 1.0 - wet * 0.25 * (1.0 - cover);
-	ALBEDO = c;
+	ALBEDO = c * 0.88 + vec3(0.018, 0.024, 0.017);   // подъём теней: лесная подстилка не должна уходить в чёрное
 	float gloss = max(wet, mudv * 0.8) * (1.0 - cover);
 	float bog_gloss = bog_water * (1.0 - cover);
 	ROUGHNESS = mix(mix(1.0, 0.6, wet), 0.85, cover) - gloss * 0.2 * mudv - puddle * 0.2 - bog_gloss * 0.22;

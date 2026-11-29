@@ -3,14 +3,19 @@ vec3 lin(vec3 c) { return pow(c, vec3(2.2)); }
 vec3 cartoon(vec3 c) {
 	float l = dot(c, vec3(0.3, 0.55, 0.15));
 	c = max(mix(vec3(l), c, 1.22), vec3(0.0));
-	return mix(c, floor(c * 6.0 + 0.5) / 6.0, 0.55);
+	// Постеризация в гамма-пространстве: в линейном floor() обнулял всё тёмное (<0,08) — тени листвы и земли
+	// проваливались в чёрное. Здесь темнота сохраняет оттенок.
+	vec3 g = pow(c, vec3(0.4545));
+	g = mix(g, floor(g * 7.0 + 0.5) / 7.0, 0.5);
+	// подъём теней: тёмная зелень листвы и камня имела альбедо ~0,01 и после экспозиции давала чёрные пятна
+	return pow(g, vec3(2.2)) * 0.82 + vec3(0.022, 0.03, 0.022);
 }
 // Живописный свет: мягкая «ступень» света вместо физически точного затухания,
 // тени уходят в холодный цвет, освещённые стороны — в тёплый.
-uniform vec3 shade_cool = vec3(0.55, 0.62, 0.85);
+uniform vec3 shade_cool = vec3(0.60, 0.68, 0.88);
 uniform float ramp_lo = -0.05;
 uniform float ramp_hi = 0.45;
-uniform float shadow_fill = 0.5;
+uniform float shadow_fill = 0.95;
 
 void light() {
 	float ndl = dot(NORMAL, LIGHT);

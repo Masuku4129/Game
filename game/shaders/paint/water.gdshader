@@ -4,8 +4,8 @@ render_mode blend_mix, depth_draw_never, cull_disabled, specular_schlick_ggx;
 // глубина из карты высот рельефа (на телефоне буфер глубины недоступен прозрачным)
 uniform sampler2D hmap : filter_linear, repeat_disable;
 uniform float hsize = 512.0;
-uniform vec3 shallow = vec3(0.34, 0.48, 0.42);
-uniform vec3 deep = vec3(0.07, 0.2, 0.22);
+uniform vec3 shallow = vec3(0.22, 0.36, 0.32);
+uniform vec3 deep = vec3(0.045, 0.15, 0.17);
 uniform float ice = 0.0;
 uniform float rain = 0.0;
 // круги и след от плывущего героя
@@ -120,11 +120,11 @@ void fragment() {
 	c += vec3(0.85, 0.95, 0.9) * glint * 0.08 * (1.0 - rain * 0.5);
 	c += vec3(0.75, 0.82, 0.85) * (rr.z * 0.09 + rr.w * 0.22);
 	c = mix(c, vec3(0.8, 0.86, 0.84), foam * 0.6);
-	c = mix(c, vec3(0.78, 0.86, 0.9), ice);
+	c = mix(c, vec3(0.5, 0.64, 0.74) * (0.9 + 0.2 * vn(wp.xz * 0.6)), ice);   // лёд: голубоватый, с пятнами толщины
 	ALBEDO = c;
 	ALPHA = mix(clamp(0.3 + k * 0.62 + glint * 0.08 + rr.z * 0.1 + rr.w * 0.25, 0.0, 0.9), 0.97, ice);
 	NORMAL = normalize(vec3((r1 - 0.5) * 0.25 + hd.x / max(dh, 0.01) * ring * 0.3 + rr.x * 0.5, 1.0, (r2 - 0.5) * 0.25 + hd.y / max(dh, 0.01) * ring * 0.3 + rr.y * 0.5) * mat3(INV_VIEW_MATRIX));
 	ROUGHNESS = mix(0.55, 0.6, ice);
-	SPECULAR = 0.2;
+	SPECULAR = mix(0.07, 0.2, ice);   // меньше «молочного» отражения серого неба на воде
 	METALLIC = 0.0;
 }

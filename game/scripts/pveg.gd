@@ -18,11 +18,11 @@ func _init() -> void:
 	var brk := load("res://shaders/paint/bark.gdshader")
 	for f in [
 		["spruce", Color(0.10, 0.22, 0.13), Color(0.29, 0.46, 0.25), Color(0.50, 0.66, 0.37), 0.0],
-		["pine", Color(0.12, 0.24, 0.13), Color(0.33, 0.51, 0.26), Color(0.57, 0.72, 0.40), 0.35],
+		["pine", Color(0.10, 0.22, 0.12), Color(0.28, 0.46, 0.23), Color(0.48, 0.64, 0.34), 0.04],
 		["birch", Color(0.12, 0.23, 0.09), Color(0.34, 0.48, 0.16), Color(0.69, 0.78, 0.31), 1.0],
 		["leaf", Color(0.11, 0.22, 0.045), Color(0.29, 0.46, 0.09), Color(0.66, 0.76, 0.22), 1.0],
 		["bush", Color(0.045, 0.12, 0.035), Color(0.19, 0.34, 0.085), Color(0.47, 0.63, 0.18), 0.8],
-		["larch", Color(0.20, 0.29, 0.08), Color(0.48, 0.60, 0.18), Color(0.84, 0.82, 0.36), 1.0],
+		["larch", Color(0.10, 0.22, 0.09), Color(0.30, 0.46, 0.17), Color(0.54, 0.68, 0.30), 1.0],
 		["fir", Color(0.06, 0.14, 0.10), Color(0.18, 0.32, 0.18), Color(0.39, 0.55, 0.29), 0.0],
 		["cedar", Color(0.07, 0.15, 0.08), Color(0.2, 0.35, 0.16), Color(0.42, 0.59, 0.29), 0.0],
 		["willow", Color(0.13, 0.2, 0.09), Color(0.35, 0.48, 0.22), Color(0.69, 0.75, 0.44), 0.9],
@@ -488,8 +488,11 @@ func rock(seed_v: int) -> Array:
 	var pts: Array = []
 	for p in verts:
 		var q: Vector3 = p
-		var n := 1.0 + 0.18 * sin(q.x * 2.3 + off) * sin(q.z * 1.9 + off) + R(-0.05, 0.05)
-		var w := _chisel(q * n, cuts) * sc
+		# крупная неровность + слабая слоистость по высоте (как у настоящего валуна)
+		var n := 1.0 + 0.16 * sin(q.x * 2.3 + off) * sin(q.z * 1.9 + off) + 0.04 * sin(q.y * 9.0 + off) + R(-0.03, 0.03)
+		var w := _chisel(q * n, cuts)
+		# срезы дают грани, затем слегка «сглаживаем» острые углы к сфере — не пластмассовый многогранник
+		w = w.lerp(q * n * 0.82, 0.25) * sc
 		if w.y < -0.1:
 			w.y = -0.1 + (w.y + 0.1) * 0.3
 		pts.append(w)
@@ -886,9 +889,9 @@ func stlanik(seed_v: int) -> Array:
 ## Сколы камня: 7–10 случайных плоскостей срезают сферу — грани и рёбра вместо «пластилина».
 func _cuts() -> Array:
 	var out: Array = []
-	for i in rng.randi_range(7, 10):
+	for i in rng.randi_range(9, 13):
 		var n := Vector3(R(-1, 1), R(-0.3, 1), R(-1, 1)).normalized()
-		out.append([n, R(0.62, 0.85)])
+		out.append([n, R(0.66, 0.9)])
 	return out
 
 func _chisel(p: Vector3, cuts: Array) -> Vector3:
