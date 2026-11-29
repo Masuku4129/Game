@@ -295,21 +295,36 @@ func _scene_zoo() -> void:
 	var only := OS.get_environment("ZOO_KINDS")
 	if only != "":
 		kinds = only.split(",")
-	var base: Vector3 = main.hero.position + Vector3(0, 0, 0)
+	# «студия»: ровный пол высоко над миром, чтобы деревья не закрывали зверей
+	var base: Vector3 = main.hero.position + Vector3(0, 150, 0)
 	var row := 0
 	var group: Array = []
+	main.hero.visible = false
+	var floor_mi := MeshInstance3D.new()
+	var pm := PlaneMesh.new()
+	pm.size = Vector2(160, 160)
+	floor_mi.mesh = pm
+	var fm := StandardMaterial3D.new()
+	fm.albedo_color = Color(0.42, 0.46, 0.34)
+	floor_mi.material_override = fm
+	floor_mi.position = base - Vector3(0, 0.02, 0)
+	main.add_child(floor_mi)
 	for k: String in kinds:
 		var p := base + Vector3(row * 3.2, 0, 0)
 		var a: Node3D = main.animals._spawn(k, p, 1.0, -1)
 		main.animals.list.erase(a)
+		a.position.y = base.y
 		a.heading = PI * 0.8
 		a.rotation.y = a.heading
 		a.visible = true
 		group.append(a)
 		row += 1
-		if row == 5 or k == kinds[-1]:
+		if row == int(OS.get_environment("ZOO_ROW") if OS.get_environment("ZOO_ROW") != "" else "5") or k == kinds[-1]:
 			var c := base + Vector3((row - 1) * 1.6, 0, 0)
-			_put_hero(c, 0.0, 7.5)
+			main.rig.target = null
+			main.rig.position = c
+			main.rig.rotation.y = 0.0
+			main.rig.distance = float(OS.get_environment("ZOO_DIST")) if OS.get_environment("ZOO_DIST") != "" else 7.5
 			main.rig.pitch = 22.0
 			await _frames(40)
 			await _shot("zoo_" + str(group[0].kind) + "_" + str(group[-1].kind))

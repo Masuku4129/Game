@@ -12,6 +12,8 @@ uniform float rain = 0.0;
 uniform vec3 hero_pos = vec3(0.0, -1000.0, 0.0);
 uniform float swim = 0.0;
 uniform float swim_move = 0.0;
+// ночь (1 - day_factor из main.gd): пена, круги и блики тускнеют, иначе факел героя и свечение дают белый ореол
+uniform float night = 0.0;
 // бобровые плотины: dams — центр створа (x, z), подъём перед плотиной, спад после;
 // dams_t — направление течения (x, z), 1 — плотина есть. Зона: вдоль течения -up_len..down_len,
 // поперёк — half_w от оси реки. strip = 1 — полоса воды у плотины (уровень по зоне), 0 — общая гладь (в зоне её нет).
@@ -24,7 +26,12 @@ uniform float strip = 0.0;
 vec3 lin(vec3 c) { return pow(c, vec3(2.2)); }
 varying vec3 wp;
 
-float river_d(vec2 p) { return abs(p.y - 70.0 * sin(p.x / 95.0) - 20.0); }
+// ось реки — тот же меандр, что RP.zc/dzc в river_path.gd (фаза от seed мира); расстояние по нормали, как main.river_dist.
+// Раньше тут была упрощённая синусоида без фазы и гармоник: зона уезжала от реальной реки, и в зоне оставался «клин» без воды.
+uniform float river_ph = 0.0;
+float river_zc(float x) { return 70.0 * sin(x / 95.0 + 0.271 + river_ph) + 20.0 + 18.0 * sin(x / 41.0 + 1.571 + river_ph * 1.7) + 7.0 * sin(x / 17.0 + 0.672 + river_ph * 2.3); }
+float river_dz(float x) { return 70.0 / 95.0 * cos(x / 95.0 + 0.271 + river_ph) + 18.0 / 41.0 * cos(x / 41.0 + 1.571 + river_ph * 1.7) + 7.0 / 17.0 * cos(x / 17.0 + 0.672 + river_ph * 2.3); }
+float river_d(vec2 p) { float d = river_dz(p.x); return abs(p.y - river_zc(p.x)) / sqrt(1.0 + d * d); }
 float dam_level(vec2 p) {
 	float o = 0.0;
 	float lat = 1.0 - smoothstep(half_w - 6.0, half_w, river_d(p));
@@ -110,6 +117,10 @@ void fragment() {
 	float ring = sin(dh * 9.0 - TIME * (4.0 + swim_move * 4.0)) * exp(-dh * 0.9) * swim * (1.0 - ice);
 	float foam = smoothstep(0.55, 0.0, dh) * swim * (0.4 + swim_move * 0.6) * (0.6 + 0.4 * vn(wp.xz * 8.0 + TIME * 2.0));
 	glint = max(glint, smoothstep(0.25, 0.7, ring));
+	float nk = 1.0 - night * 0.8;
+	ring *= nk;
+	foam *= 1.0 - night * 0.85;
+	glint *= nk;
 	vec4 rr = vec4(0.0);
 	if (rain > 0.02) {
 		rr = rain_rings(wp.xz, TIME) * (1.0 - ice) * smoothstep(0.02, 0.25, rain);

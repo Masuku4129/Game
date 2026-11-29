@@ -26,6 +26,7 @@ var n_open := FastNoiseLite.new()
 var n_wet := FastNoiseLite.new()
 var n_glade := FastNoiseLite.new()
 const RP := preload("res://scripts/river_path.gd")
+const LightCalc := preload("res://scripts/light_calc.gd")
 ## Озёра: [x, z, радиус, м]. Вдали от русла и от старта.
 const LAKES := [[-174.0, -112.0, 38.0], [148.0, 132.0, 41.0], [-92.0, 184.0, 32.0], [172.0, -176.0, 35.0]]
 
@@ -637,7 +638,7 @@ func _make_environment() -> void:
 	sun.light_cull_mask = 1   # слой 2 — внутренняя локация избы: солнце и луна её не освещают
 	add_child(sun)
 	moon = DirectionalLight3D.new()
-	moon.light_color = Color(0.55, 0.66, 0.95)
+	moon.light_color = Color(0.5, 0.62, 0.95)
 	moon.rotation_degrees = Vector3(-48, 200, 0)
 	moon.light_cull_mask = 1
 	add_child(moon)
@@ -659,16 +660,19 @@ func _update_sky() -> void:
 	var summer := clampf(cos((yp - 0.875) * TAU) * 0.5 + 0.5, 0.0, 1.0)
 	var winter := clampf(cos((yp - 0.375) * TAU) * 0.5 + 0.5, 0.0, 1.0)
 	var autumn: float = weather.autumn * (1.0 - winter) if weather != null else 0.0
+	var snow_cov: float = weather.snow if weather != null else 0.0
+	var lc: Dictionary = LightCalc.calc(e, cl, fogv, snow_cov, lamp_lit)
+	var sk: float = lc["snow_k"]
 	var max_elev := lerpf(34.0, 64.0, summer)
 	var elev := clampf(e, 0.0, 1.0) * max_elev + 5.0
 	sun.rotation_degrees = Vector3(-elev, 40.0 + (t_hours - 12.0) * 15.0, 0)
-	sun.light_energy = 1.4 * smoothstep(-0.03, 0.2, e) * (1.0 - cl * 0.7) * (1.0 - fogv * 0.3)
+	sun.light_energy = lc["sun"]
 	var noon := Color(1.0, 0.95, 0.86).lerp(Color(0.95, 0.96, 1.0), winter * 0.6)
 	sun.light_color = Color(1.0, 0.52, 0.27).lerp(Color(1.0, 0.76, 0.52), smoothstep(0.0, 0.2, e)).lerp(noon, smoothstep(0.18, 0.5, e))
 	sun.visible = e > -0.02
 	# в пасмурную погоду тени мягкие и бледные
 	sun.shadow_opacity = clampf(1.0 - cl * 0.55 - fogv * 0.3, 0.3, 1.0)
-	moon.light_energy = 0.32 * (1.0 - d) * (1.0 - cl * 0.6)
+	moon.light_energy = lc["moon"]
 	moon.visible = d < 0.98
 	var day_top := Color(0.31, 0.41, 0.53).lerp(Color(0.42, 0.48, 0.56), winter * 0.5)
 	var day_hor := Color(0.58, 0.62, 0.64)
@@ -694,15 +698,16 @@ func _update_sky() -> void:
 	var amb_day := top.lerp(hor, 0.45).lerp(Color(0.5, 0.58, 0.42), 0.18)
 	# золотой час: рассеянный свет тёплый, тени остаются холодными за счёт цвета неба — контраст тёплого и холодного
 	amb_day = amb_day.lerp(Color(0.62, 0.45, 0.34), lowsun * d * 0.35 * (1.0 - cl))
-	var amb_night := Color(0.16, 0.2, 0.34)
+	var amb_night := Color(0.2, 0.26, 0.44)
 	env.ambient_light_color = amb_night.lerp(amb_day, d)
-	env.ambient_light_energy = lerpf(0.8, 2.1, d) * (1.0 + cl * 0.2)
+	env.ambient_light_energy = lc["ambient"]
 	# цветокоррекция: осень теплее и насыщеннее, зима и дождь — приглушённее, ночь — бледнее
-	env.adjustment_saturation = clampf(0.86 + autumn * 0.02 + summer * 0.03 - winter * 0.12 - wet_air * 0.14 - fogv * 0.1 - (1.0 - d) * 0.2, 0.6, 1.2)
+	env.adjustment_saturation = clampf(0.86 + autumn * 0.02 + summer * 0.03 - winter * 0.12 - wet_air * 0.14 - fogv * 0.1 - (1.0 - d) * 0.2 * (1.0 - 0.6 * sk), 0.6, 1.2)
 	# контраст 1,10 обрезал в ноль каналы тёмной зелени (пиксели вида 0,50,0): тени становились чёрными пятнами
 	env.adjustment_contrast = 1.0 + lowsun * d * 0.03 - fogv * 0.03
-	env.adjustment_brightness = 1.08 + (1.0 - d) * 0.06 - winter * d * 0.1
-	env.tonemap_exposure = 1.25 - winter * d * 0.3   # снег не должен выгорать в чистый белый
+	env.adjustment_brightness = lc["brightness"]
+	env.tonemap_exposure = lc["exposure"]   # снег не должен выгорать в чистый белый (днём и ночью)
+	env.glow_hdr_threshold = lc["glow_threshold"]
 	# свечение: лампы, огонь и закат мягко «цветут»; днём выключено ради скорости
 	var glow_k := clampf((1.0 - d) * 1.2 + dusk * 0.8 + lowsun * d * 0.25, 0.0, 1.0)
 	env.glow_enabled = glow_k > 0.05
@@ -730,10 +735,16 @@ func _update_sky() -> void:
 			env.fog_height_density = maxf(env.fog_height_density, swamp_air * 0.3)
 			env.fog_light_color = env.fog_light_color.lerp(Color(0.34, 0.4, 0.3) * (0.3 + d * 0.7), swamp_air * 0.55)
 	if hero != null:
-		hero.torch.light_energy = 2.2 * (1.0 - d) * (1.6 if lamp_lit else 1.0)  # core: жирник
+		hero.torch.light_energy = lc["torch"]  # core: жирник
+		hero.torch.omni_attenuation = lc["torch_att"]
 		hero.torch.omni_range = 17.0 if lamp_lit else 11.0
 	
 	day_factor = d
+	# ночная переменная для воды: пена, круги и блики ночью тусклее (иначе белый ореол у героя)
+	if water_mat != null:
+		water_mat.set_shader_parameter("night", 1.0 - d)
+	if beavers != null and beavers.get("strip_mat") != null:
+		(beavers.strip_mat as ShaderMaterial).set_shader_parameter("night", 1.0 - d)
 
 ## Виньетка: края кадра темнее; сильнее ночью, в непогоду и в избе (там ещё и теплее).
 var _vig_mat: ShaderMaterial
@@ -869,6 +880,7 @@ func _make_water() -> void:
 	mat.set_shader_parameter("hmap", hmap_tex)
 	mat.set_shader_parameter("zone_tex", terrain_mat.get_shader_parameter("zone_tex"))
 	mat.set_shader_parameter("hsize", SIZE)
+	mat.set_shader_parameter("river_ph", float(posmod(map_seed, 1000003)) / 1000003.0 * TAU)   # = RP._phase
 	plane.material = mat
 	water_mat = mat
 	var mi := MeshInstance3D.new()

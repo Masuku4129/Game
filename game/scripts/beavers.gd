@@ -267,11 +267,11 @@ func _update_solid(c: Dictionary) -> void:
 		sd[1] = Vector3(p0.x, y, p0.z)
 		sd[2] = Vector3(p1.x, y, p1.z)
 
-## Полоса воды у плотины: ряды вершин поперёк реки, ряд у створа — уровень меняется ступенькой.
-func _make_strip(c: Dictionary) -> void:
-	var cp: Vector3 = c["c"]
-	var t: Vector3 = c["t"]
-	var across: Vector3 = c["across"]
+## Сетка полосы воды в координатах створа (u вдоль течения по оси t, v поперёк): строки u — те же прямые, что в зоне
+## шейдера (u в -UP_LEN..DOWN_LEN), поэтому по u дыр нет. Ширина v берётся с запасом по реальному изгибу русла
+## (зона — полоса HALF_W вокруг меандра RP.zc, а не вокруг прямой), иначе на излучине зона выходила за меш,
+## общая гладь в зоне отбрасывалась (discard) и в воде оставался «клин» без воды.
+static func strip_grid(cp: Vector3, t: Vector3, across: Vector3, map_seed: int) -> Dictionary:
 	var us: Array[float] = []
 	var u := -UP_LEN - 6.0
 	while u < -4.0:
@@ -283,25 +283,40 @@ func _make_strip(c: Dictionary) -> void:
 		us.append(u)
 		u += 4.0
 	us.append(DOWN_LEN + 6.0)
+	# поперечный охват: смещение оси реки от прямой створа + HALF_W вдоль нормали (с учётом наклона русла)
+	var vmax := 0.0
+	var dmax := 0.0
+	var xa := cp.x - UP_LEN - 40.0
+	while xa <= cp.x + DOWN_LEN + 40.0:
+		var q := Vector3(xa, 0.0, RP.zc(xa, map_seed)) - cp
+		vmax = maxf(vmax, absf(q.dot(across)))
+		dmax = maxf(dmax, absf(RP.dzc(xa, map_seed)))
+		xa += 2.0
+	var half := vmax + HALF_W * sqrt(1.0 + dmax * dmax) + 6.0
 	var vs: Array[float] = []
-	var v := -HALF_W - 16.0
-	while v <= HALF_W + 16.0:
+	var v := -half
+	while v < half:
 		vs.append(v)
 		v += 4.0
+	vs.append(half)
 	var verts := PackedVector3Array()
 	var idx := PackedInt32Array()
 	for uu in us:
-		# поперечные ряды вдоль оси реки: центр ряда — на русле
-		var p0 := cp + t * uu
-		var zc: float = RP.zc(p0.x, main.map_seed)
 		for vv in vs:
-			var p := Vector3(p0.x, 0.0, zc) + across * vv
-			verts.append(p)
+			var p := cp + t * uu + across * vv
+			verts.append(Vector3(p.x, 0.0, p.z))
 	var nv := vs.size()
 	for i in us.size() - 1:
 		for j in nv - 1:
 			var k := i * nv + j
 			idx.append_array([k, k + 1, k + nv, k + 1, k + nv + 1, k + nv])
+	return {"verts": verts, "idx": idx}
+
+## Полоса воды у плотины: ряды вершин поперёк реки, ряд у створа — уровень меняется ступенькой.
+func _make_strip(c: Dictionary) -> void:
+	var g := strip_grid(c["c"], c["t"], c["across"], main.map_seed)
+	var verts: PackedVector3Array = g["verts"]
+	var idx: PackedInt32Array = g["idx"]
 	var nr := PackedVector3Array()
 	nr.resize(verts.size())
 	nr.fill(Vector3.UP)

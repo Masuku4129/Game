@@ -18,19 +18,53 @@ var reason := ""
 var _drag_id := -1
 var _press_pos := Vector2.ZERO
 var _press_t := 0
-var _ok_mat := StandardMaterial3D.new()
-var _bad_mat := StandardMaterial3D.new()
+var _ok_mat: ShaderMaterial
+var _bad_mat: ShaderMaterial
 var _tree_r := 0.3
 var _check_t := 0.0
 
+## Призрак: полупрозрачная заливка, яркий контур по краю силуэта (френель) и мягкое мерцание.
+## Зелёный — можно ставить, красный — нельзя. Второй проход рисует тонкую обводку.
+const GHOST_SHADER := "shader_type spatial;
+render_mode unshaded, cull_disabled, blend_mix, depth_draw_always;
+uniform vec4 col : source_color = vec4(0.45, 0.95, 0.45, 0.3);
+uniform float speed = 3.0;
+void fragment() {
+	float fr = pow(1.0 - clamp(abs(dot(normalize(NORMAL), normalize(VIEW))), 0.0, 1.0), 2.0);
+	float p = 0.5 + 0.5 * sin(TIME * speed);
+	ALBEDO = mix(col.rgb, vec3(1.0), fr * 0.4);
+	ALPHA = clamp(col.a * (0.8 + 0.3 * p) + fr * 0.45, 0.0, 0.7);
+}"
+const OUTLINE_SHADER := "shader_type spatial;
+render_mode unshaded, cull_front, blend_mix, depth_draw_never;
+uniform vec4 col : source_color = vec4(0.5, 1.0, 0.5, 0.9);
+uniform float speed = 3.0;
+void vertex() {
+	VERTEX += NORMAL * 0.04;
+}
+void fragment() {
+	float p = 0.5 + 0.5 * sin(TIME * speed);
+	ALBEDO = col.rgb;
+	ALPHA = col.a * (0.65 + 0.35 * p);
+}"
+
+func _ghost_mat(c: Color, edge: Color) -> ShaderMaterial:
+	var sh := Shader.new()
+	sh.code = GHOST_SHADER
+	var m := ShaderMaterial.new()
+	m.shader = sh
+	m.set_shader_parameter("col", c)
+	var osh := Shader.new()
+	osh.code = OUTLINE_SHADER
+	var om := ShaderMaterial.new()
+	om.shader = osh
+	om.set_shader_parameter("col", edge)
+	m.next_pass = om
+	return m
+
 func _ready() -> void:
-	for m: StandardMaterial3D in [_ok_mat, _bad_mat]:
-		m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-		m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-		m.cull_mode = BaseMaterial3D.CULL_DISABLED
-		m.no_depth_test = false
-	_ok_mat.albedo_color = Color(0.45, 0.95, 0.45, 0.42)
-	_bad_mat.albedo_color = Color(1.0, 0.3, 0.25, 0.45)
+	_ok_mat = _ghost_mat(Color(0.45, 0.95, 0.45, 0.24), Color(0.55, 1.0, 0.55, 0.9))
+	_bad_mat = _ghost_mat(Color(1.0, 0.3, 0.25, 0.26), Color(1.0, 0.4, 0.3, 0.95))
 
 func start() -> void:
 	active = true
@@ -67,6 +101,13 @@ func select(k: String) -> void:
 	add_child(ghost)
 	var hero: Node3D = main.hero
 	var fwd := Vector3(sin(hero.body.rotation.y), 0, cos(hero.body.rotation.y))
+	# призрак — «вглубь» экрана от героя, а не к камере: иначе его закрывает полоса карточек внизу
+	var cam: Camera3D = get_viewport().get_camera_3d()
+	if cam != null:
+		var cf := -cam.global_transform.basis.z
+		cf.y = 0.0
+		if cf.length() > 0.1:
+			fwd = cf.normalized()
 	var d := 5.5 if k == "cabin" else 3.0
 	gpos = hero.position + fwd * d
 	gyaw = atan2(fwd.x, fwd.z) + PI

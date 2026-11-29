@@ -1054,6 +1054,10 @@ func _play(n: String, sc: float = 1.0, blend: float = 0.25) -> void:
 		m_cur = a
 	m_ap.speed_scale = sc
 
+## Скорость земли клипов (м/с при speed_scale = 1), см. tests/hero_stride_probe.gd.
+const STRIDE_WALK := 0.97
+const STRIDE_JOG := 4.2
+
 func _animate_model(delta: float) -> void:
 	if model == null:
 		return
@@ -1118,11 +1122,12 @@ func _animate_model(delta: float) -> void:
 			_play("Crouch_Idle", 1.0, 0.3)
 			return
 	# --- /combat ---
-	if _hspeed > 2.4:
-		# Поддерживаем темп цикла бега при повышенной скорости перемещения.
-		_play("Jog_Fwd", clampf(_hspeed / 3.8, 0.85, 1.8))
+	# Темп клипа = скорость тела / скорость земли клипа (замер tests/hero_stride_probe.gd:
+	# Walk ≈ 0.97 м/с, Jog_Fwd ≈ 4.2 м/с при масштабе 1), иначе ноги скользят по земле.
+	if _hspeed > 2.2:
+		_play("Jog_Fwd", clampf(_hspeed / STRIDE_JOG, 0.52, 1.7))
 	elif _hspeed > 0.2:
-		_play("Walk", clampf(_hspeed / 1.6, 0.6, 1.25))
+		_play("Walk", clampf(_hspeed / STRIDE_WALK, 0.5, 1.85))
 	else:
 		_play("Idle")
 	# наклон корпуса вперёд на бегу и крен на поворотах: тело «входит» в движение, а не скользит прямым

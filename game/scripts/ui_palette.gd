@@ -12,3 +12,15 @@ const BORDER := Color(0.48, 0.55, 0.37)
 const GOOD := Color(0.62, 0.82, 0.48)
 const DANGER := Color(0.88, 0.40, 0.28)
 const BAR_BG := Color(0.08, 0.11, 0.09, 0.90)
+
+## Подпись кнопки без обрезки: сначала уменьшаем шрифт (до min_fs), потом переносим по словам.
+## avail_w — ширина под текст внутри кнопки. Вызывать при смене текста.
+static func fit_button(b: Button, base_fs: int, min_fs: int, avail_w: float) -> void:
+	var f: Font = b.get_theme_font("font")
+	var fs := base_fs
+	while fs > min_fs and f.get_string_size(b.text, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x > avail_w:
+		fs -= 1
+	var over: bool = f.get_string_size(b.text, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x > avail_w
+	b.add_theme_font_size_override("font_size", fs)
+	b.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART if over else TextServer.AUTOWRAP_OFF
+	b.clip_text = true   # кнопка не растёт за свои границы

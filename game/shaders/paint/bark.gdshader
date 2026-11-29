@@ -48,7 +48,8 @@ void fragment() {
 	}
 	c = mix(c, vec3(0.9, 0.93, 0.97), smoothstep(0.6, 0.9, wn.y) * snow);
 	c *= 1.0 - wet * 0.18;
-	ALBEDO = cartoon(c);
+	// белая кора берёзы днём выгорала в чистый белый: настоящая берёста отражает ~0,6-0,7
+	ALBEDO = cartoon(c) * (birch > 0.5 ? 0.8 : 1.0);
 	ROUGHNESS = mix(1.0, 0.68, wet);
 	SPECULAR = wet * 0.08;
 }

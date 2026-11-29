@@ -167,10 +167,23 @@ func _aim_pressed() -> void:
 		main.hero.tools.throw()
 # --- /combat ---
 
+## Подпись кнопки «Действие» («Собрать: камень…») не обрезается: шрифт меньше, затем перенос.
+var _act_txt := ""
+var _act_w := 0.0
+func _fit_act() -> void:
+	var b: Button = main.act_btn
+	if b == null or (b.text == _act_txt and is_equal_approx(b.size.x, _act_w)):
+		return
+	_act_txt = b.text
+	_act_w = b.size.x
+	b.grow_horizontal = Control.GROW_DIRECTION_BEGIN
+	UI.fit_button(b, 34, 22, maxf(b.size.x - 48.0, 40.0))
+
 var _ui_t := 0.0
 func _process(delta: float) -> void:
 	if main == null or main.hero == null or main.hero.tools == null:
 		return
+	_fit_act()
 	_ui_t -= delta
 	if _ui_t > 0.0:
 		return
