@@ -788,6 +788,12 @@ func _test(delta: float) -> void:
 		"untie":
 			# новая связка из двух брёвен: развязать — брёвна на землю, верёвка в короб
 			hero.position = _td["home"]
+			# рядом со стройкой связку кладут на неё (так задумано) — для проверки развязывания уходим подальше
+			for off: Vector2 in [Vector2(-35, 0), Vector2(35, 0), Vector2(0, 35), Vector2(0, -35)]:
+				var q: Vector3 = _td["home"] + Vector3(off.x, 0, off.y)
+				if main.ground_at(q.x, q.z) > main.WATER_Y + 0.6 and not main.blocked(q.x, q.z, 1.0):
+					hero.position = Vector3(q.x, main.ground_at(q.x, q.z), q.z)
+					break
 			var yaw3: float = hero.body.rotation.y
 			for i in 2:
 				w.drop_log(hero.position + Vector3(sin(yaw3), 0, cos(yaw3)) * 0.9 + Vector3(0.3 * i, 0, 0), yaw3 + PI * 0.5)

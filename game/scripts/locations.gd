@@ -47,7 +47,7 @@ func plan(m: Node3D) -> void:
 		var kind: String = KINDS[i]
 		var r: float = RADIUS[kind]
 		var found := false
-		for attempt in 400:
+		for attempt in 1500:
 			var p := Vector2(rng.randf_range(-half, half), rng.randf_range(-half, half))
 			# первое место — недалеко от старта, чтобы игрок увидел его в первые минуты
 			if i == 0:
@@ -68,7 +68,7 @@ func _fits(p: Vector2, r: float, kind: String) -> bool:
 		return false
 	for s in sites:
 		var sp: Vector3 = s["pos"]
-		if Vector2(sp.x, sp.z).distance_to(p) < float(s["r"]) + r + 45.0:
+		if Vector2(sp.x, sp.z).distance_to(p) < float(s["r"]) + r + 28.0:
 			return false
 	# плоско, сухо, вдали от воды: проверяем центр и кольцо на половине радиуса
 	for k in 9:
