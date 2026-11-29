@@ -16,9 +16,11 @@ var rng := RandomNumberGenerator.new()
 var _bird_acc := 0.0
 var _classify_acc := 0.0
 var _animal_slice := 0
+var _far_toggle := 0
 var _bird_update_acc := 0.0
 var _spawn_serial := 0
 var streamed_chunks: Dictionary = {}
+var _built: Dictionary = {}   # чанки, уже заселённые в этом запуске (не сохраняется): защита от дублей после загрузки
 var pending_saved_animals: Dictionary = {}
 var bird_mesh := {}
 # сетка зверей (ячейка GC м), перестраивается раз в 0,5 с: соседей ищем только в ближних ячейках
@@ -61,8 +63,32 @@ func populate() -> void:
 	add_child(fish)
 	fish.setup()
 
+## Заселить все чанки карты при загрузке (под экраном загрузки), ближние к герою первыми.
+## Заселение чанка стоит десятки миллисекунд, на ходу оно давало бы микрофризы.
+func populate_all(label: Label = null) -> void:
+	var half: float = float(main.SIZE) * 0.5
+	var hp: Vector3 = main.hero.position
+	var todo: Array = []
+	var n := int(half * 2.0 / 64.0)
+	for cz in range(-n / 2, n / 2):
+		for cx in range(-n / 2, n / 2):
+			var d := Vector2(cx * 64.0 + 32.0 - hp.x, cz * 64.0 + 32.0 - hp.z).length()
+			todo.append([d, Vector2i(cx, cz)])
+	todo.sort_custom(func(u: Array, v: Array) -> bool: return float(u[0]) < float(v[0]))
+	var i := 0
+	for e: Array in todo:
+		var c: Vector2i = e[1]
+		populate_stream_chunk(c, hash(Vector3i(int(main.map_seed) & 0x7fffffff, c.x, c.y)))
+		i += 1
+		if label != null and is_instance_valid(label):
+			label.text = "TAIGA\nЗаселение тайги… %d%%" % int(100.0 * float(i) / float(todo.size()))
+		await get_tree().process_frame
+
 func populate_stream_chunk(coord: Vector2i, chunk_seed: int) -> void:
 	var key := "%d,%d" % [coord.x, coord.y]
+	if _built.has(key):
+		return
+	_built[key] = true
 	if streamed_chunks.has(key):
 		_restore_pending_chunk_animals(key)
 		return
@@ -510,10 +536,45 @@ func alarm(a: Node3D, threat: Node3D) -> void:
 		if o != a and not o.dead and o.state != "flee" and o.state != "inlodge" and not (o.kind in ["wolf", "boar"] and o.scale_k > 0.6):
 			o._flee_from(threat, 5.0)
 
+## Заселение чанков 64×64 м вокруг героя: по одному за кадр, детерминированно от seed.
+## Карта конечна (SIZE), поэтому ограничиваемся её пределами; порядок загрузки на содержимое не влияет.
+const STREAM_R := 192.0
+const ANIMAL_BUDGET_US := 4500   # потолок времени на тики зверей за кадр
+var _rot := 0
+var stream_enabled := OS.get_environment("NO_STREAM") == ""   # NO_STREAM=1 — для A/B-замеров
+var _stream_acc := 0.0
+func _stream_chunks(hp: Vector3, delta: float) -> void:
+	_stream_acc -= delta
+	if _stream_acc > 0.0:
+		return
+	_stream_acc = 0.1
+	var half: float = float(main.SIZE) * 0.5
+	var cx0 := floori((hp.x - STREAM_R) / 64.0)
+	var cx1 := floori((hp.x + STREAM_R) / 64.0)
+	var cz0 := floori((hp.z - STREAM_R) / 64.0)
+	var cz1 := floori((hp.z + STREAM_R) / 64.0)
+	var best := Vector2i.ZERO
+	var bd := 1.0e12
+	for cz in range(cz0, cz1 + 1):
+		for cx in range(cx0, cx1 + 1):
+			if float(cx) * 64.0 < -half or float(cx + 1) * 64.0 > half or float(cz) * 64.0 < -half or float(cz + 1) * 64.0 > half:
+				continue
+			if streamed_chunks.has("%d,%d" % [cx, cz]):
+				continue
+			var d := Vector2(cx * 64.0 + 32.0 - hp.x, cz * 64.0 + 32.0 - hp.z).length()
+			if d < bd:
+				bd = d
+				best = Vector2i(cx, cz)
+	if bd < 1.0e11:
+		var cs: int = hash(Vector3i(int(main.map_seed) & 0x7fffffff, best.x, best.y))
+		populate_stream_chunk(best, cs)
+
 func _process(delta: float) -> void:
-	if main == null or main.hero == null:
+	if main == null or main.hero == null or main.get("boot_done") == false:
 		return
 	var hp: Vector3 = main.rig.position
+	if stream_enabled and main.get("boot_done") == true:
+		_stream_chunks(hp, delta)
 	_grid_t -= delta
 	if _grid_t <= 0.0:
 		_grid_t = 0.75
@@ -536,9 +597,23 @@ func _process(delta: float) -> void:
 	var slice_start := _animal_slice * slice_size
 	var slice_end := mini(animal_count, slice_start + slice_size)
 	_animal_slice = (_animal_slice + 1) % slice_count
-	for animal_i in range(slice_start, slice_end):
+	if _animal_slice == 0:
+		_far_toggle = 1 - _far_toggle
+	# Бюджет времени на кадр: при перегрузке остаток зверей обрабатывается в следующем кадре
+	# (с места остановки), а не одним скачком; их накопленное время тика не теряется.
+	var _budget_t0 := Time.get_ticks_usec()
+	var slice_n := slice_end - slice_start
+	var rot_off := _rot % maxi(slice_n, 1)
+	for step_k in range(slice_n):
+		var animal_i := slice_start + (step_k + rot_off) % slice_n
+		if step_k > 0 and Time.get_ticks_usec() - _budget_t0 > ANIMAL_BUDGET_US:
+			_rot = (rot_off + step_k) % maxi(slice_n, 1)
+			break
 		var a = list[animal_i]
-		a._acc += delta * float(slice_count)
+		# далёкие невидимые звери обрабатываются вдвое реже (их тик и так раз в ~0,85 с)
+		if a.far and ((animal_i >> 1) + _far_toggle) & 1 == 1:
+			continue
+		a._acc += delta * float(slice_count) * (2.0 if a.far else 1.0)
 		if classify_now:
 			var animal_dx: float = a.position.x - hp.x
 			var animal_dz: float = a.position.z - hp.z

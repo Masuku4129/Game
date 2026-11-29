@@ -48,6 +48,7 @@ var boot_done := false
 ## Потоковое хранилище состояния чанков (read_state/write_state). Мир сейчас строится целиком,
 ## поэтому оно не создаётся; world_tools проверяет его на null и работает через сохранение tools.hidden.
 var chunk_stream: Object = null
+var locations: Node3D = null
 var _fps_t := 0.0
 var weather
 var sfx
@@ -101,6 +102,9 @@ func _ready() -> void:
 	boot_ui.add_child(boot_label)
 	_resolve_world_seed()
 	_setup_noise()
+	locations = preload("res://scripts/locations.gd").new()
+	locations.plan(self)
+	add_child(locations)
 	weather = preload("res://scripts/weather.gd").new()
 	weather.main = self
 	add_child(weather)
@@ -110,6 +114,7 @@ func _ready() -> void:
 	_make_water()
 	boot_label.text = "TAIGA\nСоздание леса и растительности…"
 	await _scatter_all(boot_label)
+	locations.build_props()
 	grass_mesh_vars = [pv.tuft(1500), pv.tuft(1503, 1.3), pv.tuft(1504, 0.8)]
 	hero = preload("res://scripts/hero.gd").new()
 	hero.main = self
@@ -127,6 +132,7 @@ func _ready() -> void:
 	animals.main = self
 	add_child(animals)
 	animals.populate()
+	await animals.populate_all(boot_label)
 	sfx = preload("res://scripts/sfx.gd").new()
 	sfx.main = self
 	add_child(sfx)
@@ -452,7 +458,8 @@ func _reveal_map_area() -> void:
 				"zone": zone(wx, wz),
 				"river": river_dist(wx, wz) < 9.0,
 				"lake": lake_k(wx, wz) > 0.28,
-				"water": height(wx, wz) < water_level(wx, wz) + 0.25
+				"water": height(wx, wz) < water_level(wx, wz) + 0.25,
+				"site": String(locations.site_at(Vector3(wx, 0, wz)).get("name", "")) if locations != null else ""
 			}
 
 func _setup_noise() -> void:
@@ -568,6 +575,8 @@ func forest_density(x: float, z: float) -> float:
 	# густая тайга ↔ редколесье: широкое пятно открытости; поляны — округлые просветы
 	d += n_open.get_noise_2d(x, z) * 0.55
 	d *= 1.0 - smoothstep(0.5, 0.62, n_glade.get_noise_2d(x, z)) * 0.92
+	if locations != null:
+		d *= 1.0 - locations.clear_k(x, z) * 0.97
 	return clampf(d, 0.0, 1.0)
 
 var sky_mat: ProceduralSkyMaterial
@@ -650,7 +659,7 @@ func _update_sky() -> void:
 	var max_elev := lerpf(34.0, 64.0, summer)
 	var elev := clampf(e, 0.0, 1.0) * max_elev + 5.0
 	sun.rotation_degrees = Vector3(-elev, 40.0 + (t_hours - 12.0) * 15.0, 0)
-	sun.light_energy = 1.3 * smoothstep(-0.03, 0.2, e) * (1.0 - cl * 0.7) * (1.0 - fogv * 0.3)
+	sun.light_energy = 1.4 * smoothstep(-0.03, 0.2, e) * (1.0 - cl * 0.7) * (1.0 - fogv * 0.3)
 	var noon := Color(1.0, 0.95, 0.86).lerp(Color(0.95, 0.96, 1.0), winter * 0.6)
 	sun.light_color = Color(1.0, 0.52, 0.27).lerp(Color(1.0, 0.76, 0.52), smoothstep(0.0, 0.2, e)).lerp(noon, smoothstep(0.18, 0.5, e))
 	sun.visible = e > -0.02
@@ -681,11 +690,11 @@ func _update_sky() -> void:
 	var amb_day := top.lerp(hor, 0.45).lerp(Color(0.5, 0.58, 0.42), 0.18)
 	var amb_night := Color(0.16, 0.2, 0.34)
 	env.ambient_light_color = amb_night.lerp(amb_day, d)
-	env.ambient_light_energy = lerpf(0.8, 1.6, d) * (1.0 + cl * 0.2)
+	env.ambient_light_energy = lerpf(0.8, 1.75, d) * (1.0 + cl * 0.2)
 	# цветокоррекция: осень теплее и насыщеннее, зима и дождь — приглушённее, ночь — бледнее
 	env.adjustment_saturation = clampf(0.86 + autumn * 0.02 + summer * 0.03 - winter * 0.12 - wet_air * 0.14 - fogv * 0.1 - (1.0 - d) * 0.2, 0.6, 1.2)
 	env.adjustment_contrast = 1.10 + lowsun * d * 0.04 - fogv * 0.05
-	env.adjustment_brightness = 0.98 + (1.0 - d) * 0.06
+	env.adjustment_brightness = 1.02 + (1.0 - d) * 0.06
 	env.glow_intensity = 0.0
 	if weather != null:
 		# глубинная дымка: в тумане и дождь начинается ближе и гуще
@@ -1668,6 +1677,72 @@ func _scatter_all(progress_label: Label = null) -> void:
 		["berry", 25, Vector2(0.7, 1.3), 40.0, false, "under"],
 		["mushroom", 14, Vector2(0.8, 1.4), 30.0, false, "under"],
 		["anthill", 1, Vector2(0.8, 1.2), 50.0, true, "under"],
+		# --- разнообразие: породы, кустарник и подлесок по среде (раньше были потеряны) ---
+		["fir", 8, Vector2(0.85, 1.15), 80.0, true, "fir_t"],
+		["cedar", 5, Vector2(0.9, 1.25), 80.0, true, "cedar_t"],
+		["rowan", 2, Vector2(0.8, 1.1), 70.0, true, "edge"],
+		["willow", 9, Vector2(0.8, 1.4), 60.0, false, "bank"],
+		["alder", 8, Vector2(0.8, 1.3), 60.0, false, "bank"],
+		["currant", 3, Vector2(0.8, 1.2), 50.0, false, "bank"],
+		["horsetail", 8, Vector2(0.8, 1.3), 40.0, false, "bank"],
+		["sedge", 8, Vector2(0.8, 1.3), 45.0, false, "bank"],
+		["juniper", 5, Vector2(0.8, 1.3), 60.0, false, "rocky_z"],
+		["ernik", 5, Vector2(0.8, 1.3), 55.0, false, "rocky_z"],
+		["stlanik", 4, Vector2(0.8, 1.3), 55.0, false, "rocky_z"],
+		["rose", 4, Vector2(0.8, 1.3), 50.0, false, "meadow"],
+		["bells", 8, Vector2(0.8, 1.3), 35.0, false, "meadow"],
+		["daisy", 8, Vector2(0.8, 1.3), 35.0, false, "meadow"],
+		["angelica", 3, Vector2(0.8, 1.3), 45.0, false, "meadow"],
+		["raspberry", 4, Vector2(0.8, 1.3), 45.0, false, "edge"],
+		["cherry", 2, Vector2(0.8, 1.1), 60.0, true, "edge"],
+		["bilberry", 14, Vector2(0.8, 1.3), 35.0, false, "under"],
+		["lingon", 8, Vector2(0.8, 1.3), 30.0, false, "under"],
+		["yagel", 10, Vector2(0.8, 1.3), 30.0, false, "under"],
+		["cones", 10, Vector2(0.8, 1.2), 30.0, false, "under"],
+		["chanterelle", 3, Vector2(0.8, 1.2), 30.0, false, "under"],
+		["brushpile", 2, Vector2(0.8, 1.3), 50.0, false, "under"],
+		["mosslog", 3, Vector2(0.8, 1.2), 65.0, true, "under"],
+		["stump_rot", 3, Vector2(0.8, 1.2), 55.0, true, "under"],
+		["stump_mush", 2, Vector2(0.8, 1.2), 50.0, true, "under"],
+		["fungus_snag", 1, Vector2(0.8, 1.2), 70.0, true, "tree"],
+		["birch_dead", 1, Vector2(0.8, 1.2), 70.0, true, "edge"],
+		# болото — только в болотной местности
+		["hummock", 14, Vector2(0.8, 1.3), 45.0, false, "bog_z"],
+		["sphagnum", 14, Vector2(0.8, 1.3), 40.0, false, "bog_z"],
+		["ledum", 8, Vector2(0.8, 1.3), 40.0, false, "bog_z"],
+		["cloudberry", 6, Vector2(0.8, 1.3), 35.0, false, "bog_z"],
+		["cranberry", 8, Vector2(0.8, 1.3), 35.0, false, "bog_z"],
+		["cotton", 8, Vector2(0.8, 1.3), 45.0, false, "bog_z"],
+		["sedge", 10, Vector2(0.8, 1.3), 45.0, false, "bog_z"],
+		# гарь и бурелом
+		["snag_b", 10, Vector2(0.8, 1.2), 70.0, true, "burnt_z"],
+		["fireweed", 14, Vector2(0.8, 1.3), 40.0, false, "burnt_z"],
+		["windfall", 4, Vector2(0.8, 1.2), 70.0, true, "windfall_z"],
+		["snag", 5, Vector2(0.8, 1.2), 70.0, true, "windfall_z"],
+		# камни: мшистые валуны, плиты, останцы, осыпи — только на склонах и крутизне
+		["mossrock", 6, Vector2(0.7, 1.7), 85.0, true, "rocky_z"],
+		["slab", 3, Vector2(0.9, 2.0), 85.0, true, "rocky_z"],
+		["outcrop", 2, Vector2(1.0, 2.2), 90.0, true, "rocky_z"],
+		["split_rock", 1, Vector2(1.0, 2.0), 90.0, true, "rocky_z"],
+		["scree", 3, Vector2(0.8, 1.4), 70.0, false, "rocky_z"],
+		# локации (locations.gd)
+		["cedar", 40, Vector2(1.15, 1.55), 85.0, true, "g_cedar"],
+		["cones", 30, Vector2(0.8, 1.2), 30.0, false, "g_cone"],
+		["chanterelle", 14, Vector2(0.8, 1.2), 30.0, false, "g_chanterelle"],
+		["birch", 40, Vector2(0.95, 1.25), 85.0, true, "g_birch"],
+		["daisy", 20, Vector2(0.8, 1.3), 35.0, false, "g_birch_flower"],
+		["mushroom", 12, Vector2(0.8, 1.3), 30.0, false, "g_birch_flower"],
+		["bells", 40, Vector2(0.8, 1.4), 40.0, false, "g_glade_flower"],
+		["daisy", 30, Vector2(0.8, 1.4), 40.0, false, "g_glade_flower"],
+		["angelica", 10, Vector2(0.9, 1.4), 50.0, false, "g_glade_flower"],
+		["raspberry", 28, Vector2(0.9, 1.3), 50.0, false, "g_berry"],
+		["bilberry", 24, Vector2(0.9, 1.3), 40.0, false, "g_berry"],
+		["currant", 10, Vector2(0.9, 1.3), 50.0, false, "g_berry"],
+		["berry", 14, Vector2(0.9, 1.3), 40.0, false, "g_berry"],
+		["rock", 5, Vector2(1.8, 3.0), 95.0, true, "g_stone"],
+		["slab", 3, Vector2(1.2, 2.2), 90.0, true, "g_stone_inner"],
+		["mossrock", 4, Vector2(1.0, 2.0), 90.0, true, "g_stone_inner"],
+		["juniper", 10, Vector2(0.9, 1.4), 60.0, false, "g_stone_juniper"],
 	]
 	var tree_count := 0
 	var cache := {}
@@ -1719,7 +1794,7 @@ func _scatter_all(progress_label: Label = null) -> void:
 					if r[0] in TREE_KINDS:
 						tree_count += 1
 					var by: float = height(x, z) - 0.05
-					if r[0] == "rock":
+					if r[0] in ["rock", "mossrock", "slab", "outcrop", "split_rock"]:
 						# камень — твёрдый купол: на него можно встать или залезть
 						var rsc: Vector3 = vars[vi][2]
 						var hr: float = (rsc.x + rsc.z) * 0.45 * s
@@ -2060,6 +2135,8 @@ func _accept(kind: String, x: float, z: float, rng: RandomNumberGenerator) -> bo
 		return y > WATER_Y - 0.6 and y < WATER_Y + 1.2 or rng.randf() < 0.15
 	if y < WATER_Y + 0.3:
 		return kind == "rock" and y > WATER_Y - 0.8 and rng.randf() < 0.3
+	if kind.begins_with("g_"):
+		return locations != null and locations.accept(kind, x, z, rng)
 	var slope := 1.0 - normal_at(x, z).y
 	var fd := forest_density(x, z)
 	var bio := biome(x, z)
@@ -2151,6 +2228,7 @@ func _core_setup(_ui: CanvasLayer) -> void:
 	saver.register("feet", feet, 30)
 	saver.register("tools", tools_world, 40)
 	saver.register("camp", camp, 50)
+	saver.register("locations", locations, 60)
 	saver.register("animals", animals, 80)
 	saver.register("hunt", hunt, 90)
 	# меню «Продолжить / Новая игра» (без экрана и в тестах — сразу в игру)

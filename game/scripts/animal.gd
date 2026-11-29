@@ -147,7 +147,58 @@ func is_active() -> bool:
 			return t > 6.0 and t < 21.0
 	return true
 
+const FAR_LIGHT_STATES := ["wander", "graze", "rest", "alert", "watch"]
+
+## Дешёвый шаг для далёких зверей: одна проверка точки назначения вместо перебора направлений.
+func _far_step(delta: float) -> void:
+	if state != "wander":
+		speed = 0.0
+		return
+	var to := Vector3(target.x - position.x, 0.0, target.z - position.z)
+	var dist := to.length()
+	if dist < 1.0 or state_t <= 0.0:
+		state = "graze"
+		state_t = rng.randf_range(4.0, 12.0)
+		speed = 0.0
+		return
+	var walk: float = sp["walk"]
+	var step := minf(dist, walk * delta)
+	var np := position + to / dist * step
+	np.y = main.grid_height(np.x, np.z)
+	if main.blocked(np.x, np.z, maxf(0.35, _obstacle_radius() * 0.6)) or main.normal_at(np.x, np.z).y < 0.68:
+		state = "graze"
+		state_t = rng.randf_range(3.0, 8.0)
+		speed = 0.0
+		return
+	if np.y < main.water_level(np.x, np.z) - 0.2 and not swimmer():
+		state = "graze"
+		state_t = rng.randf_range(3.0, 8.0)
+		speed = 0.0
+		return
+	heading = atan2(to.x, to.z)
+	position = np
+	speed = walk
+
+## Новая цель для далёкого зверя: первая из нескольких дешёвых проб (без проверки пути).
+func _new_wander_far() -> void:
+	for attempt in 6:
+		var a := rng.randf() * TAU
+		var r := rng.randf_range(5.0, 22.0)
+		var c := position + Vector3(cos(a), 0, sin(a)) * r
+		if c.distance_to(home) > home_r:
+			c = home + (c - home).normalized() * home_r * 0.6
+		if main.height(c.x, c.z) < main.water_level(c.x, c.z) - 0.2 and not swimmer():
+			continue
+		if main.normal_at(c.x, c.z).y < 0.7 or main.blocked(c.x, c.z, maxf(0.35, _obstacle_radius() * 0.6)):
+			continue
+		target = c
+		return
+	target = position
+
 func _new_wander() -> void:
+	if far:
+		_new_wander_far()
+		return
 	# Pick a destination that is reachable from the local terrain. The former
 	# single random point could repeatedly land inside rocks, water or steep faces.
 	# Дорогая проверка проходимости (сотни проб на отрезок) делается только для лучших кандидатов:
@@ -666,6 +717,11 @@ func tick(delta: float) -> void:
 		return
 	if state == "gnaw" and job_face != Vector3.ZERO:
 		heading = lerp_angle(heading, atan2(job_face.x - position.x, job_face.z - position.z), minf(1.0, delta * 5.0))
+	# Дальний невидимый зверь в спокойном состоянии: упрощённое перемещение без обхода
+	# препятствий (дорогой перебор направлений нужен только там, где игрок это видит).
+	if far and climb_h <= 0.0 and swim_k < 0.05 and state in FAR_LIGHT_STATES:
+		_far_step(delta)
+		return
 	var walk: float = sp["walk"]
 	# усталость: долгий бег на пределе замедляет (волки догоняют выдохшихся, кошки — только рывком)
 	if speed > walk * 2.5:
@@ -906,7 +962,17 @@ func tick(delta: float) -> void:
 		heading = lerp_angle(heading, hd, minf(1.0, delta * (3.0 + want * 0.4) * agile))
 	speed = move_toward(speed, want, delta * (4.0 + want * 0.8))
 	var flying: bool = kind == "capercaillie" and climb_h > 0.5
-	if (climb_h <= 0.0 or kind == "capercaillie") and speed > 0.01:
+	if far and climb_h <= 0.0 and kind != "capercaillie" and speed > 0.01:
+		# далёкий невидимый зверь в любом состоянии (охота, бегство…): одна проверка шага
+		# вместо перебора направлений; обход препятствий нужен только там, где это видно
+		var fnp := position + Vector3(sin(heading), 0, cos(heading)) * speed * delta
+		if _can_step(fnp, false, position):
+			position.x = fnp.x
+			position.z = fnp.z
+		else:
+			speed *= 0.35
+			heading += _turn_dir * 0.9
+	elif (climb_h <= 0.0 or kind == "capercaillie") and speed > 0.01:
 		var dir := Vector3(sin(heading), 0, cos(heading))
 		var np := position + dir * speed * delta
 		# обход стволов и воды; мелкие воду обходят всегда, крупные плывут только

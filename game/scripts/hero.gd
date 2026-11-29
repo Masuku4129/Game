@@ -8,6 +8,7 @@ var speed := 1.7
 var run_speed := 6.5 # ускоренный бег: +30% к прежней максимальной скорости
 var running := false
 var climbing := 0.0
+var climb_t := 0.0  # время кадра клипа лазания: растёт при подъёме, убывает при спуске
 var moving := false
 var run_mag := 0.0
 var phase := 0.0
@@ -956,6 +957,7 @@ func _process_climb(delta: float) -> void:
 		position.z = p.z
 	position.y = main.ground_at(position.x, position.z)
 	cphase += absf(dy) * 7.0 + absf(side) * delta * 5.0
+	climb_t += climb_in * delta * 1.15 + side * delta * 0.4
 	moving = absf(climb_in) > 0.1 or absf(side) > 0.1
 	climbing = 1.0
 	running = false
@@ -1087,7 +1089,11 @@ func _animate_model(delta: float) -> void:
 			_play("Swim_Idle")
 		return
 	if state == "climb":
-		_play("Walk", 0.6)
+		# подъём: клип ClimbUp_1m идёт вперёд по ходу лазания, спуск — тот же клип назад
+		_play("ClimbUp_1m", 0.0, 0.12)
+		var cl_a := m_ap.get_animation(m_cur)
+		if cl_a != null and cl_a.length > 0.0:
+			m_ap.seek(fposmod(climb_t, cl_a.length), true)
 		return
 	if airborne and vy < -2.5:
 		_play("Jump", 1.0, 0.15)

@@ -152,3 +152,153 @@ func _scene_rocks() -> void:
 		return
 	_put_hero(best, 1.0, 10.0)
 	await _shot("rocks_a")
+
+## Лазание: ищем крутой склон, ставим героя в состояние climb и снимаем подъём и спуск.
+func _scene_climb() -> void:
+	var best := Vector3.INF
+	var bn := 1.0
+	for gx in range(-200, 200, 4):
+		for gz in range(-200, 200, 4):
+			var n: Vector3 = main.ground_normal(gx, gz)
+			if n.y < bn and n.y > 0.1 and not main.blocked(gx, gz, 0.3):
+				bn = n.y
+				best = Vector3(gx, 0, gz)
+	print("CLIMB steepest ny=", bn, " at ", best)
+	if best == Vector3.INF:
+		return
+	_put_hero(best, 0.5, 6.0)
+	var n2: Vector3 = main.ground_normal(best.x, best.z)
+	var up := -Vector3(n2.x, 0, n2.z).normalized()
+	main.hero.state = "climb"
+	main.stamina = 1.0
+	var cam_yaw: float = main.hero.cam_yaw
+	# вектор движения в осях героя: поворачиваем обратно на cam_yaw
+	var mv := Vector3(up.x, 0, up.z).rotated(Vector3.UP, -cam_yaw)
+	main.joy.value = Vector2(mv.x, mv.z)
+	await _frames(14)
+	await _shot("climb_up")
+	print("CLIMB t_up=", main.hero.climb_t, " state=", main.hero.state)
+	main.hero.state = "climb"
+	main.joy.value = -Vector2(mv.x, mv.z)
+	await _frames(14)
+	await _shot("climb_down")
+	print("CLIMB t_down=", main.hero.climb_t, " state=", main.hero.state)
+
+## Перепись животных рядом со стартом.
+func _scene_census() -> void:
+	await _frames(120)
+	var p: Vector3 = main.hero.position
+	var counts := {}
+	var near := 0
+	for a in main.animals.list:
+		if not is_instance_valid(a):
+			continue
+		var d: float = Vector2(a.position.x - p.x, a.position.z - p.z).length()
+		if d < 100.0:
+			counts[a.kind] = int(counts.get(a.kind, 0)) + 1
+			if d < 50.0:
+				near += 1
+	print("CENSUS total=", main.animals.list.size(), " within100=", counts, " within50=", near, " chunks=", main.animals.streamed_chunks.size())
+
+## Снимки придуманных локаций (locations.gd).
+func _scene_sites() -> void:
+	for s in main.locations.sites:
+		print("SITE ", s["id"], " ", s["kind"], " at ", s["pos"], " dist_from_start=", int(Vector2(s["pos"].x, s["pos"].z).length()))
+	var done := {}
+	for s in main.locations.sites:
+		if done.has(s["kind"]):
+			continue
+		done[s["kind"]] = true
+		var p: Vector3 = s["pos"] + Vector3(0, 0, 6)
+		_put_hero(p, 0.3, 13.0)
+		await _shot("site_" + String(s["kind"]))
+
+## Нагрузка CPU: время process/physics за кадр, пока герой идёт через мир (без учёта GPU).
+func _scene_perf() -> void:
+	await _frames(60)
+	var mx := 0.0
+	var sum := 0.0
+	var n := 0
+	var spikes := 0
+	var t0 := Time.get_ticks_usec()
+	var last := t0
+	var worst := 0.0
+	main.joy.value = Vector2(0, -1)
+	for i in 300:
+		await process_frame
+		var now := Time.get_ticks_usec()
+		var dt := float(now - last) / 1000.0
+		last = now
+		worst = maxf(worst, dt)
+		sum += dt
+		n += 1
+		if dt > 50.0:
+			spikes += 1
+	var pt: float = Performance.get_monitor(Performance.TIME_PROCESS) * 1000.0
+	print("PERF frames=", n, " avg_ms=", snappedf(sum / n, 0.1), " worst_ms=", snappedf(worst, 0.1), " spikes>50ms=", spikes, " process_ms_now=", snappedf(pt, 0.1), " animals=", main.animals.list.size(), " objects=", int(Performance.get_monitor(Performance.OBJECT_COUNT)), " nodes=", int(Performance.get_monitor(Performance.OBJECT_NODE_COUNT)))
+	main.joy.value = Vector2.ZERO
+
+## Чистая стоимость скриптов зверей за кадр (без рендера): вызываем _process напрямую.
+func _scene_animcost() -> void:
+	await _frames(240)
+	var a: Node = main.animals
+	print("ANIMCOST chunks_streamed=", a.streamed_chunks.size())
+	var tot := 0
+	var worst := 0
+	var t_grid := Time.get_ticks_usec()
+	a._rebuild_grid()
+	print("ANIMCOST rebuild_grid_us=", Time.get_ticks_usec() - t_grid)
+	var cs: int = 12345
+	var t_pop := Time.get_ticks_usec()
+	a.populate_stream_chunk(Vector2i(100, 100), cs)
+	print("ANIMCOST populate_chunk_us=", Time.get_ticks_usec() - t_pop)
+	a.stream_enabled = false
+	for i in 200:
+		var t := Time.get_ticks_usec()
+		a._process(0.033)
+		var d := Time.get_ticks_usec() - t
+		tot += d
+		worst = maxi(worst, d)
+	print("ANIMCOST animals=", a.list.size(), " avg_us=", tot / 200, " worst_us=", worst)
+
+## Разбор стоимости тиков зверей по видам и дальности.
+func _scene_tickprof() -> void:
+	await _frames(240)
+	var a: Node = main.animals
+	var hp: Vector3 = main.hero.position
+	var acc := {}
+	for rep in 6:
+		for an in a.list:
+			var d: float = Vector2(an.position.x - hp.x, an.position.z - hp.z).length()
+			var key: String = String(an.kind) + (":far" if d > 70.0 else ":near")
+			var t := Time.get_ticks_usec()
+			an.tick(maxf(an._sim_tick_interval, 0.1))
+			var us := Time.get_ticks_usec() - t
+			if not acc.has(key):
+				acc[key] = [0, 0, 0]
+			acc[key][0] += 1
+			acc[key][1] += us
+			acc[key][2] = maxi(acc[key][2], us)
+	var keys := acc.keys()
+	keys.sort_custom(func(x, y): return acc[x][1] > acc[y][1])
+	for k in keys:
+		print("TICKPROF ", k, " n=", acc[k][0], " avg_us=", acc[k][1] / acc[k][0], " max_us=", acc[k][2], " total_ms=", acc[k][1] / 1000)
+
+## Стоимость think() у далёких и ближних зверей.
+func _scene_thinkprof() -> void:
+	await _frames(240)
+	var a: Node = main.animals
+	var hp: Vector3 = main.hero.position
+	var tf := 0; var nf := 0; var tn := 0; var nn := 0; var mxf := 0
+	for an in a.list:
+		if an.dead:
+			continue
+		var d: float = Vector2(an.position.x - hp.x, an.position.z - hp.z).length()
+		var t := Time.get_ticks_usec()
+		an.think()
+		var us := Time.get_ticks_usec() - t
+		if d > 70.0:
+			tf += us; nf += 1; mxf = maxi(mxf, us)
+		else:
+			tn += us; nn += 1
+	print("THINK far n=", nf, " avg_us=", tf / maxi(nf, 1), " max_us=", mxf, " | near n=", nn, " avg_us=", tn / maxi(nn, 1))
