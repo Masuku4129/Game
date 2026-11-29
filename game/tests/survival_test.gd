@@ -253,7 +253,9 @@ func _t_raft() -> void:
 	await _frames(3)
 	var near_lbl: String = rf.action_label()
 	_check(near_lbl == "Взойти на плот", "рядом с плотом: «Взойти на плот» (%s)" % near_lbl)
+	_check(rf.moored, "спущенный плот привязан к берегу")
 	rf.do_action()
+	await _frames(40)   # плавный шаг на борт (hop_to), не телепорт
 	_check(hero.on_raft and rf.boarded, "герой на плоту")
 	await _frames(3)
 	var hp_on: Vector3 = hero.position
@@ -275,7 +277,7 @@ func _t_raft() -> void:
 	# назад к берегу и высадка
 	rf.dismount()
 	_check(not hero.on_raft and not rf.boarded, "высадка снимает героя с плота")
-	await _frames(3)
+	await _frames(50)
 	var g: float = main.ground_at(hero.position.x, hero.position.z)
 	_check(absf(hero.position.y - g) < 1.5, "после высадки герой на земле или у воды")
 	# лёд сковывает плот

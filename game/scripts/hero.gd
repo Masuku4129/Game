@@ -401,6 +401,45 @@ func _can_walk(p: Vector3) -> bool:
 		return false
 	return _free_at(p)
 
+var _vault_t := -1.0          # перелезание через бревно: время 0..VAULT_TIME, -1 — нет
+var _vault_push := 0.0
+var _vault_from := Vector3.ZERO
+var _vault_to := Vector3.ZERO
+var _vault_dur := 0.5
+var _vault_arc := 0.45
+const VAULT_TIME := 0.5
+
+## Плавный скриптовый шаг-прыжок в точку (посадка на плот, сход на берег, перелезание через бревно).
+func hop_to(to: Vector3, dur: float = 0.5, arc: float = 0.45) -> void:
+	_vault_from = position
+	_vault_to = to
+	_vault_dur = maxf(dur, 0.05)
+	_vault_arc = arc
+	_vault_t = 0.0
+	vel = Vector3.ZERO
+
+func hopping() -> bool:
+	return _vault_t >= 0.0
+
+func _process_vault(delta: float) -> void:
+	_vault_t += delta
+	var k := clampf(_vault_t / _vault_dur, 0.0, 1.0)
+	var e := k * k * (3.0 - 2.0 * k)
+	var lift := maxf(0.0, _vault_to.y - _vault_from.y) + _vault_arc
+	position = _vault_from.lerp(_vault_to, e)
+	position.y += sin(k * PI) * lift
+	var dv := _vault_to - _vault_from
+	body.rotation.y = lerp_angle(body.rotation.y, atan2(dv.x, dv.z), minf(1.0, 10.0 * delta))
+	vel = Vector3(dv.x, 0.0, dv.z).normalized() * 1.3 if Vector2(dv.x, dv.z).length() > 0.05 else Vector3.ZERO
+	moving = vel.length() > 0.2
+	running = false
+	airborne = false
+	vy = 0.0
+	if k >= 1.0:
+		_vault_t = -1.0
+		position = _vault_to
+		vel = Vector3.ZERO
+
 const EDGE_DROP := 2.5       # глубже — «обрыв»: идущий останавливается у края (падает только на скользком склоне)
 var _edge_msg_t := 0.0
 
@@ -425,10 +464,10 @@ func _cliff_ahead(p: Vector3) -> bool:
 ## Точка свободна от препятствий. Если герой уже внутри препятствия (на него поставили
 ## кровать, рядом выросла постройка), шаги, уменьшающие проникновение, разрешены: выход всегда есть.
 func _free_at(p: Vector3) -> bool:
-	if not main.blocked(p.x, p.z, 0.32):
+	if not main.blocked(p.x, p.z, 0.32, position.y):
 		return true
-	var cur: float = main.block_pen(position.x, position.z, 0.32)
-	return cur > 0.0 and main.block_pen(p.x, p.z, 0.32) < cur - 0.0001
+	var cur: float = main.block_pen(position.x, position.z, 0.32, position.y)
+	return cur > 0.0 and main.block_pen(p.x, p.z, 0.32, position.y) < cur - 0.0001
 
 ## Приземление: от скорости удара зависит, присядет ли герой, потеряет ли силы.
 func _land(impact: float) -> void:
@@ -646,6 +685,9 @@ func _process_main(delta: float) -> void:
 	if state == "climb":
 		_process_climb(delta)
 		return
+	if _vault_t >= 0.0:
+		_process_vault(delta)
+		return
 	sitb = maxf(0.0, sitb - delta * 4.0)
 	climbb = maxf(0.0, climbb - delta * 4.0)
 	_edge_msg_t = maxf(0.0, _edge_msg_t - delta)
@@ -725,8 +767,8 @@ func _process_main(delta: float) -> void:
 	vel.y = 0.0
 	# Герой внутри препятствия (вещь поставили на него, постройка выросла рядом): плавно выталкиваем
 	# наружу, пока не освободится, — иначе все шаги внутрь блокировки запрещены и он стоит намертво.
-	if not airborne and main.blocked(position.x, position.z, 0.32):
-		var bp: Vector3 = main.block_push(position.x, position.z, 0.32)
+	if not airborne and main.blocked(position.x, position.z, 0.32, position.y):
+		var bp: Vector3 = main.block_push(position.x, position.z, 0.32, position.y)
 		if bp.z > 0.0:
 			var out_step := minf(bp.z + 0.02, 2.5 * delta)
 			position.x += bp.x * out_step
@@ -749,6 +791,17 @@ func _process_main(delta: float) -> void:
 			if mag > 0.5 and nq.y < 0.25 and depth < 0.5 and not main.blocked(q.x, q.z, 0.2) and float(main.stamina) > 0.1 and main.ground_at(q.x, q.z) > position.y + 0.3:
 				state = "climb"
 			vel = Vector3.ZERO
+	# упёрлись в бревно выше колена: через 0,25 с упора — перелезаем (или встаём на него)
+	if mag > 0.5 and step.length() > 0.00001 and Vector2(p.x - position.x, p.z - position.z).length() < step.length() * 0.45 and not airborne and depth < 0.6:
+		_vault_push += delta
+		if _vault_push > 0.25:
+			_vault_push = 0.0
+			var vt: Vector3 = main.log_vault(position, d, 0.32)
+			if vt.x < 1e8:
+				hop_to(vt, VAULT_TIME, 0.45)
+				main.stamina = maxf(0.0, float(main.stamina) - 0.01)
+	else:
+		_vault_push = 0.0
 	position.x = p.x
 	position.z = p.z
 	# На крутом склоне сила тяжести постепенно тянет вниз; не телепортируем героя через препятствия.

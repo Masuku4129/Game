@@ -303,6 +303,23 @@ func _add_solid(sd: Array) -> void:
 				solids[k] = []
 			solids[k].append(sd)
 
+## Лежащее бревно из экземпляра MultiMesh (мшистая валежина, валежник из GLB): капсула вдоль длинной оси меша.
+func _add_log_solid(t: Transform3D, v: Array, kind: String) -> void:
+	var bd: AABB = (v[0] as Mesh).get_aabb()
+	var sc := t.basis.x.length()
+	var along_x := bd.size.x >= bd.size.z
+	var lng := bd.size.x if along_x else bd.size.z
+	var shrt := bd.size.z if along_x else bd.size.x
+	var rr := maxf(bd.size.y, shrt) * 0.5
+	if kind == "mosslog":
+		rr = float(v[2])
+	var half := maxf(0.2, lng * 0.5 - rr * 0.5)
+	var c := bd.get_center()
+	var ay := bd.position.y + rr
+	var da := Vector3(half, 0, 0) if along_x else Vector3(0, 0, half)
+	var ca := Vector3(c.x, ay, c.z)
+	_add_solid([1, t * (ca - da), t * (ca + da), rr * sc * 0.92, 0.0])
+
 ## Верх твёрдого тела в точке (или -1e9, если его нет).
 func solid_top(x: float, z: float) -> float:
 	var k := Vector2i(floori(x / 8.0), floori(z / 8.0))
@@ -366,7 +383,84 @@ func find_seat(p: Vector3) -> Array:
 					best = s
 	return best
 
-func blocked(x: float, z: float, rad: float) -> bool:
+## Брёвна (твёрдые тела вида 1, радиус до LOG_CAP_RMAX) — капсулы вдоль оси: непроходимы, если верх бревна
+## выше ног больше чем на LOG_STEP. fy — высота ног ходока; без неё (звери) блокирует всё бревно толще
+## LOG_ANIMAL_R. Гребень бобровой плотины (r 1,2) — проходимая опора, не препятствие.
+## Возвращает (dx, dz — куда выталкивать, глубина проникновения; 0 — свободно).
+const LOG_STEP := 0.38
+const LOG_CAP_RMAX := 0.8
+const LOG_ANIMAL_R := 0.2
+
+func _cap_pen(x: float, z: float, rad: float, fy: float) -> Vector3:
+	var best := Vector3.ZERO
+	# пустой плот на воде — твёрдое тело (повёрнутый прямоугольник)
+	if raft != null and raft.has:
+		best = raft.pen(x, z, rad)
+	var k := Vector2i(floori(x / 8.0), floori(z / 8.0))
+	if not solids.has(k):
+		return best
+	for sd in solids[k]:
+		if int(sd[0]) != 1:
+			continue
+		var r: float = sd[3]
+		if r > LOG_CAP_RMAX:
+			continue
+		var a: Vector3 = sd[1]
+		var bb: Vector3 = sd[2]
+		var abx := bb.x - a.x
+		var abz := bb.z - a.z
+		var t := clampf(((x - a.x) * abx + (z - a.z) * abz) / maxf(abx * abx + abz * abz, 0.001), 0.0, 1.0)
+		var cx := a.x + abx * t
+		var cz := a.z + abz * t
+		var ddx := x - cx
+		var ddz := z - cz
+		var rr := r + rad
+		var d2 := ddx * ddx + ddz * ddz
+		if d2 >= rr * rr:
+			continue
+		if fy > 1e8:
+			if r <= LOG_ANIMAL_R:
+				continue
+		elif a.y + (bb.y - a.y) * t + r - fy <= LOG_STEP:
+			continue
+		var d := sqrt(d2)
+		if rr - d > best.z:
+			best = Vector3(ddx / d, ddz / d, rr - d) if d > 0.001 else Vector3(1.0, 0.0, rr)
+	return best
+
+## Куда «перелезть» через бревно (ходок упёрся в него): точка на опоре за препятствием или INF.
+## p — ноги, d — единичное горизонтальное направление шага. Перелезть можно, если верх выше ног на LOG_STEP..1,05 м.
+func log_vault(p: Vector3, d: Vector3, rad: float) -> Vector3:
+	var ahead := p + d * (rad + 0.25)
+	var k := Vector2i(floori(ahead.x / 8.0), floori(ahead.z / 8.0))
+	if not solids.has(k):
+		return Vector3(INF, INF, INF)
+	var rise := -1.0
+	for sd in solids[k]:
+		if int(sd[0]) != 1 or float(sd[3]) > LOG_CAP_RMAX:
+			continue
+		var a: Vector3 = sd[1]
+		var bb: Vector3 = sd[2]
+		var abx := bb.x - a.x
+		var abz := bb.z - a.z
+		var t := clampf(((ahead.x - a.x) * abx + (ahead.z - a.z) * abz) / maxf(abx * abx + abz * abz, 0.001), 0.0, 1.0)
+		var dd := Vector2(ahead.x - (a.x + abx * t), ahead.z - (a.z + abz * t)).length()
+		if dd < float(sd[3]) + rad:
+			rise = maxf(rise, a.y + (bb.y - a.y) * t + float(sd[3]) - p.y)
+	if rise <= LOG_STEP or rise > 1.05:
+		return Vector3(INF, INF, INF)
+	var s := 0.2
+	while s <= 2.6:
+		var q := p + d * s
+		var gy := ground_at(q.x, q.z)
+		if gy - p.y <= 0.8 and gy >= p.y - 1.2 and not blocked(q.x, q.z, rad, gy) and water_level(q.x, q.z) - gy < 0.5:
+			return Vector3(q.x, gy, q.z)
+		s += 0.15
+	return Vector3(INF, INF, INF)
+
+func blocked(x: float, z: float, rad: float, fy: float = 1e9) -> bool:
+	if _cap_pen(x, z, rad, fy).z > 0.0:
+		return true
 	var c := Vector2i(floori(x / 8.0), floori(z / 8.0))
 	for dz in range(-1, 2):
 		for dx in range(-1, 2):
@@ -383,9 +477,9 @@ func blocked(x: float, z: float, rad: float) -> bool:
 
 ## Глубина проникновения точки в самое глубокое препятствие, м (0 — свободно).
 ## Нужна, чтобы увязший в препятствии (кровать поставили на героя) мог выйти, а не стоял намертво.
-func block_pen(x: float, z: float, rad: float) -> float:
+func block_pen(x: float, z: float, rad: float, fy: float = 1e9) -> float:
 	var c := Vector2i(floori(x / 8.0), floori(z / 8.0))
-	var best := 0.0
+	var best := _cap_pen(x, z, rad, fy).z
 	for dz in range(-1, 2):
 		for dx in range(-1, 2):
 			var k := Vector2i(c.x + dx, c.y + dz)
@@ -401,9 +495,9 @@ func block_pen(x: float, z: float, rad: float) -> float:
 	return best
 
 ## Куда вытолкнуть точку из самого глубокого препятствия: (dx, dz — единичное направление, глубина).
-func block_push(x: float, z: float, rad: float) -> Vector3:
+func block_push(x: float, z: float, rad: float, fy: float = 1e9) -> Vector3:
 	var c := Vector2i(floori(x / 8.0), floori(z / 8.0))
-	var best := Vector3.ZERO
+	var best := _cap_pen(x, z, rad, fy)
 	for dz in range(-1, 2):
 		for dx in range(-1, 2):
 			var k := Vector2i(c.x + dx, c.y + dz)
@@ -1058,8 +1152,13 @@ func _shots() -> void:
 
 var _dbgf := 0
 var _visual_uniform_t := 0.0 # perf: обновляем пакет uniforms 10 раз/с
+var _wind_phase := 0.0
 func _process(delta: float) -> void:
 	_dbgf += 1
+	if weather != null:
+		# фаза покачивания = интеграл скорости ветра; кратна TAU*100, чтобы не было шва при обороте
+		_wind_phase = fposmod(_wind_phase + delta * (0.8 + float(weather.wind)), TAU * 100.0)
+		RenderingServer.global_shader_parameter_set("wind_phase", _wind_phase)
 	if hero == null or joy == null:
 		return
 	if OS.get_environment("SHOTS") != "":
@@ -2088,7 +2187,10 @@ func _scatter_all(progress_label: Label = null) -> void:
 					elif r[0] == "log":
 						var ax1: Vector3 = b.x
 						var o := Vector3(x, by, z)
-						_add_solid([1, o - ax1 * 2.3 + b.y * 0.3, o + ax1 * 2.3 + b.y * 0.28, 0.31 * s, 0.0])
+						var lhalf: float = maxf(1.6, (vars[vi][0] as Mesh).get_aabb().size.x * 0.5 - 0.2)
+						_add_solid([1, o - ax1 * lhalf + b.y * 0.3, o + ax1 * lhalf + b.y * 0.28, 0.34 * s, 0.0])
+					elif r[0] == "mosslog" or r[0] == "windfall":
+						_add_log_solid(Transform3D(b, Vector3(x, by, z)), vars[vi], String(r[0]))
 					else:
 						var br: float = BLOCK_R.get(r[0], 0.0)
 						if br > 0.0 and not (r[0] == "spruce" and (r[5] == "under" or r[5] == "e_young_conifer")):

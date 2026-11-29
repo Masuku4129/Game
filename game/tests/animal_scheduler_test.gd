@@ -19,6 +19,13 @@ class MockAnimal extends Node3D:
 	var parts := {"ap": MockAP.new()}
 	var ticks := 0
 	var _pv_dur := 0.0
+	var _t_seen := -1.0
+	var _tick_dt := 0.0
+	var _sim_hint := 0.05
+	var _anim_iv := 0.0
+	var ext_anim := false
+	func frame_animate(_d: float) -> void:
+		pass
 	func pv_step(_d: float) -> void:
 		pass
 	func tick(_delta: float) -> void:

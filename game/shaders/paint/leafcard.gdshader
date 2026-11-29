@@ -1,5 +1,7 @@
 shader_type spatial;
 render_mode skip_vertex_transform, cull_disabled;
+// фаза ветра копится на процессоре (интеграл скорости): иначе TIME*(ветер) скачет при каждом изменении ветра
+global uniform float wind_phase;
 #include "res://shaders/paint/paint.gdshaderinc"
 #include "res://shaders/fade.gdshaderinc"
 // Мазки листвы: каждая вершина кроны — карточка-мазок, повёрнутая к камере.
@@ -30,7 +32,7 @@ varying float shade;
 
 void vertex() {
 	vec3 w = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
-	float t = TIME * (0.8 + wind) + w.x * 0.3 + w.z * 0.25;
+	float t = wind_phase + w.x * 0.3 + w.z * 0.25;
 	vec4 vp = MODELVIEW_MATRIX * vec4(VERTEX, 1.0);
 	float sz = UV2.x * length(MODEL_MATRIX[0].xyz);
 	float rot = UV2.y + sin(t) * 0.08 * (0.5 + wind);
@@ -64,7 +66,7 @@ void fragment() {
 	c = mix(c, c * vec3(1.08, 1.02, 0.84), smoothstep(0.62, 0.9, leaf_speckle) * 0.12);
 	c = mix(c, autumn_col(col_autumn, g, tree_r), clamp(autumn * autumn_k * (0.8 + tree_r * 0.45), 0.0, 1.0));
 	c = mix(c, lin(col_light) * 1.08 + vec3(0.012, 0.02, 0.0), spring * 0.38 * autumn_k * (1.0 - g * 0.4));
-	c = mix(c, lin(col_bloom) * (0.8 + g * 0.25), bloom_k * blossom * step(0.45, fract(drop_h * 3.7)));
+	c = mix(c, lin(col_bloom) * (0.8 + g * 0.25), bloom_k * blossom * step(0.8, fract(drop_h * 3.7)));
 	c *= 1.0 - wet * 0.15;
 	c = mix(c, vec3(0.9, 0.93, 0.97), smoothstep(0.6, 0.85, wn.y + b.g * 0.2) * snow);
 	ALBEDO = cartoon(c);

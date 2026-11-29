@@ -28,6 +28,18 @@ var _bump_t := 0.0
 var _hint_pole := false
 var _spot := Vector3.INF      # найденное для спуска место (кэш action_label)
 var _spot_t := 0.0
+var moored := false           # привязан к колышку на берегу: течение не сносит, пока на плоту никого нет
+var _peg := Vector3.INF       # колышек на берегу (мир)
+var _boarding := false        # герой «шагает» на борт (hop_to), плот держится
+var _push_board := 0.0
+var _self_chk := false        # ok_at проверяет сам плот: его собственный корпус не препятствие
+var _rope := MeshInstance3D.new()
+var _peg_mi := MeshInstance3D.new()
+const MOOR_DIST := 4.0        # привязывается, если берег ближе (от середины плота; от борта ~3 м)
+const DRIFT_K := 0.3          # брошенный непривязанный плот дрейфует со скоростью течения x DRIFT_K
+const POLE_HOLD := 0.3        # шест упёрт в дно, ввода нет: течение действует на 30%
+const HAND_THRUST := 0.8      # тяга руками без шеста
+const POLE_THRUST := 2.1      # тяга шестом
 
 const FOAM_SHADER := """
 shader_type spatial;
@@ -80,9 +92,86 @@ func _corners(p: Vector2, yw: float) -> Array:
 	return [p, p + f * HALF.y + r * HALF.x, p + f * HALF.y - r * HALF.x, p - f * HALF.y + r * HALF.x, p - f * HALF.y - r * HALF.x]
 
 func ok_at(p: Vector2, yw: float) -> bool:
+	_self_chk = true
+	var ok := true
 	for c: Vector2 in _corners(p, yw):
 		if depth_at(c.x, c.y) < MIN_DEPTH or main.blocked(c.x, c.y, 0.25):
-			return false
+			ok = false
+			break
+	_self_chk = false
+	return ok
+
+## Твёрдое тело пустого плота (повёрнутый прямоугольник HALF): (dx, dz — куда выталкивать, глубина) для точки
+## с радиусом ходока rad; z = 0 — свободно. Пока герой на плоту, плот не препятствие.
+func pen(x: float, z: float, rad: float) -> Vector3:
+	if not has or boarded or _boarding or _self_chk:
+		return Vector3.ZERO
+	var dx := x - pos.x
+	var dz := z - pos.z
+	if absf(dx) > 3.0 or absf(dz) > 3.0:
+		return Vector3.ZERO
+	var f := Vector2(sin(yaw), cos(yaw))
+	var rt := Vector2(f.y, -f.x)
+	var u := dx * rt.x + dz * rt.y
+	var v := dx * f.x + dz * f.y
+	var qx := absf(u) - HALF.x
+	var qz := absf(v) - HALF.y
+	var ox := maxf(qx, 0.0)
+	var oz := maxf(qz, 0.0)
+	var dist := sqrt(ox * ox + oz * oz)
+	var out_l := Vector2.ZERO
+	if dist > 0.0:
+		out_l = Vector2(ox * signf(u), oz * signf(v)) / dist
+	else:
+		dist = maxf(qx, qz)
+		out_l = Vector2(signf(u) if u != 0.0 else 1.0, 0.0) if qx > qz else Vector2(0.0, signf(v) if v != 0.0 else 1.0)
+	if dist >= rad:
+		return Vector3.ZERO
+	var w := rt * out_l.x + f * out_l.y
+	return Vector3(w.x, w.y, rad - dist)
+
+## Расстояние от точки (в плоскости) до борта плота; < 0 — внутри.
+func edge_dist(x: float, z: float) -> float:
+	var dx := x - pos.x
+	var dz := z - pos.z
+	var f := Vector2(sin(yaw), cos(yaw))
+	var rt := Vector2(f.y, -f.x)
+	var qx := absf(dx * rt.x + dz * rt.y) - HALF.x
+	var qz := absf(dx * f.x + dz * f.y) - HALF.y
+	var ox := maxf(qx, 0.0)
+	var oz := maxf(qz, 0.0)
+	return sqrt(ox * ox + oz * oz) + minf(maxf(qx, qz), 0.0)
+
+## Ближайшая сухая точка берега от p в пределах maxd (Vector3.INF — нет).
+func shore_point(p: Vector2, maxd: float) -> Vector3:
+	var d := 0.5
+	while d <= maxd:
+		var best := Vector3.INF
+		var bs := 1e9
+		for k in 24:
+			var a := TAU * k / 24.0
+			var q := p + Vector2(cos(a), sin(a)) * d
+			var gh: float = main.ground_at(q.x, q.y)
+			if gh > main.water_level(q.x, q.y) + 0.1 and not main.blocked(q.x, q.y, 0.2):
+				var sc := absf(angle_difference(a, atan2(-cos(yaw), sin(yaw))))
+				if sc < bs:
+					bs = sc
+					best = Vector3(q.x, gh, q.y)
+		if best != Vector3.INF:
+			return best
+		d += 0.5
+	return Vector3.INF
+
+## Привязать к берегу, если он ближе MOOR_DIST. Возвращает true при успехе.
+func try_moor() -> bool:
+	var sp := shore_point(Vector2(pos.x, pos.z), MOOR_DIST)
+	if sp == Vector3.INF:
+		moored = false
+		_peg = Vector3.INF
+		return false
+	moored = true
+	_peg = sp
+	vel = Vector2.ZERO
 	return true
 
 func frozen() -> bool:
@@ -107,10 +196,12 @@ func _near_hero() -> bool:
 	if not has:
 		return false
 	var hp: Vector3 = main.hero.position
-	return Vector2(hp.x - pos.x, hp.z - pos.z).length() < 2.6
+	return edge_dist(hp.x, hp.z) < 1.8
 
 func action_label() -> String:
 	var hero = main.hero
+	if _boarding or hero.hopping():
+		return ""
 	if hero.state != "walk" and not hero.on_raft:
 		return ""
 	if hero.on_raft:
@@ -153,30 +244,46 @@ func launch() -> void:
 	pos = sp
 	yaw = main.hero.body.rotation.y
 	vel = Vector2.ZERO
+	_boarding = false
 	disp.visible = true
-	main._say("Плот на воде. Подойдите и нажмите «Взойти на плот»; править — шестом (жердь).")
+	var tied := try_moor()
+	main._say("Плот на воде" + (", привязан к колышку на берегу" if tied else "") + ". Подойдите и нажмите «Взойти на плот» (сам отвяжется); править — шестом (жердь).")
 	main.msg_t = 6.0
 	if main.sfx != null:
 		main.sfx.play_at("splash", sp, 0.0, 0.8)
 
+## Взойти: плавный шаг на настил (без телепорта); плот в это время держится на месте.
 func board() -> void:
 	var hero = main.hero
-	hero.on_raft = true
+	if _boarding or hero.on_raft:
+		return
+	_boarding = true
 	hero.crouch = false
-	hero.vel = Vector3.ZERO
-	boarded = true
-	hero.position = Vector3(pos.x, pos.y + 0.2, pos.z)
 	hero.swimb = 0.0
 	hero.depth = 0.0
-	hero.body.rotation.y = yaw
+	var was_moored := moored
+	moored = false
+	_peg = Vector3.INF
+	vel = Vector2.ZERO
+	var to := Vector3(pos.x, _deck_y(), pos.z)
+	var dv := Vector2(to.x - hero.position.x, to.z - hero.position.z)
+	hero.hop_to(to, clampf(dv.length() / 3.5, 0.3, 0.6), 0.3)
 	var has_pole := int(main.inv.get("bog_pole", 0)) > 0
-	if has_pole:
-		main._say("На плоту. Ведите джойстиком — шест упирается в дно (на глубине больше 2,5 м не достаёт).")
-	else:
-		main._say("На плоту без шеста: гребёте руками еле-еле. Нужна жердь (2 жерди + лыко).")
+	var tail := "На плоту. Ведите джойстиком — шест упирается в дно (на глубине больше 2,5 м не достаёт)." if has_pole else "На плоту без шеста: гребёте руками еле-еле. Нужна жердь (2 жерди + лыко)."
+	main._say(("Плот отвязан. " if was_moored else "") + tail)
 	main.msg_t = 6.0
 
-## Сойти: на ближайший берег (до 4,5 м), иначе — в воду рядом.
+func _finish_board() -> void:
+	var hero = main.hero
+	_boarding = false
+	hero.on_raft = true
+	boarded = true
+	hero.vel = Vector3.ZERO
+	hero.swimb = 0.0
+	hero.depth = 0.0
+	hero.position = Vector3(pos.x, _deck_y(), pos.z)
+
+## Сойти: плавно на ближайший берег (до 4,5 м), иначе — в воду рядом. У берега (ближе 3 м) плот привязывается сам.
 func dismount() -> void:
 	var hero = main.hero
 	var best := Vector3.INF
@@ -194,22 +301,31 @@ func dismount() -> void:
 					best = Vector3(q.x, gh, q.y)
 				break
 	var out := Vector3(pos.x, pos.y, pos.z)
+	var slipped := false
 	if best != Vector3.INF:
 		out = best
 	elif frozen():
 		var q2 := Vector2(pos.x, pos.z) + f * 2.0
 		out = Vector3(q2.x, main.water_level(q2.x, q2.y), q2.y)
 	else:
-		var q3 := Vector2(pos.x, pos.z) + f * 1.7
+		# в воду: за бортом, вне прямоугольника плота
+		var q3 := Vector2(pos.x, pos.z) + f * (HALF.y + 0.6)
 		out = Vector3(q3.x, main.water_level(q3.x, q3.y) - 1.0, q3.y)
-		main._say("Вы соскользнули в воду")
+		slipped = true
 	hero.on_raft = false
 	boarded = false
-	hero.position = out
 	hero.vel = Vector3.ZERO
 	hero.land_t = 0.3
-	if best != Vector3.INF:
-		main._say("Вы сошли на берег")
+	var dd := Vector2(out.x - hero.position.x, out.z - hero.position.z).length()
+	hero.hop_to(out, clampf(dd / 3.5, 0.35, 0.8), 0.3)
+	vel = Vector2.ZERO
+	var tied := try_moor()
+	if slipped:
+		main._say("Вы соскользнули в воду" + ("; плот привязан к берегу" if tied else ", плот медленно уносит"))
+	elif best != Vector3.INF:
+		main._say("Вы сошли на берег" + ("; плот привязан" if tied else ""))
+	else:
+		main._say("Вы сошли на лёд")
 
 # ---------- ход ----------
 
@@ -229,12 +345,14 @@ func hero_tick(delta: float) -> void:
 		var dd := Vector3(mv.x, 0.0, mv.y).normalized().rotated(Vector3.UP, hero.cam_yaw)
 		d = Vector2(dd.x, dd.z)
 		var tired: bool = float(main.stamina) < 0.05
-		thrust = (2.1 if pole_ok else 0.45) * mag * (1.0 - load * 0.3) * (0.35 if tired else 1.0) * (1.0 - ice_k * 0.8)
+		thrust = (POLE_THRUST if pole_ok else HAND_THRUST) * mag * (1.0 - load * 0.3) * (0.35 if tired else 1.0) * (1.0 - ice_k * 0.8)
 		var cost := (0.014 if pole_ok else 0.02) * mag
 		main.stamina = maxf(0.0, float(main.stamina) - cost * delta)
 		if not pole_ok and not _hint_pole and int(main.inv.get("bog_pole", 0)) <= 0:
 			_hint_pole = true
 			main._say("Без шеста плот почти не движется. Жердь: 2 жерди + лыко.")
+	elif pole_ok and not frozen():
+		fl *= POLE_HOLD   # шест упёрт в дно: плот стоит почти на месте, течение сносит лишь слегка
 	var vrel := vel - fl
 	vrel += d * thrust * delta
 	vrel *= exp(-1.0 * delta)
@@ -331,20 +449,35 @@ func _process(delta: float) -> void:
 	disp.visible = not far
 	if far:
 		return
-	if not boarded:
-		# брошенный плот дрейфует по течению, пока не упрётся
-		var fl := flow_at(pos.x, pos.z)
-		if frozen():
-			fl = Vector2.ZERO
-		vel = vel.lerp(fl, minf(1.0, delta * 0.8))
-		var p2 := Vector2(pos.x, pos.z) + vel * delta
-		if ok_at(p2, yaw):
-			pos.x = p2.x
-			pos.z = p2.y
-		else:
+	if _boarding:
+		# герой шагает на борт: плот держится, по окончании шага — герой на плоту
+		vel = Vector2.ZERO
+		pos.y = main.water_level(pos.x, pos.z)
+		if not main.hero.hopping():
+			_finish_board()
+	elif not boarded:
+		if moored:
+			# привязан к колышку: стоит на месте, течение не срывает
 			vel = Vector2.ZERO
+			if _peg == Vector3.INF:
+				_peg = shore_point(Vector2(pos.x, pos.z), MOOR_DIST * 1.5)
+				if _peg == Vector3.INF:
+					moored = false
+		else:
+			# брошенный далеко от берега плот дрейфует медленно (DRIFT_K от течения), пока не упрётся
+			var fl := flow_at(pos.x, pos.z) * DRIFT_K
+			if frozen():
+				fl = Vector2.ZERO
+			vel = vel.lerp(fl, minf(1.0, delta * 0.8))
+			var p2 := Vector2(pos.x, pos.z) + vel * delta
+			if ok_at(p2, yaw):
+				pos.x = p2.x
+				pos.z = p2.y
+			else:
+				vel = Vector2.ZERO
 		pos.y = main.water_level(pos.x, pos.z)
 		speed01 = clampf(vel.length() / MAX_SPEED, 0.0, 1.0)
+		_auto_board(delta)
 	var w = main.weather
 	var rough := 0.012 + (float(w.wind) * 0.01 if w != null else 0.0)
 	disp.position = Vector3(pos.x, pos.y + 0.02 + _bob() * 0.6 - (main.survival.load_k * 0.05 if boarded and main.survival != null else 0.0), pos.z)
@@ -359,6 +492,46 @@ func _process(delta: float) -> void:
 	_foam.global_position = Vector3(pos.x, pos.y + 0.04, pos.z)
 	_foam.global_rotation = Vector3(0.0, yaw, 0.0)
 	_foam.visible = not frozen()
+	_update_rope()
+
+## Шаг на борт без кнопки: герой упирается в плот и идёт на него — через 0,35 с взошёл.
+func _auto_board(delta: float) -> void:
+	var hero = main.hero
+	var hp: Vector3 = hero.position
+	var mv: Vector2 = hero.move_vec
+	if hero.state != "walk" or hero.on_raft or hero.hopping() or mv.length() < 0.5 or edge_dist(hp.x, hp.z) > 0.7:
+		_push_board = 0.0
+		return
+	var dd := Vector3(mv.x, 0.0, mv.y).normalized().rotated(Vector3.UP, hero.cam_yaw)
+	var to := Vector2(pos.x - hp.x, pos.z - hp.z).normalized()
+	if Vector2(dd.x, dd.z).dot(to) > 0.6:
+		_push_board += delta
+		if _push_board > 0.35:
+			_push_board = 0.0
+			board()
+	else:
+		_push_board = 0.0
+
+func _update_rope() -> void:
+	var show := has and moored and _peg != Vector3.INF and not boarded and disp.visible
+	_rope.visible = show
+	_peg_mi.visible = show
+	if not show:
+		return
+	_peg_mi.global_position = _peg + Vector3(0, 0.2, 0)
+	# верёвка — от ближнего борта плота к колышку
+	var f := Vector2(sin(yaw), cos(yaw))
+	var rt := Vector2(f.y, -f.x)
+	var a2 := Vector2(_peg.x - pos.x, _peg.z - pos.z)
+	var side := signf(a2.dot(rt)) if absf(a2.dot(rt)) > 0.01 else 1.0
+	var fw := clampf(a2.dot(f), -HALF.y, HALF.y)
+	var a := Vector3(pos.x, pos.y + 0.24, pos.z) + Vector3(rt.x, 0, rt.y) * side * HALF.x + Vector3(f.x, 0, f.y) * fw
+	var b := _peg + Vector3(0, 0.38, 0)
+	var dv := b - a
+	var ln := maxf(dv.length(), 0.05)
+	var y := dv / ln
+	var x := y.cross(Vector3(0, 0, 1) if absf(y.z) < 0.9 else Vector3(1, 0, 0)).normalized()
+	_rope.global_transform = Transform3D(Basis(x, y * ln, x.cross(y).normalized()), a)
 
 var _wood_mat: ShaderMaterial
 
@@ -453,6 +626,29 @@ func _build() -> void:
 	pc.position = Vector3(0.0, 0.2, 0.0)
 	_pole.add_child(pc)
 	_pole.rotation.x = -0.35
+	# швартов: колышек на берегу и верёвка к борту (видны только у привязанного пустого плота)
+	var rcm := CylinderMesh.new()
+	rcm.top_radius = 0.02
+	rcm.bottom_radius = 0.02
+	rcm.height = 1.0
+	rcm.radial_segments = 5
+	rcm.rings = 1
+	_rope.mesh = _cmesh(rcm, rope_c)
+	_rope.visible = false
+	_rope.top_level = true
+	_rope.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(_rope)
+	_rope.position = Vector3.ZERO
+	var pgm := CylinderMesh.new()
+	pgm.top_radius = 0.04
+	pgm.bottom_radius = 0.05
+	pgm.height = 0.5
+	pgm.radial_segments = 6
+	pgm.rings = 1
+	_peg_mi.mesh = _cmesh(pgm, Color(0.45, 0.33, 0.21))
+	_peg_mi.visible = false
+	_peg_mi.top_level = true
+	add_child(_peg_mi)
 	# пена по краю: у воды, не качается с плотом
 	var sh := Shader.new()
 	sh.code = FOAM_SHADER
@@ -468,7 +664,7 @@ func _build() -> void:
 # ---------- сохранение ----------
 
 func to_save() -> Dictionary:
-	return {"has": has, "x": pos.x, "y": pos.y, "z": pos.z, "yaw": yaw, "boarded": boarded}
+	return {"has": has, "x": pos.x, "y": pos.y, "z": pos.z, "yaw": yaw, "boarded": boarded, "moored": moored}
 
 func from_save(d: Dictionary) -> void:
 	has = bool(d.get("has", false))
@@ -476,6 +672,9 @@ func from_save(d: Dictionary) -> void:
 	yaw = float(d.get("yaw", 0.0))
 	vel = Vector2.ZERO
 	boarded = bool(d.get("boarded", false)) and has
+	moored = bool(d.get("moored", false)) and has and not boarded
+	_peg = Vector3.INF
+	_boarding = false
 	disp.visible = has
 	if main != null and main.hero != null:
 		main.hero.on_raft = boarded

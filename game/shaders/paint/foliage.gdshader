@@ -1,5 +1,7 @@
 shader_type spatial;
 render_mode cull_disabled;
+// фаза ветра копится на процессоре (интеграл скорости): иначе TIME*(ветер) скачет при каждом изменении ветра
+global uniform float wind_phase;
 #include "res://shaders/paint/paint.gdshaderinc"
 #include "res://shaders/fade.gdshaderinc"
 // Крона пятнами: цвет от тени к свету по высоте и нормали, мазки, лёгкое покачивание.
@@ -28,7 +30,7 @@ varying float tree_r;
 
 void vertex() {
 	vec3 w = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
-	float t = TIME * (0.8 + wind) + w.x * 0.15 + w.z * 0.12;
+	float t = wind_phase + w.x * 0.15 + w.z * 0.12;
 	float k = sway * (0.4 + wind) * max(VERTEX.y, 0.0) * 0.15;
 	VERTEX.x += sin(t) * k;
 	VERTEX.z += cos(t * 0.8) * k;
@@ -56,7 +58,8 @@ void fragment() {
 	c *= mix(0.88, 1.10, canopy_noise);
 	c = mix(c, autumn_col(col_autumn, g, tree_r), clamp(autumn * autumn_k * (0.8 + tree_r * 0.45), 0.0, 1.0) * COLOR.g);
 	c = mix(c, lin(col_light) * 1.08 + vec3(0.012, 0.02, 0.0), spring * 0.38 * autumn_k * (1.0 - g * 0.4));
-	c = mix(c, lin(col_bloom) * (0.75 + g * 0.3), bloom_k * blossom * smoothstep(0.35, 0.6, s + tree_r * 0.3));
+	// цветут лишь отдельные деревья и лишь небольшими пятнами (раньше половина кроны белела всю весну)
+	c = mix(c, lin(col_bloom) * (0.75 + g * 0.3), bloom_k * blossom * step(0.62, tree_r) * smoothstep(0.62, 0.85, s + tree_r * 0.3));
 	c *= 1.0 - wet * 0.15;
 	c = mix(c, vec3(0.9, 0.93, 0.97), smoothstep(0.42, 0.74, wn.y + s * 0.2) * snow);
 	ALBEDO = cartoon(c);

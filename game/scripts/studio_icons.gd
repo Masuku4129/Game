@@ -25,6 +25,8 @@ var ji := 0
 var wait := 0
 var cur: Node3D
 var dir := ""
+var thin_axis := -1     # --- icons: длинный предмет (копьё, лук): ось и крен кадра ---
+var tight := false
 
 func _ready() -> void:
 	dir = OS.get_environment("ICON_DIR")
@@ -186,6 +188,61 @@ func _aabb(n: Node) -> AABB:
 			out = out.merge(bb)
 	return out
 
+## Длинные тонкие вещи (копьё, лук, удочка): утолщаем поперёк оси, чтобы значок читался,
+## кадр кренится так, чтобы вещь шла по диагонали, затем обрезка по рамке (_fit_tight).
+const THIN := ["branch", "axe", "spear", "shovel", "bow", "arrow", "rifle", "handle", "ladle", "fishing_rod", "torch"]
+const TIGHT_ONLY := ["b_snare"]
+
+func _prepare_thin(id: String) -> void:
+	thin_axis = -1
+	tight = id in THIN or id in TIGHT_ONLY
+	if id not in THIN:
+		return
+	var bb := _aabb(cur)
+	var sz := bb.size
+	var ax := 0
+	if sz.y > sz[ax]:
+		ax = 1
+	if sz.z > sz[ax]:
+		ax = 2
+	thin_axis = ax
+	var k := 2.6
+	var sc := Vector3(k, k, k)
+	sc[ax] = 1.0
+	cur.scale = sc
+
+func _roll_diagonal(c: Vector3, bb: AABB) -> void:
+	var dirv := Vector3.ZERO
+	dirv[thin_axis] = 1.0
+	var half := bb.size[thin_axis] * 0.5
+	var best := 0.0
+	var best_err := 1e9
+	for roll: float in [0.0, 0.4, 0.8, 1.2, 1.6, 2.0, 2.4, 2.8, -0.4, -0.8, -1.2, -1.6, -2.0, -2.4, -2.8]:
+		cam.look_at(c, Vector3.UP)
+		cam.rotate_object_local(Vector3(0, 0, 1), roll)
+		var a := cam.unproject_position(c - dirv * half)
+		var b := cam.unproject_position(c + dirv * half)
+		var d := b - a
+		var ang := absf(atan2(d.y, d.x))    # хотим ±45° / ±135° — диагональ
+		var err := minf(absf(ang - PI * 0.25), absf(ang - PI * 0.75))
+		if err < best_err:
+			best_err = err
+			best = roll
+	cam.look_at(c, Vector3.UP)
+	cam.rotate_object_local(Vector3(0, 0, 1), best)
+
+## Обрезка по непрозрачной рамке и вписывание в квадрат с полями.
+func _fit_tight(img: Image) -> Image:
+	var r := img.get_used_rect()
+	if r.size.x < 2 or r.size.y < 2:
+		return img
+	var m := int(float(maxi(r.size.x, r.size.y)) * 0.05) + 1
+	var side := maxi(r.size.x, r.size.y) + m * 2
+	var out := Image.create(side, side, false, Image.FORMAT_RGBA8)
+	out.fill(Color(0, 0, 0, 0))
+	out.blit_rect(img.get_region(r), Rect2i(Vector2i.ZERO, r.size), Vector2i((side - r.size.x) / 2, (side - r.size.y) / 2))
+	return out
+
 func _process(_d: float) -> void:
 	if ji >= jobs.size():
 		print("icons done ", jobs.size())
@@ -197,6 +254,7 @@ func _process(_d: float) -> void:
 			cur.queue_free()
 		cur = (j[1] as Callable).call()
 		add_child(cur)
+		_prepare_thin(String(j[0]))
 		for p in cur.find_children("*", "GPUParticles3D", true, false):
 			(p as GPUParticles3D).visible = false
 		for l in cur.find_children("*", "OmniLight3D", true, false):
@@ -212,6 +270,8 @@ func _process(_d: float) -> void:
 		cam.near = maxf(0.01, d - r * 2.0)
 		cam.far = d + r * 3.0
 		cam.look_at(c, Vector3.UP)
+		if thin_axis >= 0:
+			_roll_diagonal(c, bb)
 		key.global_transform = Transform3D(Basis.looking_at(c - cam.position + Vector3(0.0, -0.35, 0.0), Vector3.UP), Vector3.ZERO)
 	wait += 1
 	if wait < 5:
@@ -221,6 +281,8 @@ func _process(_d: float) -> void:
 	var h := img.get_height()
 	var w := img.get_width()
 	var sq := img.get_region(Rect2i((w - h) / 2, 0, h, h))
+	if tight:
+		sq = _fit_tight(sq)
 	sq.resize(SIZE, SIZE, Image.INTERPOLATE_LANCZOS)
 	sq.save_png(dir + "/" + String(j[0]) + ".png")
 	ji += 1

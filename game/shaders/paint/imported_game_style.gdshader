@@ -1,5 +1,7 @@
 shader_type spatial;
 render_mode cull_disabled, diffuse_burley;
+// фаза ветра копится на процессоре (интеграл скорости): иначе TIME*(ветер) скачет при каждом изменении ветра
+global uniform float wind_phase;
 uniform sampler2D base_texture : source_color, filter_linear_mipmap, repeat_enable;
 uniform vec4 base_tint : source_color = vec4(1.0);
 uniform float has_texture = 0.0;
@@ -35,7 +37,7 @@ void vertex() {
 	world_normal = normalize((MODEL_MATRIX * vec4(NORMAL, 0.0)).xyz);
 	world_position = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
 	local_height = clamp(VERTEX.y / 12.0, 0.0, 1.0);
-	float phase = TIME * (0.65 + wind) + VERTEX.x * 0.7 + VERTEX.z * 0.43;
+	float phase = wind_phase + VERTEX.x * 0.7 + VERTEX.z * 0.43;
 	float sway = sin(phase) * sway_strength * wind * local_height * foliage;
 	VERTEX.x += sway;
 	VERTEX.z += cos(phase * 0.83) * sway * 0.62;

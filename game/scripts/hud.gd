@@ -6,9 +6,11 @@ extends Control
 ## рядом — «рука» (что в руке; нажать — убрать). Слева у джойстика — «Присесть».
 ## Кнопки показывают только hero.tools.place_of(id): рука / пояс / спина / короб.
 ## Свои действия другие команды добавляют через hero.tools / world_tools (use_label/use).
+## Показатели и состояния — кружки с заливкой (hud_rings.gd).
 
 const UI = preload("res://scripts/ui_palette.gd")
 const INV = preload("res://scripts/inventory.gd")
+const RINGS = preload("res://scripts/hud_rings.gd")
 const INK := UI.TEXT
 const PAPER := UI.PANEL
 
@@ -23,6 +25,8 @@ var use_btn: RoundBtn
 var throw_btn: RoundBtn
 var stick_btn: RoundBtn
 var belt_btns := {}
+var rings: Control      # кружки показателей и состояний (hud_rings.gd)
+var safe_test := Vector4(-1, -1, -1, -1)    # тесты: вырез экрана (лево, верх, право, низ)
 # --- combat: рука, присед ---
 var hand_btn: RoundBtn
 var crouch_btn: RoundBtn
@@ -105,6 +109,10 @@ func _anchor_br(c: Control, l: float, t: float, w: float, h: float) -> void:
 
 func _ready() -> void:
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
+	rings = RINGS.new()
+	rings.position = Vector2(18, 16)
+	rings.layout_changed.connect(queue_redraw)
+	add_child(rings)
 	bag_btn = BagButton.new()
 	_anchor_br(bag_btn, -236.0, -400.0, 150.0, 150.0)
 	add_child(bag_btn)
@@ -233,25 +241,52 @@ func _process(delta: float) -> void:
 		crouch_btn.queue_redraw()
 	# --- /combat ---
 
-## Значки состояний (промок, мёрзнете, кровотечение…): [[текст, цвет]] — рисуются под сообщением.
+## Значки состояний (промок, мёрзнете, кровотечение…): [[текст, цвет, id, значение 0..1 или -1]].
+## Рисуются мелкими кружками под основными (hud_rings.gd); id и значение необязательны.
 var chips: Array = []
+const CHIP_IDS := {"Творческий": "creative", "На плоту": "raft", "Промок": "wet", "Мёрзн": "cold", "Тепло": "warm", "В тепле": "warm",
+		"В укрытии": "shelter", "Жажда": "thirst", "Голод": "hunger", "Кровотеч": "bleed", "Перелом": "fracture", "Хромот": "limp",
+		"Тяжёл": "heavy", "Вязнете": "swamp", "Тонкий": "thin_ice"}
 func set_chips(c: Array) -> void:
-	if c.size() == chips.size():
-		var same := true
-		for i in c.size():
-			if c[i][0] != chips[i][0]:
-				same = false
-				break
-		if same:
-			return
 	chips = c
+	var st: Array = []
+	for ch: Array in c:
+		var id := String(ch[2]) if ch.size() > 2 else ""
+		if id == "":
+			for k: String in CHIP_IDS:
+				if String(ch[0]).begins_with(k):
+					id = CHIP_IDS[k]
+		# жажда и голод — уже основные кружки (мигают при критическом уровне)
+		if id in ["thirst", "hunger"]:
+			continue
+		st.append([ch[0], ch[1], id, float(ch[3]) if ch.size() > 3 else -1.0])
+	rings.set_states(st)
 	queue_redraw()
+
+## Вырез экрана: от безопасной зоны интерфейса (camp_ui.safe_rect) или заданный тестом.
+func insets() -> Vector4:
+	if safe_test.x >= 0.0:
+		return safe_test
+	if main != null and main.get("camp") != null and main.camp != null and main.camp.ui != null:
+		var sr: Rect2 = main.camp.ui.safe_rect()
+		return Vector4(sr.position.x, sr.position.y, size.x - sr.end.x, size.y - sr.end.y)
+	return Vector4.ZERO
+
+func place_rings() -> void:
+	var ins := insets()
+	var p := Vector2(maxf(18.0, ins.x), maxf(16.0, ins.y))
+	if rings.position != p:
+		rings.position = p
+		queue_redraw()
 
 func set_state(v: Array, text: String, inf: String) -> void:
 	vals = v
+	place_rings()
+	rings.set_values(v)
+	if text != clock or inf != info:
+		queue_redraw()
 	clock = text
 	info = inf
-	queue_redraw()
 
 ## Берестяная табличка: светлая подложка, неровная тёмная рамка.
 func _plate(r: Rect2) -> void:
@@ -262,45 +297,19 @@ func _plate(r: Rect2) -> void:
 
 func _draw() -> void:
 	var f := ThemeDB.fallback_font
-	var pr := Rect2(18, 16, 330, 30.0 + vals.size() * 34.0)
-	_plate(pr)
-	for i in vals.size():
-		var y := pr.position.y + 22.0 + i * 34.0
-		draw_string(f, Vector2(32, y + 7), names[i], HORIZONTAL_ALIGNMENT_LEFT, 120, 20, INK)
-		var br := Rect2(150, y - 6, 180, 14)
-		draw_rect(br, UI.BAR_BG)
-		var v := clampf(vals[i], 0.0, 1.0)
-		var c: Color = cols[i]
-		if v < 0.25:
-			c = c.lerp(UI.DANGER, 0.5 + 0.5 * sin(Time.get_ticks_msec() * 0.008))
-		draw_rect(Rect2(br.position, Vector2(br.size.x * v, br.size.y)), c)
-		draw_rect(br, UI.BORDER, false, 1.5)
+	var ins := insets()
+	var pr := Rect2(rings.position, rings.size)
 	var info_h := 40.0
 	if info != "":
 		# длинная подсказка переносится на вторую строку, а не обрезается
 		var tsz := f.get_multiline_string_size(info, HORIZONTAL_ALIGNMENT_LEFT, 860, 22)
 		var w := minf(tsz.x + 36.0, 900.0)
 		info_h = maxf(40.0, tsz.y + 16.0)
-		var ir := Rect2(18, pr.end.y + 10, w, info_h)
+		var ir := Rect2(pr.position.x, pr.end.y + 8, w, info_h)
 		_plate(ir)
-		draw_multiline_string(f, Vector2(36, ir.position.y + 28), info, HORIZONTAL_ALIGNMENT_LEFT, 860, 22, -1, INK)
-	if not chips.is_empty():
-		var cy := pr.end.y + (info_h + 18.0 if info != "" else 10.0)
-		var cx := 18.0
-		for ch: Array in chips:
-			var tw := f.get_string_size(String(ch[0]), HORIZONTAL_ALIGNMENT_LEFT, -1, 19).x + 26.0
-			if cx + tw > size.x * 0.62:
-				cx = 18.0
-				cy += 34.0
-			var rr := Rect2(cx, cy, tw, 30)
-			draw_rect(Rect2(rr.position + Vector2(2, 3), rr.size), Color(0, 0, 0, 0.25))
-			draw_rect(rr, UI.PANEL)
-			draw_rect(Rect2(rr.position, Vector2(7, rr.size.y)), ch[1])
-			draw_rect(rr, UI.BORDER, false, 1.5)
-			draw_string(f, Vector2(cx + 15, cy + 22), String(ch[0]), HORIZONTAL_ALIGNMENT_LEFT, -1, 19, INK)
-			cx += tw + 8.0
+		draw_multiline_string(f, Vector2(ir.position.x + 18, ir.position.y + 28), info, HORIZONTAL_ALIGNMENT_LEFT, 860, 22, -1, INK)
 	if clock != "":
 		var cw := f.get_string_size(clock, HORIZONTAL_ALIGNMENT_LEFT, -1, 24).x + 40.0
-		var cr := Rect2(size.x - cw - 20.0, 16, cw, 44)
+		var cr := Rect2(size.x - cw - maxf(20.0, ins.z), maxf(16.0, ins.y), cw, 44)
 		_plate(cr)
 		draw_string(f, Vector2(cr.position.x + 20, cr.position.y + 31), clock, HORIZONTAL_ALIGNMENT_LEFT, -1, 24, INK)

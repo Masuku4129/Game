@@ -319,7 +319,25 @@ func _spawn_log(c: Vector3, axis: Vector3, L: float, r: float, bark: Color) -> v
 	mi.mesh = TM.log_mesh(snappedf(L, 0.05), snappedf(r, 0.01), bark, rng.randi_range(1, 4))
 	add_child(mi)
 	mi.global_transform = xf
-	items.append({"id": "log", "node": mi, "pos": xf.origin, "r": r, "bark": bark})
+	var itm := {"id": "log", "node": mi, "pos": xf.origin, "r": r, "bark": bark}
+	_log_solid(itm, xf, L)
+	items.append(itm)
+
+## Бревно на земле — твёрдое тело (капсула вдоль оси): низкое (<0,38 м) переступают, выше — перелезают.
+func _log_solid(it: Dictionary, xf: Transform3D, L: float) -> void:
+	var ax := xf.basis.y.normalized()
+	var r: float = float(it["r"])
+	var sd := [1, xf.origin - ax * (L * 0.5 - r * 0.3), xf.origin + ax * (L * 0.5 - r * 0.3), r * 0.95, 0.0]
+	it["solid"] = sd
+	main._add_solid(sd)
+
+func _log_unsolid(it: Dictionary) -> void:
+	var sd: Variant = it.get("solid", null)
+	if sd == null:
+		return
+	for arr: Array in main.solids.values():
+		arr.erase(sd)
+	it.erase("solid")
 
 ## Положить бревно с плеча на землю.
 func drop_log(p: Vector3, yaw: float) -> void:
@@ -354,6 +372,7 @@ func split_log(node: Node3D, hits: int) -> bool:
 	_chips(node.global_position + Vector3(0, 0.15, 0), main.hero.position + Vector3(0, 1, 0))
 	_snd("chop", node.global_position, 0.0, 1.12)
 	if hits >= 3:
+		_log_unsolid(it)
 		items.erase(it)
 		node.queue_free()
 		_give("firewood", 4)
@@ -382,6 +401,7 @@ func nearest_item(p: Vector3, r: float) -> Dictionary:
 func take_item(it: Dictionary) -> bool:
 	if not items.has(it):
 		return false
+	_log_unsolid(it)
 	items.erase(it)
 	(it["node"] as Node3D).queue_free()
 	return true
@@ -1603,7 +1623,9 @@ func from_save(d: Dictionary) -> void:
 			mi.mesh = TM.log_mesh(1.25, snappedf(float(e2.get("r", 0.13)), 0.01), bark, rng.randi_range(1, 4))
 			add_child(mi)
 			mi.global_transform = xf
-			items.append({"id": "log", "node": mi, "pos": xf.origin, "r": float(e2.get("r", 0.13)), "bark": bark})
+			var itm2 := {"id": "log", "node": mi, "pos": xf.origin, "r": float(e2.get("r", 0.13)), "bark": bark}
+			_log_solid(itm2, xf, 1.25)
+			items.append(itm2)
 		else:
 			_spawn_log(SV.dec(e2["c"]), SV.dec(e2["ax"]), SEG, float(e2["r"]), SV.dec(e2["bark"]))
 	for e3: Dictionary in d.get("items", []):

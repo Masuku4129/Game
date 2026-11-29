@@ -76,6 +76,8 @@ var far := false
 var group := -1
 var world_id := ""
 var _acc := randf() * 0.05  # perf: сдвиг шага между зверями
+var _tick_dt := 0.0         # реальное время с прошлого тика
+var _t_seen := -1.0         # время менеджера при последней обработке (для точного накопления)
 var _sim_tick_interval := 0.08
 var trk := 0.0       # путь с последнего следа
 var trk_side := 1.0
@@ -698,8 +700,10 @@ func _drop_fish() -> void:
 
 ## Кадр: движение, высота, поворот, анимация.
 ## Симуляция идёт редкими тиками (20 Гц вблизи, 8 Гц на средней дистанции), а рисуется каждый кадр:
-## после тика модель смещена в старую точку и за время до следующего тика плавно доезжает до новой
-## (позиция, поворот, высота). Логика и столкновения по-прежнему видят настоящую позицию узла.
+## каждый тик кладёт в короткий буфер снимок (позиция, курс, время), а модель рисуется по этому
+## буферу с небольшой задержкой (интерполяция снимков): скорость кадра = скорость зверя, независимо от
+## частоты кадров (30/60/120), дрожания delta и неровных интервалов тиков. Логика и столкновения
+## по-прежнему видят настоящую позицию узла; анимация лап ведётся менеджером каждый кадр (ext_anim).
 func tick(delta: float) -> void:
 	var p0 := position
 	var r0 := heading   # не rotation.y: при курсе больше 90° Эйлер возвращает «перевёрнутые» углы
@@ -707,46 +711,120 @@ func tick(delta: float) -> void:
 	if dead or far or not visible or not parts.has("model"):
 		_pv_clear()
 		return
-	_pv_set(p0, r0, delta)
+	_pv_push(delta, p0, r0)
 
-var _pv_off := Vector3.ZERO
-var _pv_yaw := 0.0
-var _pv_t := 0.0
-var _pv_dur := 0.0
+const PV_BUF := 5
+var _pv_dur := 0.0          # > 0 — зверь рисуется по снимкам (модель смещена от узла)
+var _pv_t: Array = []       # времена снимков (часы _vclock)
+var _pv_p: Array = []       # позиции
+var _pv_y: Array = []       # курсы (непрерывные, без скачков через ±PI)
+var _vclock := 0.0
+var _frame_ema := 0.0167
+var _sim_hint := 0.05       # ожидаемый интервал тиков чуть вперёд (у границы зон)
+var _pv_int := 0.05         # пик недавних интервалов тиков
+var _pv_delay := 0.0        # задержка отрисовки, плавно подстраивается под интервал
+var ext_anim := false       # анимацию ведёт менеджер каждый кадр, а не тик симуляции
+var _anim_acc := 0.0
+var _anim_iv := 0.0
 
 func _pv_clear() -> void:
 	if _pv_dur <= 0.0:
 		return
 	_pv_dur = 0.0
+	_pv_t.clear()
+	_pv_p.clear()
+	_pv_y.clear()
 	var m = parts.get("model")
 	if m != null:
 		m.position = Vector3.ZERO
 		m.rotation.y = 0.0
 
-func _pv_set(p0: Vector3, r0: float, dt: float) -> void:
-	var m: Node3D = parts["model"]
-	var vis_old: Vector3 = p0 + Basis(Vector3.UP, r0) * m.position
-	var off_w: Vector3 = vis_old - position
-	var yaw_old: float = r0 + m.rotation.y
-	if off_w.length() > 2.5 or p0 == Vector3.ZERO:
-		off_w = Vector3.ZERO
-		yaw_old = heading
-	_pv_off = Basis(Vector3.UP, heading).inverse() * off_w
-	_pv_yaw = wrapf(yaw_old - heading, -PI, PI)
-	_pv_t = 0.0
-	_pv_dur = maxf(dt, 0.016) * 1.2
-	m.position = _pv_off
-	m.rotation.y = _pv_yaw
+func _pv_push(delta: float, p0: Vector3, r0: float) -> void:
+	var n := _pv_t.size()
+	if n > 0:
+		var last: Vector3 = _pv_p[n - 1]
+		if (position - last).length() > 3.0 + speed * delta * 3.0:
+			n = 0   # телепорт/респавн: без интерполяции через всю карту
+			_pv_t.clear()
+			_pv_p.clear()
+			_pv_y.clear()
+	var yaw: float = heading
+	if n > 0:
+		var prev_y: float = _pv_y[n - 1]
+		yaw = prev_y + wrapf(heading - prev_y, -PI, PI)
+		var iv: float = _vclock - float(_pv_t[n - 1])
+		if iv < 0.004:
+			# второй тик в том же кадре: заменяем последний снимок
+			_pv_p[n - 1] = position
+			_pv_y[n - 1] = yaw
+			return
+		_pv_int = maxf(iv, lerpf(_pv_int, iv, 0.15))
+	else:
+		_pv_int = maxf(delta, 0.016)
+		_pv_delay = maxf(minf(_sim_tick_interval, 0.2) + 2.2 * _frame_ema, _pv_int * 1.05) + 0.004
+		_pv_t.append(_vclock - _pv_int)   # опорный снимок: положение до этого тика
+		_pv_p.append(p0 if p0 != Vector3.ZERO and (position - p0).length() < 3.0 else position)
+		_pv_y.append(heading + wrapf(r0 - heading, -PI, PI))
+	_pv_t.append(_vclock)
+	_pv_p.append(position)
+	_pv_y.append(yaw)
+	if _pv_t.size() > PV_BUF:
+		_pv_t.pop_front()
+		_pv_p.pop_front()
+		_pv_y.pop_front()
+	_pv_dur = 1.0
+	_pv_apply()
 
-## Вызывается каждый кадр менеджером для зверей с недоигранным смещением.
-func pv_step(delta: float) -> void:
-	_pv_t += delta
-	var k := clampf(1.0 - _pv_t / _pv_dur, 0.0, 1.0)
+## Положение модели по буферу снимков на момент _vclock - задержка.
+func _pv_apply() -> void:
+	var n := _pv_t.size()
+	if n == 0:
+		return
+	var tv := _vclock - _pv_delay
+	var p: Vector3
+	var y: float
+	if n == 1 or tv >= float(_pv_t[n - 1]):
+		p = _pv_p[n - 1]
+		y = _pv_y[n - 1]
+		if n > 1 and tv > float(_pv_t[n - 1]):
+			# тик запаздывает: короткая экстраполяция по последней скорости, затем стоп
+			var t1: float = _pv_t[n - 1]
+			var t0: float = _pv_t[n - 2]
+			var k := minf((tv - t1) / maxf(t1 - t0, 0.004), 0.5)
+			p += ((_pv_p[n - 1] as Vector3) - (_pv_p[n - 2] as Vector3)) * k
+			y += (float(_pv_y[n - 1]) - float(_pv_y[n - 2])) * k
+	else:
+		var i := n - 2
+		while i > 0 and float(_pv_t[i]) > tv:
+			i -= 1
+		var t0: float = _pv_t[i]
+		var t1: float = _pv_t[i + 1]
+		var k := clampf((tv - t0) / maxf(t1 - t0, 0.001), 0.0, 1.0)
+		p = (_pv_p[i] as Vector3).lerp(_pv_p[i + 1], k)
+		y = lerpf(float(_pv_y[i]), float(_pv_y[i + 1]), k)
 	var m: Node3D = parts["model"]
-	m.position = _pv_off * k
-	m.rotation.y = _pv_yaw * k
-	if k <= 0.0:
-		_pv_dur = 0.0
+	m.position = Basis(Vector3.UP, heading).inverse() * (p - position)
+	m.rotation.y = wrapf(y - heading, -PI, PI)
+
+## Вызывается каждый кадр менеджером для зверей, рисуемых по снимкам.
+func pv_step(delta: float) -> void:
+	_vclock += delta
+	if _pv_dur <= 0.0:
+		return
+	# задержка плавно подстраивается под интервал тиков: растёт до 35 %/с (иначе не хватит буфера), падает до 8 %/с
+	_frame_ema = lerpf(_frame_ema, minf(delta, 0.1), 0.05)
+	# цель: интервал тиков + два кадра (срезы менеджера чередуются) + запас; пик недавних интервалов — страховка
+	var want := maxf(minf(maxf(_sim_tick_interval, _sim_hint), 0.2) + 2.2 * _frame_ema, _pv_int * 1.05) + 0.004
+	_pv_delay += clampf(want - _pv_delay, -0.08 * delta, 0.35 * delta)
+	_pv_apply()
+
+## Покадровая анимация (лапы, корпус, голова) — вызывает менеджер, пока зверь виден.
+func frame_animate(delta: float) -> void:
+	_anim_acc += delta
+	if _anim_acc >= _anim_iv:
+		var d := _anim_acc
+		_anim_acc = 0.0
+		_animate(d)
 
 func _tick_sim(delta: float) -> void:
 	if dead:
@@ -1159,7 +1237,7 @@ func _tick_sim(delta: float) -> void:
 		position.y += main.feet.animal_step(self, speed * delta)
 	rotation.y = heading
 	# perf: невидимых не анимируем
-	if not far and visible:
+	if not far and visible and not ext_anim:
 		_animate(delta)
 
 var swim_k := 0.0

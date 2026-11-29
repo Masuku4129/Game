@@ -50,7 +50,7 @@ jobs:
           cd game
           set +e
           failures=0
-          for test in animal_animation_speed_test.gd animal_collision_test.gd animal_model_visual_test.gd animal_scheduler_test.gd animal_smooth_test.gd light_test.gd water_coverage_test.gd ui_build_test.gd survival_test.gd inventory_test.gd buildings_test.gd save_migrate_test.gd map_fog_test.gd save_roundtrip_test.gd animal_hitzone_test.gd animal_quat_sync_test.gd animal_foot_slip_test.gd environment_glb_test.gd model_geometry_test.gd rock_collision_test.gd ui_debug_overlay_test.gd wetland_biome_test.gd; do
+          for test in animal_animation_speed_test.gd animal_collision_test.gd animal_model_visual_test.gd animal_scheduler_test.gd animal_smooth_test.gd light_test.gd water_coverage_test.gd ui_build_test.gd survival_test.gd inventory_test.gd buildings_test.gd save_migrate_test.gd map_fog_test.gd save_roundtrip_test.gd animal_hitzone_test.gd animal_quat_sync_test.gd animal_foot_slip_test.gd animal_frame_jitter_test.gd log_collision_test.gd raft_moor_test.gd icons_test.gd ui_hud_test.gd environment_glb_test.gd model_geometry_test.gd rock_collision_test.gd ui_debug_overlay_test.gd wetland_biome_test.gd; do
             case "$test" in
               animal_animation_speed_test.gd) title="Анимации животных имеют правильную скорость" ;;
               animal_collision_test.gd) title="Животные корректно сталкиваются с окружением" ;;
@@ -69,6 +69,11 @@ jobs:
               animal_hitzone_test.gd) title="Зоны попадания по зверям" ;;
               animal_quat_sync_test.gd) title="Темп клипов зверей совпадает со скоростью" ;;
               animal_foot_slip_test.gd) title="Лапы зверей не скользят" ;;
+              animal_frame_jitter_test.gd) title="Звери двигаются плавно на 30-120 кадр/с" ;;
+              log_collision_test.gd) title="Бревна твёрдые, низкие переступаются" ;;
+              raft_moor_test.gd) title="Плот швартуется и твёрдый" ;;
+              icons_test.gd) title="У всех предметов есть иконки" ;;
+              ui_hud_test.gd) title="Кружки состояний помещаются на экране" ;;
               environment_glb_test.gd) title="Модели окружения загружаются" ;;
               model_geometry_test.gd) title="Геометрия моделей корректна" ;;
               rock_collision_test.gd) title="Коллизии камней работают" ;;

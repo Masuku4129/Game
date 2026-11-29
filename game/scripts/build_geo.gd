@@ -868,8 +868,7 @@ func cabin(crowns: int, roof: float, gh: Array) -> Node3D:
 	for i in pads.size():
 		var p: Vector2 = pads[i]
 		var g: float = gh[mini(i, gh.size() - 1)] if gh.size() > 0 else 0.0
-		var hh := maxf(Y0 - g + 0.05, 0.15)
-		stone(Vector3(p.x, g - 0.1, p.y), Vector3(0.4, hh * 0.62, 0.36), rng.randf() * TAU, 0.4)
+		_footing(Vector3(p.x, g, p.y), 0.4, 0.36, 0.6)
 	emit(root, "pads")
 	var built := mini(crowns, NC)
 	# два прохода: всё, кроме верха передней стены, и верх передней стены (прячется в интерьере)
@@ -908,7 +907,8 @@ func cabin(crowns: int, roof: float, gh: Array) -> Node3D:
 	if built > 0:
 		_floor()
 		# крыльцо: бревно-ступень и площадка из доски
-		logp(Vector3(-0.55, 0.16, hz + 0.45), Vector3(0.55, 0.16, hz + 0.45), 0.15, 0.15, C_LOG)
+		var sty := clampf(_gnd(gh, 0.0, hz + 0.45) + 0.16, -0.6, 0.3)    # ступень лежит на земле, а не висит на склоне
+		logp(Vector3(-0.55, sty, hz + 0.45), Vector3(0.55, sty, hz + 0.45), 0.15, 0.15, C_LOG)
 		box("wood", Transform3D(Basis(), Vector3(0, floor_y() - 0.07, hz + 0.22)), Vector3(1.1, 0.06, 0.45), C_PLANK)
 		emit(root, "floor")
 	if built >= NC and roof > 0.0:
@@ -976,6 +976,25 @@ func _glow_quad(parent: Node3D, nm: String, a: Vector3, b: Vector3, c: Vector3, 
 	parent.add_child(mi)
 	return mi
 
+## Высота земли под точкой (x, z) в осях избы: билинейно по четырём углам (gh[0..3]:
+## (-hx,-hz), (hx,-hz), (-hx,hz), (hx,hz)); за пределами — продолжение склона.
+func _gnd(gh: Array, x: float, z: float) -> float:
+	if gh.size() < 4:
+		return 0.0
+	var u := x / CW + 0.5
+	var v := z / CD + 0.5
+	var g := float(gh[0]) * (1.0 - u) * (1.0 - v) + float(gh[1]) * u * (1.0 - v) + float(gh[2]) * (1.0 - u) * v + float(gh[3]) * u * v
+	return clampf(g, -1.6, 1.0)
+
+const FOOT_DIG := 0.65    # на сколько цоколь уходит под землю (не парит на склоне)
+
+## Камень цоколя: низ на FOOT_DIG ниже земли g, верх чуть выше низа венца (Y0), под бревном.
+func _footing(c: Vector3, sx: float, sz: float, shade: float) -> void:
+	var top := Y0 + 0.32    # ссечки камня срезают верх: берём с запасом, края не рваные
+	var h := maxf(top - (c.y - FOOT_DIG), 0.3)       # полная высота камня
+	var sy := h / 1.44                               # у камня: низ ≈ c.y - 0.09·sy, верх ≈ c.y + 1.35·sy
+	stone(Vector3(c.x, c.y - FOOT_DIG + 0.09 * sy, c.z), Vector3(sx, sy, sz), rng.randf() * TAU, shade)
+
 func _cabin_extras(root: Node3D, built: int, roof: float, gh: Array) -> void:
 	var hx := CW * 0.5
 	var hz := CD * 0.5
@@ -985,15 +1004,11 @@ func _cabin_extras(root: Node3D, built: int, roof: float, gh: Array) -> void:
 		for i in 4:
 			var a: Vector2 = corners[i]
 			var b: Vector2 = corners[(i + 1) % 4]
-			var ga: float = gh[i] if i < gh.size() else 0.0
-			var gb: float = gh[(i + 1) % 4] if (i + 1) % 4 < gh.size() else 0.0
-			var n := int(a.distance_to(b) / 0.46)
-			for j in range(1, n):
+			var n := int(a.distance_to(b) / 0.2)
+			for j in range(0, n + 1):
 				var t := float(j) / n
 				var p := a.lerp(b, t)
-				var g := lerpf(ga, gb, t)
-				var hh := maxf(Y0 - g + 0.05, 0.15)
-				stone(Vector3(p.x, g - 0.12, p.y), Vector3(0.34 + rng.randf() * 0.1, hh * 0.58, 0.3 + rng.randf() * 0.08), rng.randf() * TAU, 0.3 + rng.randf() * 0.3)
+				_footing(Vector3(p.x, _gnd(gh, p.x, p.y), p.y), 0.34 + rng.randf() * 0.06, 0.3 + rng.randf() * 0.06, 0.5 + rng.randf() * 0.3)
 		emit(root, "plinth")
 	if built < NC or roof < 1.0:
 		return
@@ -1002,7 +1017,7 @@ func _cabin_extras(root: Node3D, built: int, roof: float, gh: Array) -> void:
 	# навес над крыльцом: две стойки, скат из плашек, раскосы; прячется в разрезе (cut)
 	var pz := hz + 1.3
 	for sx: float in [-1.0, 1.0]:
-		logp(Vector3(sx * 1.0, 0.0, pz), Vector3(sx * 1.0, 2.3, pz), 0.07, 0.065, C_LOG * 0.95, "wood", true, 8)
+		logp(Vector3(sx * 1.0, _gnd(gh, sx * 1.0, pz) - 0.35, pz), Vector3(sx * 1.0, 2.3, pz), 0.07, 0.065, C_LOG * 0.95, "wood", true, 8)
 		plank("wood", Vector3(sx * 1.0, 1.95, pz), Vector3(sx * 0.65, 2.3, hz + 0.45), Vector3(1, 0, 0), 0.07, 0.07, C_PLANK * 0.8)
 	logp(Vector3(-1.15, 2.32, pz), Vector3(1.15, 2.32, pz), 0.08, 0.08, C_LOG, "wood", true, 8)
 	for k in 7:
@@ -1013,7 +1028,8 @@ func _cabin_extras(root: Node3D, built: int, roof: float, gh: Array) -> void:
 	# скамья у стены справа от двери и колода-подставка слева
 	box("wood", Transform3D(Basis(), Vector3(1.55, 0.44, hz + 0.32)), Vector3(1.0, 0.05, 0.3), C_PLANK * 0.9)
 	for sx2: float in [1.15, 1.95]:
-		box("wood", Transform3D(Basis(), Vector3(sx2, 0.21, hz + 0.32)), Vector3(0.06, 0.42, 0.26), C_PLANK * 0.75)
+		var gl := minf(_gnd(gh, sx2, hz + 0.32), 0.0) - 0.05    # ножки скамьи уходят до земли
+		box("wood", Transform3D(Basis(), Vector3(sx2, (0.42 + gl) * 0.5, hz + 0.32)), Vector3(0.06, 0.42 - gl, 0.26), C_PLANK * 0.75)
 	emit(root, "porch").set_meta("cut", true)
 	# фонарь у двери (кованый, со стеклом): светится ночью
 	var lp := Vector3(0.62, 2.0, pz)
@@ -1059,13 +1075,13 @@ func _cabin_extras(root: Node3D, built: int, roof: float, gh: Array) -> void:
 		var cnt := 13 - int(row / 2)
 		for col in cnt:
 			var z := -0.3 + col * 0.17 + rng.randf_range(-0.01, 0.01)
-			var y := 0.1 + row * 0.115 + rng.randf_range(-0.01, 0.01)
+			var y := 0.1 + row * 0.115 + rng.randf_range(-0.01, 0.01) + _gnd(gh, wx, z)
 			logp(Vector3(wx - 0.27, y, z), Vector3(wx + 0.27, y, z), 0.062, 0.062, C_LOG * rng.randf_range(0.75, 1.1), "wood", true, 7, 0.1)
 	# навес над дровами: две жерди и тёс
-	box("wood_f", Transform3D(Basis(Vector3.FORWARD, 0.15), Vector3(wx - 0.05, 1.2, 0.8)), Vector3(0.9, 0.04, 2.5), C_ROOF * 0.85)
+	box("wood_f", Transform3D(Basis(Vector3.FORWARD, 0.15), Vector3(wx - 0.05, 1.2 + _gnd(gh, wx, 0.8), 0.8)), Vector3(0.9, 0.04, 2.5), C_ROOF * 0.85)
 	emit(root, "woodpile")
 	# бочка у крыльца
-	var bp := Vector3(1.75, 0.0, hz + 0.95)
+	var bp := Vector3(1.75, _gnd(gh, 1.75, hz + 0.95), hz + 0.95)
 	lathe("paint", bp, [Vector2(0.22, 0.0), Vector2(0.27, 0.2), Vector2(0.29, 0.45), Vector2(0.27, 0.7), Vector2(0.22, 0.9), Vector2(0.0, 0.9)], Color(0.4, 0.28, 0.17), 12)
 	for hy: float in [0.12, 0.45, 0.78]:
 		lathe("paint", bp, [Vector2(0.27 + hy * 0.0, hy - 0.02), Vector2(0.3, hy), Vector2(0.27, hy + 0.02)], C_IRON, 12)

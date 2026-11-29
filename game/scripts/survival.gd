@@ -170,35 +170,35 @@ func _chips() -> void:
 	var hero = m.hero
 	var bw := body_wet()
 	if m.creative_mode:
-		c.append(["Творческий режим", Color(0.55, 0.45, 0.75)])
+		c.append(["Творческий режим", Color(0.55, 0.45, 0.75), "creative", -1.0])
 	if hero.on_raft:
-		c.append(["На плоту", Color(0.35, 0.55, 0.7)])
+		c.append(["На плоту", Color(0.35, 0.55, 0.7), "raft", -1.0])
 	if bw > 0.7:
-		c.append(["Промок насквозь", Color(0.3, 0.5, 0.75)])
+		c.append(["Промок насквозь", Color(0.3, 0.5, 0.75), "wet", bw])
 	elif bw > 0.3:
-		c.append(["Промокли", Color(0.38, 0.55, 0.72)])
+		c.append(["Промокли", Color(0.38, 0.55, 0.72), "wet", bw])
 	if m.warmth < 0.25:
-		c.append(["Мёрзнете", Color(0.35, 0.55, 0.85)])
+		c.append(["Мёрзнете", Color(0.35, 0.55, 0.85), "cold", clampf(1.0 - m.warmth / 0.25, 0.0, 1.0)])
 	elif fire > 0.1:
-		c.append(["Тепло у огня" if not sheltered else "В тепле", Color(0.8, 0.45, 0.22)])
+		c.append(["Тепло у огня" if not sheltered else "В тепле", Color(0.8, 0.45, 0.22), "warm", -1.0])
 	elif sheltered:
-		c.append(["В укрытии", Color(0.5, 0.58, 0.38)])
+		c.append(["В укрытии", Color(0.5, 0.58, 0.38), "shelter", -1.0])
 	if m.thirst < 0.25:
-		c.append(["Жажда", Color(0.33, 0.52, 0.72)])
+		c.append(["Жажда", Color(0.33, 0.52, 0.72), "thirst", -1.0])
 	if m.hunger < 0.25:
-		c.append(["Голод", Color(0.74, 0.6, 0.27)])
+		c.append(["Голод", Color(0.74, 0.6, 0.27), "hunger", -1.0])
 	if m.bleed > 0.02:
-		c.append(["Кровотечение", Color(0.75, 0.2, 0.18)])
+		c.append(["Кровотечение", Color(0.75, 0.2, 0.18), "bleed", clampf(m.bleed * 4.0, 0.0, 1.0)])
 	if m.injuries.has("перелом ноги"):
-		c.append(["Перелом ноги", Color(0.7, 0.25, 0.2)])
+		c.append(["Перелом ноги", Color(0.7, 0.25, 0.2), "fracture", -1.0])
 	elif m.injuries.has("рана: нога"):
-		c.append(["Хромота", Color(0.7, 0.4, 0.25)])
+		c.append(["Хромота", Color(0.7, 0.4, 0.25), "limp", -1.0])
 	if load_k > 0.8:
-		c.append(["Тяжёлая ноша", Color(0.6, 0.5, 0.35)])
+		c.append(["Тяжёлая ноша", Color(0.6, 0.5, 0.35), "heavy", clampf(load_k, 0.0, 1.0)])
 	if hero.swamp_sink > 0.3:
-		c.append(["Вязнете в топи", Color(0.35, 0.42, 0.2)])
+		c.append(["Вязнете в топи", Color(0.35, 0.42, 0.2), "swamp", clampf(hero.swamp_sink, 0.0, 1.0)])
 	if hero.on_thin_ice:
-		c.append(["Тонкий лёд", Color(0.5, 0.7, 0.85)])
+		c.append(["Тонкий лёд", Color(0.5, 0.7, 0.85), "thin_ice", -1.0])
 	chips = c
 	if m.hud != null and m.hud.has_method("set_chips"):
 		m.hud.set_chips(c)

@@ -236,7 +236,7 @@ func step(dh: float) -> void:
 	# половодье: таяние снега в начале весны, спад к лету; ливни его подкрепляют
 	flood = smoothstep(2.0, 2.35, s) * (1.0 - smoothstep(2.55, 3.0, s)) * (0.75 + 0.25 * clampf(wet, 0.0, 1.0)) if s >= 2.0 and s < 3.0 else 0.0
 	spring = smoothstep(2.5, 2.95, s) * (1.0 - smoothstep(3.05, 3.5, s)) if s >= 2.0 and s < 3.6 else 0.0
-	blossom = smoothstep(2.55, 2.7, s) * (1.0 - smoothstep(2.88, 3.02, s)) if s < 3.2 else 0.0
+	blossom = smoothstep(2.6, 2.7, s) * (1.0 - smoothstep(2.78, 2.88, s)) if s < 3.2 else 0.0
 	# туман в низинах: на рассвете в безветрие, после дождя (мокро, но уже не льёт), в туманную погоду
 	var h: float = main.t_hours
 	var dawn := smoothstep(3.0, 5.5, h) * (1.0 - smoothstep(7.5, 10.5, h)) + (smoothstep(19.5, 22.0, h) + 1.0 - smoothstep(1.0, 4.0, h)) * 0.35

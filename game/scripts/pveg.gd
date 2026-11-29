@@ -119,7 +119,7 @@ func _init() -> void:
 	mats["reed_glb"] = reed_glb
 	# Черёмуха: белый цвет только поздней весной (blossom), летом зелёная, осенью багряная
 	for k in ["cherry", "cherry_card"]:
-		mats[k].set_shader_parameter("bloom_k", 0.5)
+		mats[k].set_shader_parameter("bloom_k", 0.3)
 		mats[k].set_shader_parameter("col_bloom", Vector3(0.9, 0.86, 0.76))
 		mats[k].set_shader_parameter("col_autumn", Color(0.62, 0.26, 0.14))
 	# лиственница желтеет ровно, без багрянца

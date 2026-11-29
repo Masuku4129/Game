@@ -585,6 +585,47 @@ func _process(delta: float) -> void:
 		for i in range(carcasses.size() - 1, -1, -1):
 			if carcasses[i].meat <= 0.0:
 				carcasses.remove_at(i)
+	_tick_animals(delta, hp)
+	# perf: птицы вблизи — каждый кадр, дальше 50 м — раз в 0,2 с (накопленным шагом)
+	_bird_update_acc += delta
+	var bird_update := _bird_update_acc >= 0.033
+	var bird_dt := _bird_update_acc
+	if bird_update:
+		_bird_update_acc = fmod(_bird_update_acc, 0.033)
+	_bird_acc += delta
+	var bird_slow := _bird_acc >= 0.2
+	var bird_slow_dt := _bird_acc
+	if bird_slow:
+		_bird_acc = fmod(_bird_acc, 0.2)
+	for b in birds:
+		# летящая птица рядом — каждый кадр (по времени): на 60–120 Гц тик в 30 Гц давал бы ступеньки
+		var flying_near: bool = b.state == "fly" and b.visible
+		if not bird_update and not bird_slow and not flying_near:
+			continue
+
+		var bird_dx: float = b.position.x - hp.x
+		var bird_dz: float = b.position.z - hp.z
+		var d2: float = bird_dx * bird_dx + bird_dz * bird_dz
+		b.visible = d2 < 45.0 * 45.0
+		if d2 < 50.0 * 50.0:
+			if flying_near:
+				b.tick(delta)
+			elif bird_update:
+				b.tick(bird_dt)
+		elif d2 < 90.0 * 90.0 and bird_slow:
+			b.tick(bird_slow_dt)
+
+## Планировщик тиков зверей (вынесен из _process, чтобы тестироваться отдельно) + покадровая отрисовка.
+var _clock := 0.0   # реальное время менеджера: звери получают в тик ровно прошедшее время (без искажения от нарезки по кадрам)
+const ANIM_NEAR_R := 40.0   # ближе — лапы/корпус анимируются каждый кадр, дальше — 60 Гц (по времени)
+const ANIM_FAR_DT := 0.0167
+const ANIM_BUDGET_US := 2500   # потолок времени на анимацию дальних зверей за кадр (ближние — всегда)
+func _tick_animals(delta: float, hp: Vector3) -> void:
+	_clock += delta
+	# часы отрисовки раньше тиков: снимки тика получают точное время кадра (а не прошлого кадра)
+	for a in list:
+		if a._pv_dur > 0.0:
+			a.pv_step(delta)
 	# Animal orchestration is capped at 30 Hz; simulation time accumulates,
 	# so intervals remain consistent while per-frame list traversal is reduced.
 	# Split the existing 30 Hz wildlife workload across alternating frame slices.
@@ -616,14 +657,23 @@ func _process(delta: float) -> void:
 		# далёкие невидимые звери обрабатываются вдвое реже (их тик и так раз в ~0,85 с)
 		if a.far and ((animal_i >> 1) + _far_toggle) & 1 == 1:
 			continue
-		a._acc += delta * float(slice_count) * (2.0 if a.far else 1.0)
+		if a._t_seen < 0.0:
+			a._t_seen = _clock - delta
+		var el: float = _clock - a._t_seen   # точное время с прошлой обработки (кадры неравномерны, срезы чередуются)
+		a._t_seen = _clock
+		a._acc += el        # кредит частоты тиков (остаток переносится: средняя частота = номинальная)
+		a._tick_dt += el    # реальное время, которое симуляция проживёт в тике (без двойного счёта остатка)
 		if classify_now:
 			var animal_dx: float = a.position.x - hp.x
 			var animal_dz: float = a.position.z - hp.z
 			var d2: float = animal_dx * animal_dx + animal_dz * animal_dz
 			var was_far: bool = a.far
 			a.far = d2 > NEAR_R * NEAR_R
-			a._sim_tick_interval = 0.85 if a.far else (NEAR_DT if d2 < MID_R * MID_R else MID_DT)
+			# гистерезис 3 м: на границе зон интервал тиков не дребезжит
+			var mid_r := MID_R - 3.0 if a._sim_tick_interval == MID_DT else MID_R
+			a._sim_tick_interval = 0.85 if a.far else (NEAR_DT if d2 < mid_r * mid_r else MID_DT)
+			a._sim_hint = MID_DT if d2 > (MID_R - 8.0) * (MID_R - 8.0) else NEAR_DT   # заранее растим задержку отрисовки у границы зон
+			a._anim_iv = 0.0 if d2 < ANIM_NEAR_R * ANIM_NEAR_R else ANIM_FAR_DT
 			if was_far and not a.far:
 				a._acc = rng.randf_range(0.0, a._sim_tick_interval)
 			var show_r: float = 40.0 if a.kind in ["hare", "squirrel", "beaver"] else SHOW_R
@@ -632,36 +682,19 @@ func _process(delta: float) -> void:
 				a.parts["ap"].active = a.visible and not a.dead and not a.far
 		# Wildlife decisions are time-based, independent of slice cadence.
 		if a._acc >= a._sim_tick_interval:
-			a.tick(a._acc)
+			a.ext_anim = true
+			var tdt: float = a._tick_dt
+			a._tick_dt = 0.0
 			a._acc = fmod(a._acc, a._sim_tick_interval)
-	# плавная отрисовка зверей между тиками симуляции
+			a.tick(tdt)
+	# отрисовка зверей между тиками симуляции: интерполяция снимков + покадровая анимация
+	var anim_t0 := Time.get_ticks_usec()
 	for a in list:
-		if a._pv_dur > 0.0:
-			a.pv_step(delta)
-	# perf: птицы вблизи — каждый кадр, дальше 50 м — раз в 0,2 с (накопленным шагом)
-	_bird_update_acc += delta
-	var bird_update := _bird_update_acc >= 0.033
-	var bird_dt := _bird_update_acc
-	if bird_update:
-		_bird_update_acc = fmod(_bird_update_acc, 0.033)
-	_bird_acc += delta
-	var bird_slow := _bird_acc >= 0.2
-	var bird_slow_dt := _bird_acc
-	if bird_slow:
-		_bird_acc = fmod(_bird_acc, 0.2)
-	for b in birds:
-		if not bird_update and not bird_slow:
-			continue
-
-		var bird_dx: float = b.position.x - hp.x
-		var bird_dz: float = b.position.z - hp.z
-		var d2: float = bird_dx * bird_dx + bird_dz * bird_dz
-		b.visible = d2 < 45.0 * 45.0
-		if d2 < 50.0 * 50.0:
-			if bird_update:
-				b.tick(bird_dt)
-		elif d2 < 90.0 * 90.0 and bird_slow:
-			b.tick(bird_slow_dt)
+		if a.ext_anim and a.visible and not a.far and not a.dead:
+			if a._anim_iv > 0.0 and Time.get_ticks_usec() - anim_t0 > ANIM_BUDGET_US:
+				a._anim_acc += delta   # перегрузка: дальний зверь доиграет в следующем кадре накопленным шагом
+				continue
+			a.frame_animate(delta)
 
 func _make_bird_mesh() -> void:
 	var m := StandardMaterial3D.new()
