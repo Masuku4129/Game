@@ -810,6 +810,7 @@ func _test(delta: float) -> void:
 			_ok(int(main.inv.get("rope", 0)) == rope0, "верёвка вернулась")
 			for it: Dictionary in w.logs_near(hero.position, 6.0):
 				w.take_item(it)
+			hero.position = _td["home"]   # следующие проверки рассчитаны на исходную точку
 		"spear_stick":
 			main.inv["spear"] = 1
 			T.draw("spear")
