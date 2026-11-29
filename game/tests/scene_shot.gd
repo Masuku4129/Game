@@ -85,6 +85,52 @@ func _scene_cabin_out() -> void:
 	_put_hero(p + Vector3(0, 0, 3.8), 0.0, 6.0)
 	await _shot("cabin_out_near")
 
+func _scene_cabin_exit() -> void:
+	var s := _make_cabin()
+	var cc = main.camp.cabin_ctl
+	var GEO = load("res://scripts/build_geo.gd")
+	var bad := 0
+	for yaw: float in [0.0, 0.9, 2.2, -1.4]:
+		s["yaw"] = yaw
+		cc.enter(s)
+		await _frames(50)
+		var have_start := _has_exit(cc)
+		# подойти вплотную к двери и проверить ещё раз
+		main.hero.position = cc.org + Vector3(0.0, 0.05, GEO.IN_Z - 0.8)
+		await _frames(5)
+		var have_door := _has_exit(cc)
+		# в середине комнаты кнопки быть не должно
+		main.hero.position = cc.org + Vector3(0.0, 0.05, -1.0)
+		await _frames(5)
+		var have_mid := _has_exit(cc)
+		main.hero.position = cc.org + Vector3(0.0, 0.05, GEO.IN_Z - 0.8)
+		await _frames(5)
+		for a: Array in cc.actions():
+			if String(a[0]) == "Выйти":
+				a[1].call()
+		await _frames(40)
+		var out_ok: bool = not cc.inside and main.hero.position.y < 100.0
+		var ok := have_start and have_door and not have_mid and out_ok
+		if not ok:
+			bad += 1
+		print("CABIN_EXIT yaw=", yaw, " start=", have_start, " door=", have_door, " mid=", have_mid, " left=", out_ok, " ", "OK" if ok else "FAIL")
+	print("CABIN_EXIT_TOTAL bad=", bad)
+	cc.enter(s)
+	await _frames(60)
+	main.rig.rotation.y = 0.5
+	main.rig.pitch = 55.0
+	await _frames(10)
+	await _shot("cabin_windows_a")
+	main.rig.rotation.y = 3.4
+	await _frames(10)
+	await _shot("cabin_windows_b")
+
+func _has_exit(cc) -> bool:
+	for a: Array in cc.actions():
+		if String(a[0]) == "Выйти":
+			return true
+	return false
+
 func _scene_cabin_in() -> void:
 	var s: Dictionary = {}
 	for c in main.camp.list:

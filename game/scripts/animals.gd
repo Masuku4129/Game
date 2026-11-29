@@ -631,6 +631,10 @@ func _process(delta: float) -> void:
 		if a._acc >= a._sim_tick_interval:
 			a.tick(a._acc)
 			a._acc = fmod(a._acc, a._sim_tick_interval)
+	# плавная отрисовка зверей между тиками симуляции
+	for a in list:
+		if a._pv_dur > 0.0:
+			a.pv_step(delta)
 	# perf: птицы вблизи — каждый кадр, дальше 50 м — раз в 0,2 с (накопленным шагом)
 	_bird_update_acc += delta
 	var bird_update := _bird_update_acc >= 0.033

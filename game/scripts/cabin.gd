@@ -235,7 +235,7 @@ func _process(delta: float) -> void:
 	var lit := bool(cur.get("stove_lit", false))
 	var dayk := float(main.day_factor)
 	for gm: StandardMaterial3D in _glass:
-		gm.emission_energy_multiplier = lerpf(0.05, 0.9, dayk)
+		gm.emission_energy_multiplier = lerpf(0.05, 1.9, dayk)
 	_env_i.ambient_light_color = _env_i.ambient_light_color.lerp(Color(0.86, 0.68, 0.5) if lit else Color(0.62, 0.68, 0.82), 1.0 - exp(-2.0 * delta))
 	_env_i.ambient_light_energy = lerpf(_env_i.ambient_light_energy, 0.75 if lit else 0.6, 1.0 - exp(-2.0 * delta))
 	var rl := root_i.get_node_or_null("room_light") as OmniLight3D
@@ -576,7 +576,7 @@ func actions() -> Array:
 	if placing:
 		return out
 	var s := cur
-	var lp: Vector3 = _xf(s).affine_inverse() * main.hero.position
+	var lp: Vector3 = _lp(main.hero.position)
 	if lp.z > GEO.IN_Z - 1.4 and absf(lp.x) < 0.9:
 		out.append(["Выйти", leave])
 	if _near_stove():

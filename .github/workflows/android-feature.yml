@@ -50,12 +50,13 @@ jobs:
           cd game
           set +e
           failures=0
-          for test in animal_animation_speed_test.gd animal_collision_test.gd animal_model_visual_test.gd animal_scheduler_test.gd environment_glb_test.gd model_geometry_test.gd rock_collision_test.gd ui_debug_overlay_test.gd wetland_biome_test.gd; do
+          for test in animal_animation_speed_test.gd animal_collision_test.gd animal_model_visual_test.gd animal_scheduler_test.gd animal_smooth_test.gd environment_glb_test.gd model_geometry_test.gd rock_collision_test.gd ui_debug_overlay_test.gd wetland_biome_test.gd; do
             case "$test" in
               animal_animation_speed_test.gd) title="Анимации животных имеют правильную скорость" ;;
               animal_collision_test.gd) title="Животные корректно сталкиваются с окружением" ;;
               animal_model_visual_test.gd) title="3D-модели животных отображаются" ;;
               animal_scheduler_test.gd) title="Система обновления животных работает" ;;
+              animal_smooth_test.gd) title="Звери движутся плавно между тиками симуляции" ;;
               environment_glb_test.gd) title="Модели окружения загружаются" ;;
               model_geometry_test.gd) title="Геометрия моделей корректна" ;;
               rock_collision_test.gd) title="Коллизии камней работают" ;;
@@ -67,7 +68,7 @@ jobs:
             rc=$?
             if [ $rc -eq 0 ]; then echo "=== РЕЗУЛЬТАТ: PASS — $title ==="; else echo "=== РЕЗУЛЬТАТ: FAIL (код $rc) — $title ==="; failures=$((failures+1)); fi
           done
-          echo "=== ИТОГО: завершено 9 сценариев; ошибок: $failures. Остальные этапы сборки продолжаются независимо. ==="
+          echo "=== ИТОГО: завершено 10 сценариев; ошибок: $failures. Остальные этапы сборки продолжаются независимо. ==="
           exit 0
       - name: "Сценарий: главная игровая сцена запускается без ошибок и scatter не прерывается"
         run: |

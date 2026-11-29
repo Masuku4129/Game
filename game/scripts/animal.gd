@@ -695,7 +695,58 @@ func _drop_fish() -> void:
 		fish_n = null
 
 ## Кадр: движение, высота, поворот, анимация.
+## Симуляция идёт редкими тиками (20 Гц вблизи, 8 Гц на средней дистанции), а рисуется каждый кадр:
+## после тика модель смещена в старую точку и за время до следующего тика плавно доезжает до новой
+## (позиция, поворот, высота). Логика и столкновения по-прежнему видят настоящую позицию узла.
 func tick(delta: float) -> void:
+	var p0 := position
+	var r0 := heading   # не rotation.y: при курсе больше 90° Эйлер возвращает «перевёрнутые» углы
+	_tick_sim(delta)
+	if dead or far or not visible or not parts.has("model"):
+		_pv_clear()
+		return
+	_pv_set(p0, r0, delta)
+
+var _pv_off := Vector3.ZERO
+var _pv_yaw := 0.0
+var _pv_t := 0.0
+var _pv_dur := 0.0
+
+func _pv_clear() -> void:
+	if _pv_dur <= 0.0:
+		return
+	_pv_dur = 0.0
+	var m = parts.get("model")
+	if m != null:
+		m.position = Vector3.ZERO
+		m.rotation.y = 0.0
+
+func _pv_set(p0: Vector3, r0: float, dt: float) -> void:
+	var m: Node3D = parts["model"]
+	var vis_old: Vector3 = p0 + Basis(Vector3.UP, r0) * m.position
+	var off_w: Vector3 = vis_old - position
+	var yaw_old: float = r0 + m.rotation.y
+	if off_w.length() > 2.5 or p0 == Vector3.ZERO:
+		off_w = Vector3.ZERO
+		yaw_old = heading
+	_pv_off = Basis(Vector3.UP, heading).inverse() * off_w
+	_pv_yaw = wrapf(yaw_old - heading, -PI, PI)
+	_pv_t = 0.0
+	_pv_dur = maxf(dt, 0.016) * 1.2
+	m.position = _pv_off
+	m.rotation.y = _pv_yaw
+
+## Вызывается каждый кадр менеджером для зверей с недоигранным смещением.
+func pv_step(delta: float) -> void:
+	_pv_t += delta
+	var k := clampf(1.0 - _pv_t / _pv_dur, 0.0, 1.0)
+	var m: Node3D = parts["model"]
+	m.position = _pv_off * k
+	m.rotation.y = _pv_yaw * k
+	if k <= 0.0:
+		_pv_dur = 0.0
+
+func _tick_sim(delta: float) -> void:
 	if dead:
 		if float(main.t_hours) + float(main.day_count) * 24.0 > respawn_at:
 			_revive()

@@ -937,6 +937,7 @@ func _mat_glow(c: Color, e: float) -> StandardMaterial3D:
 	m.emission = c
 	m.emission_energy_multiplier = e
 	m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	m.cull_mode = BaseMaterial3D.CULL_DISABLED   # стекло и огни видны с обеих сторон, порядок обхода не важен
 	return m
 
 func _glow_quad(parent: Node3D, nm: String, a: Vector3, b: Vector3, c: Vector3, d: Vector3, col: Color, e: float) -> MeshInstance3D:
@@ -1726,7 +1727,7 @@ func interior() -> Node3D:
 	wb.set_meta("nrm", Vector3(0, 0, -1))
 	wb.set_meta("dist", IN_Z)
 	# --- левая стена: два окна, лампы ---
-	_log_wall(Vector2(-IN_X, -IN_Z), Vector2(-IN_X, IN_Z), IN_ROWS, [[1.1, 2.1, 0.95, 1.8], [5.0, 6.0, 0.95, 1.8]])
+	_log_wall(Vector2(-IN_X, -IN_Z), Vector2(-IN_X, IN_Z), IN_ROWS, [[1.1, 2.1, 0.95, 1.8], [5.6, 6.6, 0.95, 1.8]])
 	var nl := [Vector3(-1, 0, 0), IN_X]
 	_window_in(root, Vector3(-IN_X + 0.16, 1.4, -IN_Z + 1.6), Vector3(0, 0, 1), Vector3(1, 0, 0), glass, nl)
 	_window_in(root, Vector3(-IN_X + 0.16, 1.4, IN_Z - 1.1), Vector3(0, 0, 1), Vector3(1, 0, 0), glass, nl)
@@ -1736,7 +1737,7 @@ func interior() -> Node3D:
 	wl.set_meta("nrm", nl[0])
 	wl.set_meta("dist", IN_X)
 	# --- правая стена ---
-	_log_wall(Vector2(IN_X, -IN_Z), Vector2(IN_X, IN_Z), IN_ROWS, [[1.1, 2.1, 0.95, 1.8], [5.0, 6.0, 0.95, 1.8]])
+	_log_wall(Vector2(IN_X, -IN_Z), Vector2(IN_X, IN_Z), IN_ROWS, [[1.1, 2.1, 0.95, 1.8], [5.6, 6.6, 0.95, 1.8]])
 	var nr := [Vector3(1, 0, 0), IN_X]
 	_window_in(root, Vector3(IN_X - 0.16, 1.4, -IN_Z + 1.6), Vector3(0, 0, 1), Vector3(-1, 0, 0), glass, nr)
 	_window_in(root, Vector3(IN_X - 0.16, 1.4, IN_Z - 1.1), Vector3(0, 0, 1), Vector3(-1, 0, 0), glass, nr)
