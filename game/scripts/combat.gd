@@ -622,6 +622,11 @@ func _look(p: Vector3, yaw: float, dist: float, pitch: float) -> void:
 
 func _test(delta: float) -> void:
 	_tt += delta
+	var pin_an: Node3D = _td.get("an")
+	if _td.get("pin", false) and pin_an != null and is_instance_valid(pin_an) and not pin_an.dead:
+		pin_an.position = _td["an_p"]
+		pin_an.speed = 0.0
+		pin_an.state = "rest"
 	var hero: Node3D = main.hero
 	var T: Node = hero.tools
 	var w: Node = main.tools_world
@@ -922,6 +927,7 @@ func _test(delta: float) -> void:
 			aim_pow = _pow_for(an5.position + Vector3(0, float(an5.parts.get("H", 0.7)) * 0.62, 0))
 			_update_pitch()
 			print("CT bow aim pow=", aim_pow)
+			_td["pin"] = true   # зверь не уходит с линии выстрела, пока летит стрела
 			var pb := _simulate(aim_pow, true)
 			print("CT bow sim end=", (pb[pb.size() - 1] as Vector3) - hero.position, " hit=", aim_hit, " an=", (_td["an"] as Node3D).position - hero.position)
 			_td["look"] = [hero.position + Vector3(0, 1.0, 0), hero.body.rotation.y + 1.9, 3.6, 8.0]
@@ -948,6 +954,7 @@ func _test(delta: float) -> void:
 			print("CT arrows items=", n_ar, " carried=", _carried.size(), " flying=", w.flying.size(), " an dead=", an4.dead if an4 != null else false, " hp=", main.hunt.hp.get(an4, 1.0) if an4 != null else 1.0)
 			_ok(n_ar + _carried.size() >= 1, "стрела застряла")
 			_ok(an4 != null and (an4.dead or _carried.size() > 0), "стрела попала")
+			_td["pin"] = false
 		"crouch":
 			_td.erase("an_p")
 			T.holster()
