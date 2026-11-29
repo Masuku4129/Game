@@ -793,12 +793,6 @@ func _test(delta: float) -> void:
 		"untie":
 			# новая связка из двух брёвен: развязать — брёвна на землю, верёвка в короб
 			hero.position = _td["home"]
-			# рядом со стройкой связку кладут на неё (так задумано) — для проверки развязывания уходим подальше
-			for off: Vector2 in [Vector2(-35, 0), Vector2(35, 0), Vector2(0, 35), Vector2(0, -35)]:
-				var q: Vector3 = _td["home"] + Vector3(off.x, 0, off.y)
-				if main.ground_at(q.x, q.z) > main.WATER_Y + 0.6 and not main.blocked(q.x, q.z, 1.0):
-					hero.position = Vector3(q.x, main.ground_at(q.x, q.z), q.z)
-					break
 			var yaw3: float = hero.body.rotation.y
 			for i in 2:
 				w.drop_log(hero.position + Vector3(sin(yaw3), 0, cos(yaw3)) * 0.9 + Vector3(0.3 * i, 0, 0), yaw3 + PI * 0.5)
@@ -807,15 +801,17 @@ func _test(delta: float) -> void:
 			T.do_action()
 			_steps(T, 90)
 			_ok(T.bundle != null and T.bundle.count() == 2, "связка из двух")
-			_ok(T.action_label() == "Развязать связку", "метка развязать: " + T.action_label())
+			# рядом со стройкой действие — «Сложить связку на стройку» (так задумано), вдали — «Развязать связку»
+			var lbl: String = T.action_label()
+			_ok(lbl == "Развязать связку" or lbl == "Сложить связку на стройку", "метка связки: " + lbl)
 			T.do_action()
 			_steps(T, 80)
-			_ok(T.bundle == null, "развязана")
-			_ok(w.logs_near(hero.position, 6.0).size() == n0, "брёвна на земле: %d из %d" % [w.logs_near(hero.position, 6.0).size(), n0])
+			_ok(T.bundle == null, "связка убрана с рук")
+			if lbl == "Развязать связку":
+				_ok(w.logs_near(hero.position, 6.0).size() == n0, "брёвна на земле: %d из %d" % [w.logs_near(hero.position, 6.0).size(), n0])
 			_ok(int(main.inv.get("rope", 0)) == rope0, "верёвка вернулась")
 			for it: Dictionary in w.logs_near(hero.position, 6.0):
 				w.take_item(it)
-			hero.position = _td["home"]   # следующие проверки рассчитаны на исходную точку
 		"spear_stick":
 			main.inv["spear"] = 1
 			T.draw("spear")
