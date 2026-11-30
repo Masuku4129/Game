@@ -534,6 +534,11 @@ func action_label() -> String:
 		if hl != "":
 			return hl
 	# --- /hunt ---
+	# лесной пожар: тушить, расчистить полосу (wildfire.gd)
+	if main.weather != null and main.weather.fire != null:
+		var fl1: String = main.weather.fire.action_label()
+		if fl1 != "":
+			return fl1
 	var it: Array = main.find_pick(position)
 	if not it.is_empty():
 		return "Собрать: " + main.PICK_NAME[it[1]]
@@ -589,6 +594,8 @@ func do_action() -> void:
 	if main.get("hunt") != null and main.hunt.do_action(lbl):
 		return
 	# --- /hunt ---
+	if (lbl.begins_with("Тушить") or lbl == "Расчистить полосу") and main.weather.fire.do_action(lbl):
+		return
 	if lbl == "Перевязать":
 		main.bandage()
 		land_t = 1.0

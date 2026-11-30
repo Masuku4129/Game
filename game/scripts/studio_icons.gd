@@ -111,6 +111,8 @@ func _building(k: String) -> Node3D:
 			return geo_camp.well()
 		"snare":
 			return geo_camp.snare()
+		"deadfall":
+			return geo_camp.deadfall()
 	return Node3D.new()
 
 func _animal(k: String) -> Node3D:
@@ -165,6 +167,52 @@ func _howto(k: String) -> Node3D:
 			p.position = Vector3(0.9, 0, 0.6)
 			p.scale = Vector3.ONE * 2.0
 			n.add_child(p)
+		"h_traps":
+			n.add_child(_building("snare"))
+			var bt: Node3D = im.make("berry")
+			bt.position = Vector3(0.9, 0, 0.5)
+			n.add_child(bt)
+		"h_icefish":
+			var ip: Node3D = im.make("ice_pick")
+			n.add_child(ip)
+			var fr: Node3D = im.make("fishing_rod")
+			fr.position = Vector3(0.1, 0, 0.5)
+			n.add_child(fr)
+			var fi: Node3D = im.make("fish_raw")
+			fi.position = Vector3(0.5, 0, 0.9)
+			n.add_child(fi)
+		"h_preserve":
+			var rk: Node3D = _building("drying_rack")
+			n.add_child(rk)
+			var md: Node3D = im.make("meat_dried")
+			md.position = Vector3(1.4, 0, 0.6)
+			n.add_child(md)
+		"h_carve":
+			var bn: Node3D = im.make("bone")
+			n.add_child(bn)
+			var ft: Node3D = im.make("fat")
+			ft.position = Vector3(0.3, 0, 0.3)
+			n.add_child(ft)
+			var kn2: Node3D = im.make("knife")
+			kn2.position = Vector3(-0.2, 0, 0.35)
+			n.add_child(kn2)
+		"h_storm":
+			n.add_child(geo.lean_to())
+			var sb: Node3D = im.make("branch")
+			sb.position = Vector3(1.2, 0, 0.8)
+			n.add_child(sb)
+		"h_wildfire":
+			n.add_child(geo.campfire())
+			var wj: Node3D = im.make("jug")
+			wj.position = Vector3(0.9, 0, 0.6)
+			wj.scale = Vector3.ONE * 2.0
+			n.add_child(wj)
+		"h_events":
+			var el: Node3D = im.make("log")
+			n.add_child(el)
+			var ek: Node3D = im.make("knife")
+			ek.position = Vector3(0.3, 0.0, 0.5)
+			n.add_child(ek)
 		"h_warm":
 			n.add_child(geo.lean_to())
 			var f: Node3D = geo.campfire()
@@ -190,8 +238,8 @@ func _aabb(n: Node) -> AABB:
 
 ## Длинные тонкие вещи (копьё, лук, удочка): утолщаем поперёк оси, чтобы значок читался,
 ## кадр кренится так, чтобы вещь шла по диагонали, затем обрезка по рамке (_fit_tight).
-const THIN := ["bog_pole", "branch", "axe", "spear", "shovel", "bow", "arrow", "rifle", "handle", "ladle", "fishing_rod", "torch"]
-const TIGHT_ONLY := ["b_snare"]
+const THIN := ["bog_pole", "branch", "axe", "spear", "shovel", "bow", "arrow", "rifle", "handle", "ladle", "fishing_rod", "torch", "ice_pick"]
+const TIGHT_ONLY := ["b_snare", "b_deadfall"]
 
 func _prepare_thin(id: String) -> void:
 	thin_axis = -1

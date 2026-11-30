@@ -310,10 +310,22 @@ static func _an_mat(pattern: float, stripes: float = 0.0) -> ShaderMaterial:
 	_an_mats[key] = m
 	return m
 
-## Окраска выводка: оленята и косулята — светлые пятна по спине, поросята — продольные светлые полосы.
-## У остальных видов детёныши той же окраски, что у взрослых (None). Материал один на вид.
+## Окраска выводка: оленята и косулята — светлые пятна по спине, поросята — продольные светлые полосы;
+## медвежата, волчата, лисята, рысята, тигрята и лосёнок — режим 3 (пушистая шерсть, светлое подбрюшье,
+## свой тон; у тигрят и рысят остаются полосы/пятна взрослого). Материал один на вид, новых экземпляров и треугольников нет.
 static var _young_mats := {}
-const YOUNG_TINT := {"roe": Color(0.58, 0.38, 0.22), "deer": Color(0.56, 0.38, 0.22), "boar": Color(0.4, 0.32, 0.24)}
+const YOUNG_TINT := {"roe": Color(0.58, 0.38, 0.22), "deer": Color(0.56, 0.38, 0.22), "boar": Color(0.4, 0.32, 0.24),
+	"wolf": Color(0.46, 0.4, 0.35), "fox": Color(0.52, 0.4, 0.31), "bear": Color(0.44, 0.31, 0.2), "lynx": Color(0.66, 0.57, 0.46),
+	"tiger": Color(0.8, 0.45, 0.19), "moose": Color(0.55, 0.36, 0.22)}
+## Для режима 3: тон (множитель к цвету вершин/тинту), доля светлого подбрюшья, тёмная полоса по хребту, полосы, пятна.
+const YOUNG_LOOK := {
+	"wolf": {"tone": Vector3(1.0, 0.98, 0.95), "ub": 0.8, "dorsal": 1.0},
+	"fox": {"tone": Vector3(1.0, 1.0, 1.0), "ub": 0.9, "dorsal": 0.8},
+	"bear": {"tone": Vector3(1.28, 1.22, 1.1), "ub": 0.5, "dorsal": 0.0},
+	"lynx": {"tone": Vector3(0.9, 0.93, 1.0), "ub": 0.5, "dorsal": 0.6, "spots": 1.0},
+	"tiger": {"tone": Vector3(1.05, 1.2, 1.38), "ub": 0.5, "dorsal": 0.0, "stripes": 1.0},
+	"moose": {"tone": Vector3(1.18, 1.02, 0.88), "ub": 0.55, "dorsal": 0.0},
+}
 static func young_mat(kind: String, use_tint: bool) -> Material:
 	if not YOUNG_TINT.has(kind):
 		return null
@@ -326,7 +338,16 @@ static func young_mat(kind: String, use_tint: bool) -> Material:
 	var tc: Color = YOUNG_TINT[kind]
 	m.set_shader_parameter("use_vc", not use_tint)
 	m.set_shader_parameter("tint", Vector3(tc.r, tc.g, tc.b))
-	m.set_shader_parameter("young", 2.0 if kind == "boar" else 1.0)
+	if YOUNG_LOOK.has(kind):
+		var lk: Dictionary = YOUNG_LOOK[kind]
+		m.set_shader_parameter("young", 3.0)
+		m.set_shader_parameter("young_tone", lk["tone"])
+		m.set_shader_parameter("young_ub", float(lk["ub"]))
+		m.set_shader_parameter("young_dorsal", float(lk["dorsal"]))
+		m.set_shader_parameter("stripes", float(lk.get("stripes", 0.0)))
+		m.set_shader_parameter("spots", float(lk.get("spots", 0.0)))
+	else:
+		m.set_shader_parameter("young", 2.0 if kind == "boar" else 1.0)
 	_young_mats[kind] = m
 	return m
 
@@ -740,7 +761,7 @@ static func _spec(kind: String, male: bool, winter: bool) -> Dictionary:
 		"squirrel":
 			return _sp_squirrel(winter)
 		"boar":
-			return _sp_boar(male)
+			return _sp_boar(male, winter)
 		"bear":
 			return _sp_bear()
 		"tiger":
@@ -761,8 +782,9 @@ static func _hoof(seg_k: int, k: float, legl: String = "legl") -> Array:
 static func _sp_moose(male: bool, winter: bool) -> Dictionary:
 	var back := Color(0.48, 0.36, 0.25) if not winter else Color(0.52, 0.43, 0.34)
 	var dark := Color(0.33, 0.25, 0.18)
+	var pale := Color(0.58, 0.5, 0.4) if not winter else Color(0.68, 0.6, 0.5)   # светлое брюхо (зимой ещё светлее)
 	var pal := {
-		"body": {"back": back, "belly": dark},
+		"body": {"back": back, "belly": pale},
 		"leg": {"back": back.lerp(Color(0.62, 0.56, 0.48), 0.35), "belly": back},
 		"legl": {"back": Color(0.7, 0.64, 0.56)},
 		"hoof": {"back": Color(0.13, 0.11, 0.09)},
@@ -1023,7 +1045,7 @@ static func _sp_muskdeer(male: bool) -> Dictionary:
 static func _sp_bird(male: bool) -> Dictionary:
 	var back := Color(0.42, 0.42, 0.47) if male else Color(0.52, 0.42, 0.31)
 	var belly := Color(0.2, 0.2, 0.21) if male else Color(0.74, 0.66, 0.54)
-	var pat := 0.0 if male else 1.0
+	var pat := 1.0
 	var pal := {
 		"body": {"back": back, "belly": belly, "pat": pat},
 		"breast": {"back": back, "belly": Color(0.12, 0.32, 0.22) if male else Color(0.7, 0.5, 0.32), "pat": pat},
@@ -1039,7 +1061,7 @@ static func _sp_bird(male: bool) -> Dictionary:
 		"brow": {"back": Color(0.85, 0.08, 0.06)},
 		"beard": {"back": Color(0.1, 0.1, 0.1)},
 	}
-	var sp := {"mat": _an_mat(0.0 if male else 2.0), "pal": pal, "L": 0.5, "lie_y": 0.17, "bird": true, "fan": 3.2}
+	var sp := {"mat": _an_mat(3.0 if male else 2.0), "pal": pal, "L": 0.5, "lie_y": 0.17, "bird": true, "fan": 3.2}
 	sp["bones"] = {"root": Vector3(0, 0.33, 0), "pelvis": Vector3(0, 0.34, -0.1), "chest": Vector3(0, 0.36, 0.1),
 		"neck1": Vector3(0, 0.42, 0.21), "neck2": Vector3(0, 0.49, 0.25), "head": Vector3(0, 0.57, 0.29), "jaw": Vector3(0, 0.575, 0.36)}
 	sp["body"] = [
@@ -1167,10 +1189,11 @@ static func _sp_squirrel(winter: bool) -> Dictionary:
 
 ## Кабан: массивный перёд с высокой холкой и гривой, сжатое с боков тело, клиновидная голова
 ## с пятаком, тонкие ноги на копытцах; у секача — клыки.
-static func _sp_boar(male: bool) -> Dictionary:
-	var back := Color(0.47, 0.41, 0.35)
+static func _sp_boar(male: bool, winter: bool = false) -> Dictionary:
+	# зимой шерсть гуще (туловище шире на 8 %, без новых треугольников) и светлее, подшёрсток серо-бурый
+	var back := Color(0.47, 0.41, 0.35) if not winter else Color(0.52, 0.46, 0.4)
 	var pal := {
-		"body": {"back": back, "belly": Color(0.4, 0.35, 0.3)}, "leg": {"back": Color(0.34, 0.29, 0.25)}, "legl": {"back": Color(0.28, 0.24, 0.21)},
+		"body": {"back": back, "belly": Color(0.4, 0.35, 0.3) if not winter else Color(0.44, 0.4, 0.35)}, "leg": {"back": Color(0.34, 0.29, 0.25)}, "legl": {"back": Color(0.28, 0.24, 0.21)},
 		"hoof": {"back": Color(0.08, 0.07, 0.06)}, "head": {"back": Color(0.45, 0.39, 0.34), "belly": Color(0.4, 0.35, 0.3)},
 		"snout": {"back": Color(0.34, 0.29, 0.26)}, "disc": {"back": Color(0.32, 0.25, 0.24)}, "ear": {"back": Color(0.22, 0.19, 0.17)},
 		"eye": {"back": Color(0.04, 0.03, 0.03)}, "tusk": {"back": Color(0.92, 0.88, 0.78)}, "tail": {"back": Color(0.2, 0.17, 0.15)},
@@ -1196,6 +1219,11 @@ static func _sp_boar(male: bool) -> Dictionary:
 		[1.0, 0.4, 0.045, 0.045, 0.045, 0.05, 0.045, "head", "disc", true],
 		[1.005, 0.4, 0.02, 0.02, 0.02, 0.02, 0.02, "head", "disc", true],
 	]
+	if winter:
+		for r in sp["body"]:
+			r[2] = float(r[2]) * 1.04
+			for ci in [4, 5, 6]:
+				r[ci] = float(r[ci]) * 1.08
 	sp["tail"] = {"pts": [Vector3(0, 0.75, -0.6), Vector3(0, 0.68, -0.65), Vector3(0, 0.58, -0.66), Vector3(0, 0.5, -0.65)],
 		"prof": [[0, 0.2, 0.02, 0.02, 0.0, "tail"], [1, 0.5, 0.012, 0.012, 0.0, "tail"], [2, 0.6, 0.016, 0.016, 0.0, "tail"], [2, 1.0, 0.006, 0.006, 0.0, "tail"]], "seg": 5}
 	sp["legs"] = {

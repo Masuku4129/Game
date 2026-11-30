@@ -12,6 +12,10 @@ uniform float dry = 0.0;
 uniform float grass_r = 38.0;
 uniform sampler2D field_tex : filter_linear;
 uniform float mud_m = 0.0;
+// гарь (wildfire.gd): трава сгорает, потом отрастает; в конце — цветущий кипрей
+uniform sampler2D burn_map : filter_linear, hint_default_black;
+uniform float burn_size = 512.0;
+varying vec3 vburn;
 varying float hgt;
 varying float vis;
 // новая клетка травы вырастает за 0,7 с, а не появляется разом: INSTANCE_CUSTOM.z — время постройки
@@ -38,6 +42,10 @@ void vertex() {
 	if (INSTANCE_CUSTOM.z > 0.0) {
 		VERTEX *= clamp((grass_now - INSTANCE_CUSTOM.z) / 0.7, 0.0, 1.0);
 	}
+	vec2 bm = textureLod(burn_map, (w.xz + burn_size * 0.5) / burn_size, 0.0).rg;
+	float bch = smoothstep(0.35, 0.65, bm.r);
+	VERTEX *= 1.0 - bch * (1.0 - smoothstep(0.2, 0.9, bm.g) * 0.8);
+	vburn = vec3(bch, bm.g, fract(sin(dot(floor(w.xz * 0.9), vec2(12.9898, 78.233))) * 43758.5453));
 	NORMAL = vec3(0.0, 1.0, 0.0);
 	vis = dist_vis(INSTANCE_CUSTOM, MODEL_MATRIX[3].xyz);
 	if (abs(vis) < 0.001) {
@@ -52,6 +60,8 @@ void fragment() {
 	vec4 s = texture(strokes_tex, UV);
 	vec3 c = mix(lin(col_root), lin(col_tip), smoothstep(0.0, 1.0, hgt) * (0.7 + s.g * 0.5)) * (0.85 + COLOR.r * 0.3);
 	c = mix(c, lin(vec3(0.78, 0.66, 0.38)) * (0.6 + hgt * 0.5), dry);
+	c = mix(c, lin(vec3(0.05, 0.045, 0.04)), vburn.x * (1.0 - smoothstep(0.1, 0.5, vburn.y)));
+	c = mix(c, lin(vec3(0.7, 0.26, 0.5)), vburn.x * smoothstep(0.55, 0.95, vburn.y) * step(0.6, vburn.z) * 0.8);
 	ALBEDO = cartoon(c);
 	ALPHA = s.a;
 	ALPHA_SCISSOR_THRESHOLD = 0.5;

@@ -80,7 +80,8 @@ var beavers
 var inventory  # короб: inventory.gd
 var survival  # survival.gd: промокание, груз, подсказки, значки состояний
 var raft  # raft.gd: плот
-var fishing  # fishing.gd: удочка
+var fishing  # fishing.gd: удочка и подлёдный лов
+var preserve  # preserve.gd: порча мяса и рыбы
 # --- tools: инструменты, валка, брёвна, копья (world_tools.gd) ---
 var tools_world
 var res_spots := {}      # клетка 8 м → [[позиция, вид]] — кусты, ягодники (нож, руки)
@@ -842,6 +843,12 @@ func _update_sky() -> void:
 		# туман в низинах: высотная дымка над рекой и в лощинах (утром и после дождя)
 		env.fog_height = WATER_Y + 1.6 + mist * 1.6
 		env.fog_height_density = mist * 0.22
+		# дым лесного пожара: воздух мутнеет и буреет
+		var smk: float = weather.smoke
+		if smk > 0.01:
+			env.fog_depth_begin -= smk * 16.0
+			env.fog_depth_end -= smk * 40.0
+			env.fog_light_color = env.fog_light_color.lerp(Color(0.5, 0.4, 0.32) * (0.2 + d * 0.8), smk * 0.55)
 		# у края мира туман сгущается: дальний край земли скрыт, герой идёт «в молоко»
 		if hero != null:
 			var ek := edge_k(hero.position.x, hero.position.z)
@@ -1955,7 +1962,7 @@ func hurt(amount: float, from: Vector3, kind: String) -> void:
 func _die(kind: String) -> void:
 	hero.state = "dead"
 	dead_t = 6.0
-	var who: String = {"wolf": "волки", "bear": "медведь", "tiger": "тигр", "boar": "кабан", "moose": "лось", "wolverine": "росомаха", "fall": "падение с высоты"}.get(kind, "")
+	var who: String = {"wolf": "волки", "bear": "медведь", "tiger": "тигр", "boar": "кабан", "moose": "лось", "wolverine": "росомаха", "fall": "падение с высоты", "fire": "лесной пожар", "lightning": "молния"}.get(kind, "")
 	dead_lbl.text = "Вы погибли" + ("\n" + who if who != "" else "")
 	dead_lbl.visible = true
 
@@ -2628,6 +2635,9 @@ func _core_setup(_ui: CanvasLayer) -> void:
 	fishing = preload("res://scripts/fishing.gd").new()
 	fishing.main = self
 	add_child(fishing)
+	preserve = preload("res://scripts/preserve.gd").new()
+	preserve.main = self
+	add_child(preserve)
 	saver = preload("res://scripts/save.gd").new()
 	saver.main = self
 	add_child(saver)
@@ -2638,8 +2648,11 @@ func _core_setup(_ui: CanvasLayer) -> void:
 	saver.register("camp", camp, 50)
 	saver.register("locations", locations, 60)
 	saver.register("animals", animals, 80)
+	saver.register("wild", weather.fire, 85)   # wildfire.gd: пожар, гарь, молнии, события дня
 	saver.register("hunt", hunt, 90)
 	saver.register("raft", raft, 95)
+	saver.register("preserve", preserve, 96)
+	saver.register("fishing", fishing, 97)
 	# меню «Продолжить / Новая игра» (без экрана и в тестах — сразу в игру)
 	var auto := OS.get_environment("SAVE_AUTO")
 	if OS.get_environment("UI_SHOTS") != "":

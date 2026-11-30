@@ -608,15 +608,25 @@ func rack_recipes() -> Array:
 			out.append([id, (d["craft"] as Dictionary).keys()[0]])
 	return out
 
+const RACK_MAX := 4   # штук на одном вешале (одного вида)
+
 func rack_put(s: Dictionary, out_id: String, in_id: String) -> void:
 	var rk: Dictionary = s.get("rack", {})
-	if not rk.is_empty():
-		main._say("Сушило занято")
-		return
 	if camp.count(in_id) <= 0:
 		return
+	if not rk.is_empty():
+		var n0 := int(rk.get("n", 1))
+		if String(rk["in"]) != in_id or bool(rk["done"]) or n0 >= RACK_MAX:
+			main._say("Сушило занято" if n0 < RACK_MAX or String(rk["in"]) != in_id else "На сушиле нет места")
+			return
+		camp.take(in_id, 1)
+		# новая штука «сырая»: общая готовность усредняется
+		rk["t"] = float(rk["t"]) * float(n0) / float(n0 + 1)
+		rk["n"] = n0 + 1
+		main._say("На сушиле: %s ×%d" % [IT.name_of(in_id).to_lower(), n0 + 1])
+		return
 	camp.take(in_id, 1)
-	s["rack"] = {"in": in_id, "out": out_id, "t": 0.0, "need": 4.0, "done": false}
+	s["rack"] = {"in": in_id, "out": out_id, "t": 0.0, "need": 4.0, "done": false, "n": 1}
 	main._say("На сушиле: " + IT.name_of(in_id).to_lower())
 
 func rack_step(s: Dictionary, dh: float) -> void:
@@ -634,11 +644,21 @@ func rack_take(s: Dictionary) -> void:
 	if rk.is_empty():
 		return
 	var id := String(rk["out"]) if bool(rk["done"]) else String(rk["in"])
-	if not camp.can_carry(id):
+	var n := int(rk.get("n", 1))
+	var got := 0
+	for i in n:
+		if not camp.can_carry(id):
+			break
+		camp.give(id, 1)
+		got += 1
+	if got == 0:
 		main._say("Короб полон")
 		return
-	camp.give(id, 1)
-	s["rack"] = {}
+	if got >= n:
+		s["rack"] = {}
+	else:
+		rk["n"] = n - got
+		main._say("Снято %d, остальное не влезло" % got)
 
 # ---------- верстак и стол ----------
 

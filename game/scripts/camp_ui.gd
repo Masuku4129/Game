@@ -827,11 +827,12 @@ func open_cook(s: Dictionary) -> void:
 		var ck: Dictionary = s["cook"]
 		if not ck.is_empty():
 			var k: float = camp.cook_k(s)
-			rows.append(["На огне: %s — %d%%" % [IT.name_of(String(ck["in"])), int(k * 100.0)]])
+			rows.append(["На огне: %s ×%d — %d%%" % [IT.name_of(String(ck["in"])), int(ck.get("n", 1)), int(k * 100.0)]])
 			rows.append([("Снять: " + IT.name_of(String(ck["out"]))) if bool(ck["done"]) else "Снять недожаренное", true, func(): camp.take_cooked(s)])
 		for r: Array in camp.fire_recipes("smoke" if s["type"] == "smokehouse" else "fire"):
 			var n: int = camp.count(String(r[1]))
-			rows.append(["%s → %s   (есть %d)" % [IT.name_of(String(r[1])), IT.name_of(String(r[0])), n], n > 0 and ck.is_empty(), func(): camp.start_cook(s, r[0], r[1])])
+			var more: bool = s["type"] == "smokehouse" and not ck.is_empty() and String(ck["in"]) == String(r[1]) and not bool(ck["done"]) and int(ck.get("n", 1)) < camp.SMOKE_MAX
+			rows.append(["%s → %s   (есть %d)" % [IT.name_of(String(r[1])), IT.name_of(String(r[0])), n], n > 0 and (ck.is_empty() or more), func(): camp.start_cook(s, r[0], r[1])])
 		rows.append(["Подбросить дров (дрова %d, хворост %d)" % [camp.count("firewood"), camp.count("twig")], true, func(): camp.add_fuel(s)])
 		var fuel_key := "fuel" if s["type"] in camp.FIRE_TYPES else "stove_fuel"
 		var ttl: String = {"campfire": "Готовка", "clay_oven": "Печь-очаг", "smokehouse": "Коптильня"}.get(String(s["type"]), "Печь")
@@ -941,8 +942,15 @@ func open_rack(s: Dictionary) -> void:
 		var rk: Dictionary = s.get("rack", {})
 		if not rk.is_empty():
 			var k := clampf(float(rk["t"]) / float(rk["need"]), 0.0, 1.0)
-			rows.append([("Снять: " + IT.name_of(String(rk["out"]))) if bool(rk["done"]) else "Сохнет: %s — %d%%" % [IT.name_of(String(rk["in"])), int(k * 100.0)], true, func(): camp.cabin_ctl.rack_take(s)])
+			var rn := int(rk.get("n", 1))
+			rows.append([("Снять: %s ×%d" % [IT.name_of(String(rk["out"])), rn]) if bool(rk["done"]) else "Сохнет: %s ×%d — %d%%" % [IT.name_of(String(rk["in"])), rn, int(k * 100.0)], true, func(): camp.cabin_ctl.rack_take(s)])
 		for r: Array in camp.cabin_ctl.rack_recipes():
 			var n: int = camp.count(String(r[1]))
-			rows.append(["%s → %s   (есть %d)" % [IT.name_of(String(r[1])), IT.name_of(String(r[0])), n], n > 0 and rk.is_empty(), func(): camp.cabin_ctl.rack_put(s, r[0], r[1])])
-		return {"title": "Сушило", "info": "4 ч, у топленой печи быстрее", "rows": rows})
+			var can_put: bool = n > 0 and (rk.is_empty() or (String(rk["in"]) == String(r[1]) and not bool(rk["done"]) and int(rk.get("n", 1)) < camp.cabin_ctl.RACK_MAX))
+			rows.append(["%s → %s   (есть %d)" % [IT.name_of(String(r[1])), IT.name_of(String(r[0])), n], can_put, func(): camp.cabin_ctl.rack_put(s, r[0], r[1])])
+		return {"title": "Сушило", "info": "до 4 штук одного вида, 4 ч; у топленой печи быстрее; в дождь вдвое дольше. Вяленое не портится", "rows": rows})
+
+## Панель ловушки: приманка и маскировка (traps.gd).
+func open_trap(s: Dictionary) -> void:
+	_open(func() -> Dictionary:
+		return {"title": String(camp.DEFS[String(s["type"])]["name"]), "info": camp.traps.info_text(s), "rows": camp.traps.panel_rows(s)})

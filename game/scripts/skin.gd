@@ -5,7 +5,7 @@ extends RefCounted
 const ANIMALS := {
 	"roe": {"walk_v": 0.6, "path": "res://models/animals/Deer.gltf", "scale": 0.27,
 		"cols": {"Main": Color(0.56, 0.36, 0.2), "Main_Light": Color(0.86, 0.8, 0.7), "Main_Dark": Color(0.3, 0.2, 0.13), "Hooves": Color(0.12, 0.1, 0.08)},
-		"winter": {"Main": Color(0.45, 0.38, 0.32)}},
+		"winter": {"Main": Color(0.6, 0.52, 0.44), "Main_Light": Color(0.93, 0.9, 0.84), "Main_Dark": Color(0.4, 0.34, 0.28)}},
 	"deer": {"walk_v": 1.05, "path": "res://models/animals/Stag.gltf", "scale": 0.46,
 		"cols": {}, "winter": {}},
 	"wolf": {"walk_v": 0.55, "path": "res://models/animals/Wolf.gltf", "scale": 0.34,
@@ -72,6 +72,18 @@ static func repaint(root: Node, cols: Dictionary) -> void:
 			mi.set_surface_override_material(s, _paint(c))
 		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
 
+## Косуля: светлое «зеркало» на крупе (шейдер, без новой геометрии); зимой шерсть гуще — корпус шире на 6 %.
+static func _roe_look(n: Node3D, s: float, winter: bool) -> void:
+	if winter:
+		n.scale = Vector3(s * 1.06, s, s)
+	for mi: MeshInstance3D in n.find_children("*", "MeshInstance3D", true, false):
+		for i in mi.mesh.get_surface_count():
+			var m := mi.get_surface_override_material(i) as ShaderMaterial
+			if m != null:
+				m.set_shader_parameter("rump", 1.0)
+				m.set_shader_parameter("rump_z", -0.25 * 4.4 * s)
+				m.set_shader_parameter("rump_y", 0.2)
+
 static func loop_anims(ap: AnimationPlayer, names: Array) -> void:
 	for n in ap.get_animation_list():
 		for k in names:
@@ -100,6 +112,8 @@ static func build_animal(root: Node3D, kind: String, scale_k: float, winter: boo
 	if winter:
 		cols.merge(cfg["winter"], true)
 	repaint(n, cols)
+	if kind == "roe":
+		_roe_look(n, s, winter)
 	var ap: AnimationPlayer = n.find_children("*", "AnimationPlayer", true, false)[0]
 	loop_anims(ap, ["Walk", "Gallop", "Idle", "Idle_2", "Eating", "Idle_Headlow", "Idle_2_HeadLow"])
 	ap.playback_default_blend_time = 0.3

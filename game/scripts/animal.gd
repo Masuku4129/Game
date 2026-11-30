@@ -443,7 +443,7 @@ func think() -> void:
 	# смена шубки: заяц белеет, белка сереет
 	# (зимняя шерсть есть и у лося, рыси, косули, волка: гуще и светлее; в ряд все не перестраиваются —
 	# 25 % за тик, чтобы смена сезона не давала скачка кадра)
-	if kind in ["hare", "squirrel", "moose", "lynx", "roe", "wolf", "deer"] and not far:
+	if kind in ["hare", "squirrel", "moose", "lynx", "roe", "wolf", "deer", "boar"] and not far:
 		var wint: bool = w.season_index() == 1 or float(w.snow) > 0.4
 		if wint != winter_skin and (kind in ["hare", "squirrel"] or rng.randf() < 0.25):
 			_build(wint)

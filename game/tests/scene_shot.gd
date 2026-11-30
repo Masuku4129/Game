@@ -317,6 +317,8 @@ func _scene_zoo() -> void:
 			# выводок: мельче и в окраске детёныша (мать не нужна)
 			a.scale_k *= 0.5
 			a.make_young(null, 0.0)
+		if OS.get_environment("ZOO_WINTER") == "1":
+			a._build(true)
 		a.position.y = base.y
 		a.heading = float(OS.get_environment("ZOO_HEAD")) if OS.get_environment("ZOO_HEAD") != "" else PI * 0.8
 		a.rotation.y = a.heading
@@ -506,3 +508,64 @@ func _scene_cabin_winter() -> void:
 	var p: Vector3 = s["pos"]
 	_put_hero(p + Vector3(0, 0, 6.5), 0.0, 10.0)
 	await _shot("cabin_winter_out")
+
+# --- пожар и гроза (wildfire.gd, storm.gd): SHOT_SCENES=fire,fire_night,storm ---
+func _fire_setup(hours: float) -> Vector3:
+	var fire = main.weather.fire
+	main.day_count = 39
+	main.t_hours = hours
+	main.weather.next_change = 9999.0
+	var best := -1
+	var bs := 0.0
+	for cz in range(8, fire.N - 8):
+		for cx in range(8, fire.N - 8):
+			var i: int = cz * fire.N + cx
+			var s := 0.0
+			for dz in range(-2, 3):
+				for dx in range(-2, 3):
+					s += fire._fuel(i + dz * fire.N + dx)
+			if s > bs:
+				bs = s
+				best = i
+	var c: Vector3 = fire.center_of(best)
+	fire.force_ignite(c.x, c.z)
+	for k in 400:   # 80 c огня
+		main.weather.wet = 0.0
+		main.weather.precip = 0.0
+		fire.advance(0.2 / 75.0)
+	return c
+
+func _scene_fire() -> void:
+	var c := _fire_setup(14.0)
+	_put_hero(Vector3(c.x - 22.0, 0, c.z), -1.57, 12.0)
+	main.rig.pitch = 22.0
+	await _frames(40)
+	await _shot("fire_day")
+
+func _scene_fire_night() -> void:
+	var c := _fire_setup(23.0)
+	_put_hero(Vector3(c.x - 24.0, 0, c.z), -1.57, 12.0)
+	main.rig.pitch = 22.0
+	await _frames(40)
+	var fx = main.weather.fire.fx
+	print("FIREDBG act=", main.weather.fire.act_n, " idle=", fx._idle, " nf=", fx.n_flame, " ns=", fx.n_smoke, " pl=", fx.n_plume, " fl_vis=", fx.flames.visible, " emit=", fx.flames.emitting, " amt=", fx.flames.amount_ratio, " hero=", main.hero.position, " c=", c, " light=", fx.lights[0].visible, " smoke=", main.weather.smoke)
+	await _shot("fire_night")
+	_put_hero(Vector3(c.x - 110.0, 0, c.z), -1.57, 10.0)
+	main.rig.pitch = 12.0
+	await _frames(20)
+	await _shot("fire_far_night")
+
+func _scene_storm() -> void:
+	var w = main.weather
+	main.t_hours = 18.5
+	w.cloud = 1.0
+	w.wind = 2.0
+	w.precip = 0.5
+	_put_hero(main.hero.position, 0.6, 12.0)
+	var st = w.storm
+	st._lazy()
+	var hp: Vector3 = main.hero.position
+	var fwd := Vector3(sin(0.6 + PI), 0, cos(0.6 + PI))
+	st.strike(hp + fwd * 60.0, 0)
+	await _frames(3)
+	await _shot("storm_bolt")

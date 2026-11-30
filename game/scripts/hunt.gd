@@ -365,6 +365,15 @@ func _near_carcass(p: Vector3) -> Node3D:
 			best = a
 	return best
 
+## Жир и кость с туши: {id: сколько}. Жир — у травоядных, кабана и медведя; кость — у любой добычи от 3 кусков мяса.
+static func carcass_extras(kind: String, meat: int) -> Dictionary:
+	var out := {}
+	if kind in ["roe", "muskdeer", "deer", "boar", "moose", "bear"] and meat >= 3:
+		out["fat"] = clampi(meat / 3, 1, 3)
+	if meat >= 3 and not (kind in SMALL):
+		out["bone"] = clampi(meat / 3, 1, 3)
+	return out
+
 func meat_count(a: Node3D) -> int:
 	var sk: float = float(a.scale_k)
 	return maxi(1, int(round(float(MEAT.get(a.kind, 2)) * clampf(sk * sk, 0.15, 1.2))))
@@ -529,6 +538,12 @@ func hero_tick(delta: float) -> void:
 		pl["cut"] = have
 	if p >= 1.0:
 		e["done"] = true
+		# жир и кости крупной добычи: сырьё для мази, пеммикана, пешни
+		if not pl.is_empty():
+			var ex := carcass_extras(job.kind, meat_count(job))
+			for xid: String in ex:
+				for xi in int(ex[xid]):
+					_drop_generic(xid, pl["pos"])
 		# остатки: мясо на костях — ещё долго кормит падальщиков
 		job.meat = maxf(20.0, float(e["meat0"]) * 0.35)
 		e["meat0"] = float(job.meat)

@@ -121,7 +121,7 @@ func is_young(rec: Array) -> bool:
 func tree_pos(rec: Array) -> Vector3:
 	return (rec[2] as Transform3D).origin
 
-func _hide_tree(rec: Array) -> void:
+func _hide_tree(rec: Array, refresh: bool = true) -> void:
 	var o: Vector3 = (rec[2] as Transform3D).origin
 	# Запоминаем срубленное дерево по мировым координатам: MultiMesh ID меняется
 	# при потоковой выгрузке, координатный ID остаётся неизменным.
@@ -147,7 +147,8 @@ func _hide_tree(rec: Array) -> void:
 				main.blockers.erase(grid_key)
 	rec[2] = Transform3D(Basis().scaled(Vector3(0.0001, 0.0001, 0.0001)), Vector3(o.x, -500.0, o.z))
 	(rec[0] as MultiMesh).set_instance_transform(rec[1], rec[2])
-	main._update_near(true)
+	if refresh:
+		main._update_near(true)
 
 ## Удар топором по стоящему дереву. true — дерево пошло падать (рубить больше нечего).
 func chop_tree(rec: Array, hero_p: Vector3, hits: int) -> bool:

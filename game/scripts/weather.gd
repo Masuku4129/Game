@@ -41,6 +41,14 @@ var t_wind := 0.5
 var _hours_acc := 0.0
 var _gust_clock := 0.0
 
+## ночной заморозок (events.gd): −°C к температуре, 0..1
+var frost := 0.0
+## дым пожара у героя 0..1 (wildfire.gd): мутит воздух, сыплет пепел
+var smoke := 0.0
+var fire: Node        # wildfire.gd — лесной пожар
+var storm: Node       # storm.gd — молнии и гром
+var events: Node      # events.gd — события дня
+
 var rain: GPUParticles3D
 var flakes: GPUParticles3D
 var atmo
@@ -53,6 +61,19 @@ func _ready() -> void:
 	atmo.main = main
 	atmo.weather = self
 	add_child(atmo)
+	fire = preload("res://scripts/wildfire.gd").new()
+	fire.main = main
+	fire.weather = self
+	add_child(fire)
+	storm = preload("res://scripts/storm.gd").new()
+	storm.main = main
+	storm.weather = self
+	storm.fire = fire
+	add_child(storm)
+	events = preload("res://scripts/events.gd").new()
+	events.main = main
+	events.weather = self
+	add_child(events)
 
 func _make_particles(is_rain: bool) -> GPUParticles3D:
 	var p := GPUParticles3D.new()
@@ -196,7 +217,7 @@ func step(dh: float) -> void:
 	wind = clampf(wind + gust * (0.25 if t_wind < 1.4 else 0.5), 0.0, 2.8)
 	var y := year_pos()
 	var daily: float = (main.day_factor - 0.5) * 9.0 * (1.0 - cloud * 0.5)
-	temp = base_temp(y) + daily - precip * 2.0
+	temp = base_temp(y) + daily - precip * 2.0 - frost * 6.0
 	var cold := temp < 0.5
 	# снег копится в снегопад, тает в тепло
 	if cold and precip > 0.1:
@@ -246,6 +267,16 @@ func step(dh: float) -> void:
 		t_mist *= 0.4
 	mist = lerpf(mist, t_mist, k)
 	kind = _kind_name()
+	if events != null:
+		events.advance(dh)
+	if fire != null:
+		fire.advance(dh)
+
+## Сила грозы 0..1: тёплая буря (плотные тучи и сильный ветер); с неё начинаются молнии (storm.gd).
+func storm_k() -> float:
+	if temp < 0.5:
+		return 0.0
+	return clampf((cloud - 0.8) * 5.0, 0.0, 1.0) * clampf((wind - 1.0) / 0.6, 0.0, 1.0)
 
 var precip_k := 1.0   # плотность осадков (настройка качества: 0.5 / 1.0)
 var _vis_t := 0.0

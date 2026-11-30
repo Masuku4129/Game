@@ -28,6 +28,9 @@ uniform float mud_m = 0.0;    // глубина грязи (м) при гряз�
 // следы: r — глубина (×1.25 м), g — отметка «часов засыпания» (0..255)
 uniform sampler2D track_tex : filter_linear, repeat_enable;
 uniform sampler2D track_near : filter_nearest, repeat_enable;
+// гарь после лесного пожара (wildfire.gd): r — обугленность, g — заросль кипреем; 4 м на пиксель
+uniform sampler2D burn_map : filter_linear, hint_default_black;
+uniform float burn_size = 512.0;
 uniform float track_span = 40.0;
 uniform float track_clock = 0.0;
 uniform float track_life = 200.0;
@@ -169,6 +172,17 @@ void fragment() {
 	vec3 ash = mix(lin(vec3(0.10, 0.09, 0.08)), lin(vec3(0.19, 0.18, 0.16)), smoothstep(0.25, 0.85, big * 0.7 + s * 0.3));
 	ash = mix(ash, lin(vec3(0.16, 0.20, 0.09)), smoothstep(0.6, 0.9, big) * 0.25);
 	c = mix(c, ash, kb);
+	// свежая гарь после пожара: уголь и пепел; через дни — молодая поросль, потом розовый кипрей
+	vec2 bm = texture(burn_map, (wp.xz + burn_size * 0.5) / burn_size).rg;
+	float bch = smoothstep(0.3, 0.6, bm.r + (s - 0.5) * 0.45);
+	if (bch > 0.001) {
+		vec3 coal = mix(lin(vec3(0.05, 0.045, 0.04)), lin(vec3(0.2, 0.19, 0.18)), smoothstep(0.55, 0.8, vnoise(wp.xz * 1.9 + 7.0)) * 0.8);
+		float grow = smoothstep(0.12, 0.7, bm.g + (s - 0.5) * 0.3);
+		float bloom = smoothstep(0.55, 0.72, vnoise(wp.xz * 1.3 + 3.0)) * smoothstep(0.5, 0.95, bm.g);
+		vec3 bc2 = mix(coal, lin(vec3(0.22, 0.34, 0.12)) * (0.85 + fine * 0.3), grow * 0.85);
+		bc2 = mix(bc2, lin(vec3(0.7, 0.26, 0.5)), bloom * 0.7);
+		c = mix(c, bc2, bch);
+	}
 	// Болото: не одно зелёное пятно, а торф, моховые островки и мокрые окна.
 	float bog_macro = vnoise(wp.xz * 0.11 + vec2(17.0, -9.0));
 	float bog_moss = smoothstep(0.42, 0.72, vnoise(wp.xz * 0.22 + vec2(-4.0, 13.0)));

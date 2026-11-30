@@ -254,3 +254,28 @@ func snare() -> Node3D:
 	hare.rotation.y = 1.1
 	hare.visible = false
 	return root
+
+## Кулёма: два колышка-направляющих, тяжёлое бревно на хлипкой подпорке и наживка на спусковой палочке;
+## в «caught» — добыча под бревном (видна, когда сработала).
+func deadfall() -> Node3D:
+	rng.seed = 773
+	var root := Node3D.new()
+	# лежащая нижняя колода и две стойки-направляющие
+	logp(Vector3(-0.85, 0.09, -0.2), Vector3(0.85, 0.09, -0.2), 0.09, 0.09, C_LOG, "bark")
+	for sx: float in [-0.85, 0.85]:
+		logp(Vector3(sx, -0.05, 0.28), Vector3(sx, 0.95, 0.28), 0.035, 0.028, C_LOG, "bark")
+	# тяжёлое верхнее бревно: левый конец на земле, правый приподнят на подпорке
+	logp(Vector3(-0.8, 0.12, 0.28), Vector3(0.8, 0.66, 0.28), 0.1, 0.09, C_LOG, "bark")
+	logp(Vector3(0.55, 0.0, 0.28), Vector3(0.5, 0.56, 0.28), 0.018, 0.014, C_WOOD_B, "bark", false, 5, 0.0)
+	# спусковая палочка с наживой и обвязка из лыка
+	logp(Vector3(0.5, 0.1, 0.28), Vector3(0.0, 0.12, 0.28), 0.012, 0.01, C_WOOD_B, "bark", false, 5, 0.0)
+	lashing(Vector3(0.5, 0.45, 0.28), Vector3(0, 0, 1), 0.04)
+	emit(root, "deadfall")
+	var prey := Node3D.new()
+	prey.name = "caught"
+	root.add_child(prey)
+	preload("res://scripts/animal_model.gd").build(prey, "hare", 0.8, true, false)
+	prey.position = Vector3(-0.15, 0.0, 0.0)
+	prey.rotation.y = 1.5
+	prey.visible = false
+	return root

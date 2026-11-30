@@ -418,6 +418,28 @@ func _build(id: String) -> void:
 				g.lashing(Vector3(xx, 0.16, 0.3), Vector3.FORWARD, 0.03)
 			for xx: float in [-0.2, 0.2]:
 				g.box("wood", Transform3D(Basis(), Vector3(xx, 0.17, 0.0)), Vector3(0.3, 0.025, 0.8), GEO.C_PLANK * 0.95)
+		"bone":
+			# крупная трубчатая кость с утолщёнными концами
+			var bc := Color(0.86, 0.82, 0.72)
+			g.logp(Vector3(-0.13, 0.04, 0), Vector3(0.13, 0.04, 0.01), 0.022, 0.02, bc, "paint", true, 8, 0.0)
+			for bx: float in [-0.14, 0.14]:
+				g.stone_like("paint", Vector3(bx, 0.045, 0), Vector3(0.036, 0.03, 0.032), Basis(), bc * 0.96)
+				g.stone_like("paint", Vector3(bx, 0.045, 0.03 if bx < 0.0 else -0.025), Vector3(0.026, 0.026, 0.024), Basis(), bc * 0.92)
+		"spoiled":
+			# позеленевший кусок с тёмными пятнами
+			for k in 2:
+				g.stone_like("paint", Vector3(k * 0.07 - 0.035, 0.03, k * 0.03), Vector3(0.07, 0.03, 0.05), Basis(Vector3.UP, k * 1.1), Color(0.38, 0.4, 0.2))
+			g.stone_like("paint", Vector3(0.0, 0.055, 0.0), Vector3(0.03, 0.012, 0.026), Basis(), Color(0.24, 0.3, 0.16))
+		"pemmican":
+			# два плотных бруска, перевязанных лыком
+			for k in 2:
+				g.box("paint", Transform3D(Basis(Vector3.UP, k * 0.5 - 0.2), Vector3(k * 0.02, 0.02 + k * 0.034, 0)), Vector3(0.17, 0.034, 0.075), Color(0.42, 0.24, 0.17))
+			g.lashing(Vector3(0.0, 0.04, 0.0), Vector3.RIGHT, 0.045)
+		"ice_pick":
+			# жердь с костяным остриём
+			g.logp(Vector3(-0.6, 0.03, 0), Vector3(0.45, 0.03, 0.01), 0.022, 0.018, GEO.C_LOG, "bark")
+			g.logp(Vector3(0.45, 0.03, 0.01), Vector3(0.62, 0.03, 0.012), 0.025, 0.004, Color(0.86, 0.82, 0.72), "paint", true, 6, 0.0)
+			g.lashing(Vector3(0.44, 0.03, 0.01), Vector3.RIGHT, 0.03)
 		"bog_pole":
 			# длинная жердь с обмотанной лыком рукоятью и вилкой-упором на конце
 			g.logp(Vector3(-0.8, 0.03, 0), Vector3(0.8, 0.03, 0.02), 0.03, 0.022, GEO.C_LOG, "bark")

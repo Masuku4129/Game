@@ -32,14 +32,16 @@ const DEFS := {
 	"cellar": {"name": "Погреб", "cost": {"plank": 4, "branch": 4, "moss": 4, "pebble": 4}, "work": 4.0, "decay": 0.0006, "repair": {"moss": 2}, "cap": 80.0, "desc": "Земляной люк под дёрном. Хранилище 80 кг; звери не разоряют."},
 	"fence": {"name": "Изгородь", "cost": {"branch": 6, "fiber": 3}, "work": 0.5, "decay": 0.0015, "repair": {"branch": 1, "fiber": 1}, "desc": "Жердевое звено 3 м: огораживает лагерь, в проход не пролезть."},
 	"well": {"name": "Колодец", "cost": {"log": 4, "plank": 2, "pebble": 12, "rope": 1}, "work": 4.0, "decay": 0.0008, "repair": {"plank": 1}, "desc": "Сруб с журавлём. Копают только у воды: утоляет жажду и наполняет кувшины."},
-	"snare": {"name": "Силок", "cost": {"fiber": 3, "branch": 1, "twig": 2}, "decay": 0.01, "repair": {"fiber": 2}, "desc": "Петля на тропе: пока вас нет, ловит зайца или птицу. Проверять раз в день."},
+	"snare": {"name": "Силок", "cost": {"fiber": 3, "branch": 1, "twig": 2}, "decay": 0.01, "repair": {"fiber": 2}, "desc": "Петля на тропе: пока вас нет, ловит зайца, глухаря, белку. Наживите по дичи, присыпьте лапником, ставьте в подходящем лесу. Проверять раз в день."},
+	"deadfall": {"name": "Кулёма", "cost": {"branch": 3, "plank": 1, "fiber": 2, "twig": 2}, "decay": 0.006, "repair": {"fiber": 1, "twig": 1}, "desc": "Бревно-давилка с наживой: берёт зайца и лису, прочнее силка, но без приманки почти не ловит. Звери не крадут добычу сразу."},
 	}
 ## Чертежи: у здания несколько наборов припасов (какой ресурс есть — из того и строим).
 const VARIANTS := {}
 
-const ORDER := ["campfire", "leanto", "tree_shelter", "snow_shelter", "cache", "chop_block", "cabin", "drying_rack", "smokehouse", "clay_oven", "cellar", "fence", "well", "snare"]
+const ORDER := ["campfire", "leanto", "tree_shelter", "snow_shelter", "cache", "chop_block", "cabin", "drying_rack", "smokehouse", "clay_oven", "cellar", "fence", "well", "snare", "deadfall"]
 ## Типы с огнём: те же поля fuel/lit/cook, что у костра.
 const FIRE_TYPES := ["campfire", "clay_oven", "smokehouse"]
+const SMOKE_MAX := 4   # кусков в коптильне разом
 
 var main: Node3D
 var geo
@@ -48,12 +50,17 @@ var hidden := false
 var ui
 var build
 var cabin_ctl
+var traps                    # traps.gd: силки и кулёмы
+var trap_log: Array = []     # [x, z, абс. час, вид] — недавние уловы (выбитость участка)
 var _clear: Array = []       # [x, z, r] — где трава больше не растёт
 var _t := 0.0
 var _roof_snow_material: StandardMaterial3D
 
 func _ready() -> void:
 	geo = GEO_CAMP.new(main.pv)
+	traps = preload("res://scripts/traps.gd").new()
+	traps.main = main
+	traps.camp = self
 	for m in geo.weather_mats():
 		if not main.pv.fade_list.has(m):
 			main.pv.fade_list.append(m)
@@ -192,7 +199,7 @@ static func footprint(type: String) -> Array:
 			return [Vector3(-1.2, 0, 0.3), Vector3(-0.4, 0, 0.3), Vector3(0.4, 0, 0.3), Vector3(1.2, 0, 0.3)]
 		"well":
 			return [Vector3(0, 0, 0.95), Vector3(1.0, 0, 0.3)]
-		"snare":
+		"snare", "deadfall":
 			return [Vector3(0, 0, 0.5)]
 		"cabin":
 			var a := _rect(GEO.CW * 0.5 + 0.55, GEO.CD * 0.5 + 0.55, 0.0)
@@ -247,10 +254,8 @@ func place(type: String, pos: Vector3, yaw: float, extra: Dictionary = {}) -> Di
 		s["stove_lit"] = false
 	if d.has("work") and type != "cabin" and not bool(main.get("creative_mode")):
 		s["bprog"] = 0.0   # достраивается: 0..1, ключ пропадает, когда готово
-	if type == "snare":
-		s["set"] = true
-		s["caught"] = false
-		s["t_set"] = 0.0
+	if type in ["snare", "deadfall"]:
+		traps.init_state(s)
 	list.append(s)
 	s["clear"] = world_circles(type, pos, yaw)
 	_clear_area(s["clear"], type != "snow_shelter")
@@ -264,7 +269,7 @@ func _rebuild(s: Dictionary) -> void:
 		(s["node"] as Node3D).queue_free()
 	var n: Node3D
 	match String(s["type"]):
-		"campfire", "leanto", "tree_shelter", "snow_shelter", "cache", "chop_block", "drying_rack", "smokehouse", "clay_oven", "cellar", "fence", "well", "snare":
+		"campfire", "leanto", "tree_shelter", "snow_shelter", "cache", "chop_block", "drying_rack", "smokehouse", "clay_oven", "cellar", "fence", "well", "snare", "deadfall":
 			n = make_node(String(s["type"]))
 		"cabin":
 			n = Node3D.new()
@@ -325,6 +330,8 @@ func make_node(type: String) -> Node3D:
 			return geo.well()
 		"snare":
 			return geo.snare()
+		"deadfall":
+			return geo.deadfall()
 	return Node3D.new()
 
 ## Высоты земли под камнями избы (местные).
@@ -449,6 +456,10 @@ func _register(s: Dictionary) -> void:
 			# дёрновый холм с люком: купол по высоте вровень с видимым (0,34 м), берестяная труба — препятствие
 			_add_solid(s, [0, Vector3(p.x, p.y, p.z), Vector3.ZERO, 1.1, 0.4])
 			_add_block(s, Vector3(-0.7, 0, -0.45), 0.07)
+		"deadfall":
+			_add_block(s, Vector3(-0.85, 0, 0.28), 0.06)   # стойки-направляющие
+			_add_block(s, Vector3(0.85, 0, 0.28), 0.06)
+			_add_block(s, Vector3(0.0, 0, -0.2), 0.1)      # нижняя колода
 		"snare":
 			_add_block(s, Vector3(-0.5, 0, -0.4), 0.05)   # согнутый стволик
 			_add_block(s, Vector3(-0.35, 0, -0.2), 0.08)  # его вершина с петлёй над ловушкой
@@ -593,8 +604,16 @@ func _process(delta: float) -> void:
 func _step(dh: float, dt: float) -> void:
 	var w = main.weather
 	_raid_step(dh)  # core
+	if main.preserve != null:
+		main.preserve.tick(dh)
 	for s: Dictionary in list.duplicate():
 		var type: String = s["type"]
+		if main.preserve != null and not (s["store"] as Dictionary).is_empty():
+			# порча хранилища: копим часы и считаем пачкой (в погребе медленнее)
+			s["_pa"] = float(s.get("_pa", 0.0)) + dh
+			if float(s["_pa"]) >= 0.1 or dh >= 0.2:
+				main.preserve.step_store(s, float(s["_pa"]), main.preserve.store_k(type))
+				s["_pa"] = 0.0
 		if type in FIRE_TYPES or (type == "cabin" and String(s.get("stage", "")) == "done"):
 			_burn(s, dh)
 			_cook_step(s, dh)
@@ -604,8 +623,8 @@ func _step(dh: float, dt: float) -> void:
 		elif type == "drying_rack":
 			# в дождь вешало сохнет вдвое дольше
 			cabin_ctl.rack_step(s, dh * (0.5 if float(w.precip) > 0.3 else 1.0))
-		elif type == "snare":
-			_snare_step(s, dh)
+		elif type == "snare" or type == "deadfall":
+			traps.step(s, dh)
 		if s.has("bprog"):
 			_work_step(s, dh)
 		var d: Dictionary = DEFS[type]
@@ -753,7 +772,7 @@ func _refresh(s: Dictionary) -> void:
 			if lh != null:
 				lh.visible = inn in ["hide", "fur"]
 			return
-		"snare":
+		"snare", "deadfall":
 			var cg: Node3D = n.get_node_or_null("caught")
 			if cg != null:
 				cg.visible = bool(s.get("caught", false))
@@ -1047,7 +1066,16 @@ func fire_recipes(station: String = "fire") -> Array:
 	return out
 
 func start_cook(s: Dictionary, out_id: String, in_id: String) -> void:
-	if not (s["cook"] as Dictionary).is_empty():
+	var ck0: Dictionary = s["cook"]
+	if not ck0.is_empty():
+		# в коптильне — до 4 кусков одного вида разом (копчение долгое)
+		if s["type"] == "smokehouse" and String(ck0["in"]) == in_id and not bool(ck0["done"]) and int(ck0.get("n", 1)) < SMOKE_MAX and count(in_id) > 0:
+			var n0 := int(ck0.get("n", 1))
+			take(in_id, 1)
+			ck0["t"] = float(ck0["t"]) * float(n0) / float(n0 + 1)
+			ck0["n"] = n0 + 1
+			main._say("В коптильне: %s ×%d" % [IT.name_of(in_id).to_lower(), n0 + 1])
+			return
 		main._say("Вертел занят")
 		return
 	if count(in_id) <= 0:
@@ -1056,7 +1084,7 @@ func start_cook(s: Dictionary, out_id: String, in_id: String) -> void:
 	var need := 0.6 if in_id != "hide" else 2.0
 	if s["type"] == "smokehouse":
 		need = 2.0   # копчение долгое
-	s["cook"] = {"in": in_id, "out": out_id, "t": 0.0, "need": need, "done": false}
+	s["cook"] = {"in": in_id, "out": out_id, "t": 0.0, "need": need, "done": false, "n": 1}
 	# запах жарева привлекает хищников (API команды охоты, если есть)
 	if main.animals != null and main.animals.has_method("add_scent"):
 		main.animals.add_scent(s["pos"], 1.0, 300.0)
@@ -1083,12 +1111,21 @@ func take_cooked(s: Dictionary) -> void:
 	if ck.is_empty():
 		return
 	var id := String(ck["out"]) if bool(ck["done"]) else String(ck["in"])
-	if not can_carry(id):
+	var n := int(ck.get("n", 1))
+	var got := 0
+	for i in n:
+		if not can_carry(id):
+			break
+		give(id, 1)
+		got += 1
+	if got == 0:
 		main._say("Короб полон")
 		return
-	give(id, 1)
-	main._say("Снял с огня: %s" % IT.name_of(id).to_lower())
-	s["cook"] = {}
+	main._say("Снял с огня: %s%s" % [IT.name_of(id).to_lower(), (" ×%d" % got) if got > 1 else ""])
+	if got >= n:
+		s["cook"] = {}
+	else:
+		ck["n"] = n - got
 	_refresh(s)
 
 ## Доля готовности на вертеле (для интерфейса).
@@ -1223,9 +1260,20 @@ func to_store(s: Dictionary, id: String, n: int) -> void:
 	for i in n:
 		if count(id) <= 0 or store_weight(s) + IT.weight_of(id) > store_cap(s) + 0.001:
 			break
+		var ag: Array = main.preserve.take_ages(id, 1) if main.preserve != null else []
 		if not take(id, 1):
 			break
 		st[id] = int(st.get(id, 0)) + 1
+		if not ag.is_empty():
+			var sa: Dictionary = s.get("ages", {})
+			var la: Array = sa.get(id, [])
+			while la.size() < int(st[id]) - 1:
+				la.append(0.0)
+			la.append(float(ag[0]))
+			la.sort()
+			la.reverse()
+			sa[id] = la
+			s["ages"] = sa
 		moved += 1
 	if moved == 0 and count(id) > 0:
 		main._say("Хранилище полно")
@@ -1238,10 +1286,17 @@ func from_store(s: Dictionary, id: String, n: int) -> void:
 		if not can_carry(id):
 			main._say("Короб полон")
 			break
+		var age := 0.0
+		var sa2: Dictionary = s.get("ages", {})
+		if sa2.has(id) and not (sa2[id] as Array).is_empty():
+			age = float((sa2[id] as Array)[0])
+			(sa2[id] as Array).pop_front()
 		st[id] = int(st[id]) - 1
 		if int(st[id]) <= 0:
 			st.erase(id)
 		give(id, 1)
+		if main.preserve != null:
+			main.preserve.give_age(id, age)
 
 # ---------- тепло, ветер, укрытие ----------
 
@@ -1377,7 +1432,7 @@ func nearest(max_d: float) -> Dictionary:
 				d = Vector2(maxf(absf(lp.x) - 1.5, 0.0), lp.z).length() - 0.3
 			"drying_rack":
 				d = Vector2(maxf(absf(lp.x) - 1.0, 0.0), lp.z).length() - 0.5
-			"snare", "clay_oven", "smokehouse", "well", "cellar":
+			"snare", "deadfall", "clay_oven", "smokehouse", "well", "cellar":
 				d = Vector2(lp.x, lp.z).length() - 0.9
 			_:
 				d = Vector2(lp.x, lp.z).length() - 1.5
@@ -1418,13 +1473,14 @@ func actions() -> Array:
 				out.append(["Погреб", func(): ui.open_store(s)])
 			"well":
 				out.append(["Напиться из колодца", main.drink])
-			"snare":
+			"snare", "deadfall":
 				if bool(s.get("caught", false)):
-					out.append(["Забрать добычу", snare_take.bind(s)])
+					out.append(["Забрать: " + String(traps.RU.get(String(s.get("prey", "")), "добыча")), traps.take.bind(s)])
 				elif not bool(s.get("set", false)):
-					out.append(["Взвести силок (лыко 1)", snare_set.bind(s)])
+					var cst: Dictionary = traps.rearm_cost(s)
+					out.append(["Взвести (%s)" % ", ".join(IT.shortage_text(cst)).split(" — ")[0], traps.arm.bind(s)])
 				else:
-					out.append(["Силок взведён: " + dur_text(s), func(): main._say("Силок взведён, вернитесь позже")])
+					out.append(["Приманка и маскировка", func(): ui.open_trap(s)])
 			"fence":
 				pass
 			"campfire":
@@ -1634,10 +1690,10 @@ func dismantle(s: Dictionary) -> void:
 	# что лежало на огне и сушиле — тоже возвращается
 	var ck: Dictionary = s.get("cook", {})
 	if not ck.is_empty():
-		back[String(ck["in"])] = int(back.get(String(ck["in"]), 0)) + 1
+		back[String(ck["in"])] = int(back.get(String(ck["in"]), 0)) + int(ck.get("n", 1))
 	var rk: Dictionary = s.get("rack", {})
 	if not rk.is_empty():
-		back[String(rk["in"])] = int(back.get(String(rk["in"]), 0)) + 1
+		back[String(rk["in"])] = int(back.get(String(rk["in"]), 0)) + int(rk.get("n", 1))
 	for id: String in s.get("store", {}):
 		back[id] = int(back.get(id, 0)) + int(s["store"][id])
 	var hunt = main.get("hunt")
@@ -1686,52 +1742,12 @@ func _work_step(s: Dictionary, dh: float) -> void:
 func creative_done(_s: Dictionary) -> bool:
 	return main != null and bool(main.get("creative_mode"))
 
-## Силок: взведённый, раз в игровой час может поймать, если героя нет рядом.
-func _snare_step(s: Dictionary, dh: float) -> void:
-	if not bool(s.get("set", false)) or bool(s.get("caught", false)):
-		return
-	var hp: Vector3 = main.hero.position
-	if Vector2(hp.x - s["pos"].x, hp.z - s["pos"].z).length() < 12.0 and dh < 0.2:
-		return
-	s["t_set"] = float(s.get("t_set", 0.0)) + dh
-	if float(s["t_set"]) < 1.0:
-		return
-	s["t_set"] = float(s["t_set"]) - 1.0
-	var h: float = main.t_hours
-	# зверь ходит в сумерки и на рассвете чаще
-	var p := 0.07 + (0.06 if (h < 8.0 or h > 17.0) else 0.0)
-	if float(main.weather.precip) > 0.5:
-		p *= 0.5
-	if randf() < p:
-		s["caught"] = true
-		s["set"] = false
-		_refresh(s)
-		main._say("Силок сработал")
-
+## Силки и кулёмы — traps.gd; здесь тонкие обёртки (старые вызовы и тесты).
 func snare_take(s: Dictionary) -> void:
-	if not bool(s.get("caught", false)):
-		return
-	if not can_carry("carcass_small"):
-		main._say("Короб полон")
-		return
-	give("carcass_small", 1)
-	s["caught"] = false
-	s["set"] = false
-	s["dur"] = maxf(0.05, float(s["dur"]) - 0.15)
-	_refresh(s)
-	main._say("В силке был заяц")
+	traps.take(s)
 
 func snare_set(s: Dictionary) -> void:
-	if bool(s.get("set", false)):
-		return
-	if count("fiber") < 1:
-		main._say("Нужно лыко")
-		return
-	take("fiber", 1)
-	s["set"] = true
-	s["t_set"] = 0.0
-	_refresh(s)
-	main._say("Силок взведён")
+	traps.arm(s)
 
 ## Прочность в процентах для подписи.
 func dur_text(s: Dictionary) -> String:
@@ -1923,7 +1939,7 @@ func _run_test() -> void:
 # ======================================================================
 # --- core: сохранение (save.gd, раздел «camp»): постройки, хранилища, огонь и готовка,
 # стройка и изба (стадия, внесённое, мебель, печь, сушило), прочность ---
-const _SKEEP := ["store", "dur", "fuel", "lit", "cook", "stage", "have", "prog", "furn", "stove_fuel", "stove_lit", "rack", "roof_snow", "snow_piles", "bprog", "set", "caught", "t_set"]
+const _SKEEP := ["store", "dur", "fuel", "lit", "cook", "stage", "have", "prog", "furn", "stove_fuel", "stove_lit", "rack", "roof_snow", "snow_piles", "bprog", "set", "caught", "t_set", "prey", "bait", "bait_t", "since", "masked", "caught_t", "ages"]
 
 func to_save() -> Dictionary:
 	var SV = preload("res://scripts/save.gd")
@@ -1934,12 +1950,16 @@ func to_save() -> Dictionary:
 			if s.has(k):
 				e[k] = SV.enc(s[k])
 		out.append(e)
-	return {"list": out}
+	return {"list": out, "trap_log": trap_log.duplicate(true)}
 
 func from_save(d: Dictionary) -> void:
 	var SV = preload("res://scripts/save.gd")
 	for s: Dictionary in list.duplicate():
 		remove(s)
+	trap_log.clear()
+	for t: Array in d.get("trap_log", []):
+		if t.size() >= 4:
+			trap_log.append([float(t[0]), float(t[1]), float(t[2]), String(t[3])])
 	for e: Dictionary in d.get("list", []):
 		var type := String(e["type"])
 		if not DEFS.has(type):
@@ -1953,13 +1973,27 @@ func from_save(d: Dictionary) -> void:
 		s["store"] = SV.int_dict(s.get("store", {}))
 		if s.has("have"):
 			s["have"] = SV.int_dict(s["have"])
-		for k2: String in ["dur", "fuel", "prog", "stove_fuel", "bprog", "t_set"]:
+		for k2: String in ["dur", "fuel", "prog", "stove_fuel", "bprog", "t_set", "bait_t", "since", "caught_t"]:
 			if s.has(k2):
 				s[k2] = float(s[k2])
+		if s.has("ages"):
+			var ag: Dictionary = {}
+			for aid: String in s["ages"]:
+				var arr: Array = []
+				for v in s["ages"][aid]:
+					arr.append(float(v))
+				ag[aid] = arr
+			s["ages"] = ag
+		var rk0: Dictionary = s.get("rack", {})
+		if not rk0.is_empty():
+			rk0["t"] = float(rk0["t"])
+			rk0["need"] = float(rk0["need"])
+			rk0["n"] = int(rk0.get("n", 1))
 		var ck: Dictionary = s.get("cook", {})
 		if not ck.is_empty():
 			ck["t"] = float(ck["t"])
 			ck["need"] = float(ck["need"])
+			ck["n"] = int(ck.get("n", 1))
 		var fl: Array = []
 		for f: Dictionary in s.get("furn", []):
 			var f2 := f.duplicate()

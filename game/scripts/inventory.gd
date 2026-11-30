@@ -605,10 +605,13 @@ func _use() -> void:
 		return
 	# сначала списываем вещь: съеденное не остаётся в коробе и не пропадает без эффекта
 	var id := sel
+	var stale: float = main.preserve.freshness(id) if main.get("preserve") != null else -1.0   # порча: до списания штуки
 	if not remove_item(id, 1):
 		main._say("Эту вещь сейчас нельзя использовать")
 		return
 	var e: Array = d.get("eat", [0.0, 0.0, 0.0])
+	if stale >= 0.0:
+		e = main.preserve.eat_adjust(e, stale)
 	# --- core: миска и ложка (сытнее), горячее греет — main.core_eat() ---
 	if main.has_method("core_eat"):
 		e = main.core_eat(id, e)
@@ -618,7 +621,7 @@ func _use() -> void:
 	if float(e[2]) < 0.0:
 		main.health = maxf(0.05, float(main.health) + float(e[2]))
 		main.flash.color.a = 0.25
-		main._say("Мухомор! Отравление")
+		main._say("Мухомор! Отравление" if id == "amanita" else "Живот скрутило: сырое, несвежее или тухлое")
 	else:
 		if float(e[2]) > 0.0:
 			main.health = minf(1.0, float(main.health) + float(e[2]))
@@ -1305,6 +1308,8 @@ func _draw_pack(ci: CanvasItem, f: Font, w: float) -> void:
 		var desc: String = ITEMS.get(sel, {}).get("desc", "")
 		ci.draw_multiline_string(f, Vector2(dr.position.x + 14, 466), desc, HORIZONTAL_ALIGNMENT_LEFT, dr.size.x - 28, 20, 5, INK)
 		var eff := _effects(sel)
+		if main.get("preserve") != null and main.preserve.is_perishable(sel):
+			eff.append(main.preserve.fresh_text(sel))
 		if not eff.is_empty():
 			var bad: bool = ITEMS.get(sel, {}).has("eat") and float((ITEMS[sel]["eat"] as Array)[2]) < 0.0
 			ci.draw_multiline_string(f, Vector2(dr.position.x + 14, 578), ", ".join(eff), HORIZONTAL_ALIGNMENT_LEFT, dr.size.x - 28, 19, 2, BAD_C if bad else OK_C)

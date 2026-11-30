@@ -7,6 +7,8 @@ extends Control
 ##   Баланс   — 75 %, 60 кадров, тени 2048 на 32 м, трава 2 клетки (как раньше), звери 12, осадки 100 %;
 ##   Качество — 90 %, 60 кадров, тени 4096 на 40 м, звери 24.
 ## Предел кадров (30/45/60/90/120) — отдельно; на экране 120 Гц без предела телефон греется вдвое.
+## Тепловой регулятор (scripts/thermal.gd): по накопленной нагрузке ступенчато и плавно снижает разрешение, тени, число зверей
+## с анимацией, осадки и дальность травы (уровень 0–3 в листе настроек); возвращает при паузе/простое.
 ## Если средний кадр дольше 20 мс 10 секунд подряд — один раз предлагается «Экономия» (не навязывается).
 
 var CFG_OVERRIDE := ""   # для тестов
@@ -39,6 +41,17 @@ var adaptive_scale := 1.0
 var _adaptive_low_t := 0.0
 var _adaptive_high_t := 0.0
 var _adaptive_frame_ms := 16.7
+const THERMAL = preload("res://scripts/thermal.gd")
+var thermal = THERMAL.new()
+var thermal_on := true
+var _thermal_lbl: Label
+var _last_input_ms := 0
+var _th_scale := 1.0     # применённые (квантованные) тепловые множители
+var _th_shadow := 1.0
+var _th_anim := 1.0
+var _th_precip := 1.0
+var _th_veg := 1.0
+var _th_grass_drop := false
 var _hint_acc := 0.0
 var _hint_n := 0
 var _hint_sum := 0.0
@@ -133,19 +146,19 @@ func apply() -> void:
 	# FSR в Godot 4.3 есть только в Forward+; у мобильного рендера — билинейное масштабирование
 	var method := String(ProjectSettings.get_setting("rendering/renderer/rendering_method", "mobile"))
 	vp.scaling_3d_mode = Viewport.SCALING_3D_MODE_FSR if method == "forward_plus" else Viewport.SCALING_3D_MODE_BILINEAR
-	vp.scaling_3d_scale = maxf(0.5, float(p["scale"]) * adaptive_scale)
+	vp.scaling_3d_scale = maxf(0.5, float(p["scale"]) * adaptive_scale * _th_scale)
 	vp.msaa_3d = Viewport.MSAA_DISABLED
 	RenderingServer.directional_shadow_atlas_set_size(int(p["shadow"]), true)
 	if main != null:
 		if main.sun != null:
-			main.sun.directional_shadow_max_distance = float(p["sh_dist"])
+			main.sun.directional_shadow_max_distance = float(p["sh_dist"]) * _th_shadow
 		if main.env != null:
 			main.env.glow_enabled = bool(p["glow"])
 		if main.animals != null:
-			main.animals.anim_full_n = int(p["anim_n"])
+			main.animals.anim_full_n = maxi(3, int(round(float(p["anim_n"]) * _th_anim)))
 		if main.weather != null:
-			main.weather.precip_k = float(p["precip"])
-		main.apply_range_quality(float(p["veg_k"]), int(p["grass_rad"]))
+			main.weather.precip_k = float(p["precip"]) * _th_precip
+		main.apply_range_quality(float(p["veg_k"]) * _th_veg, maxi(1, int(p["grass_rad"]) - (1 if _th_grass_drop else 0)))
 	AudioServer.set_bus_volume_db(0, linear_to_db(maxf(volume, 0.0001)))
 	_refresh()
 
@@ -200,6 +213,7 @@ func _build_sheet() -> void:
 	sv.pressed.connect(_save_now)
 	var cl := _btn("Закрыть", Rect2(480, 540, 420, 84), 28)
 	cl.pressed.connect(close)
+	_thermal_lbl = _label(thermal_text(), Vector2(40, 506), 21)
 	creative_btn = _btn(_creative_text(), Rect2(40, 636, 860, 68), 24)
 	creative_btn.pressed.connect(_toggle_creative_mode)
 	sheet.offset_top = -330.0
@@ -234,6 +248,8 @@ func _refresh() -> void:
 	for i in _f_btns.size():
 		(_f_btns[i] as Button).modulate = Color(1, 1, 1) if FPS_OPTIONS[i] == fps else Color(1, 1, 1, 0.55)
 	_info.text = "%s · 3D %d%% разрешения · тени %d" % [PRESETS[preset]["info"], int(float(PRESETS[preset]["scale"]) * 100.0), int(PRESETS[preset]["shadow"])]
+	if _thermal_lbl != null:
+		_thermal_lbl.text = thermal_text()
 	_vol.set_value_no_signal(round(volume * 100.0))
 	_vol_lbl.text = "%d%%" % int(round(volume * 100.0))
 
@@ -294,6 +310,7 @@ func close() -> void:
 func _process(delta: float) -> void:
 	if main == null or main.hero == null:
 		return
+	_thermal_tick(delta)
 	_adaptive_tick(delta)
 	_hint_tick(delta)
 	var inv_open: bool = main.inventory != null and (main.inventory.is_open() or main.hero.pack_stage != "")
@@ -328,7 +345,48 @@ func _adaptive_tick(delta: float) -> void:
 		_adaptive_high_t = 0.0
 		changed = true
 	if changed:
-		get_viewport().scaling_3d_scale = maxf(0.5, float(PRESETS[preset]["scale"]) * adaptive_scale)
+		get_viewport().scaling_3d_scale = maxf(0.5, float(PRESETS[preset]["scale"]) * adaptive_scale * _th_scale)
+
+func _input(e: InputEvent) -> void:
+	if e is InputEventScreenTouch or e is InputEventScreenDrag or e is InputEventKey or e is InputEventMouseButton:
+		_last_input_ms = Time.get_ticks_msec()
+
+func thermal_text() -> String:
+	return "Тепловой уровень: %d из 3%s" % [thermal.level, " · нагрузка снижена" if thermal.level > 0 else " · полное качество"]
+
+## Тепловой регулятор (scripts/thermal.gd). Работает и на паузе (остывание), применяет
+## множители только при заметном изменении (квант), чтобы не пересоздавать буферы каждый кадр.
+func _thermal_tick(delta: float) -> void:
+	if not thermal_on or OS.get_environment("PERF") != "":
+		return
+	var rest: bool = get_tree().paused or (main.inventory != null and main.inventory.is_open())
+	var target_ms := 1000.0 / float(maxi(fps, 30))
+	var pressure := clampf((_adaptive_frame_ms / target_ms - 0.8) / 0.4, 0.0, 1.0)
+	var age := float(Time.get_ticks_msec() - _last_input_ms) / 1000.0
+	var lvl_before: int = thermal.level
+	thermal.tick(delta, preset, fps, rest, pressure, age)
+	if thermal_apply() or lvl_before != thermal.level:
+		_refresh()
+
+## Применить квантованные множители; true, если что-то изменилось.
+func thermal_apply() -> bool:
+	var ns := snappedf(thermal.k_scale(), 0.02)
+	var nsh := snappedf(thermal.k_shadow(), 0.05)
+	var na := snappedf(thermal.k_anim(), 0.05)
+	var np := snappedf(thermal.k_precip(), 0.05)
+	var nv := snappedf(thermal.k_veg(), 0.025)
+	var gd: bool = thermal.grass_drop(_th_grass_drop)
+	if is_equal_approx(ns, _th_scale) and is_equal_approx(nsh, _th_shadow) and is_equal_approx(na, _th_anim) \
+			and is_equal_approx(np, _th_precip) and is_equal_approx(nv, _th_veg) and gd == _th_grass_drop:
+		return false
+	_th_scale = ns
+	_th_shadow = nsh
+	_th_anim = na
+	_th_precip = np
+	_th_veg = nv
+	_th_grass_drop = gd
+	apply()
+	return true
 
 ## Подсказка «Экономия»: средний кадр > 20 мс за 10 с (только при пределе от 45 кадров, не на паузе, один раз).
 func _hint_tick(delta: float) -> void:
