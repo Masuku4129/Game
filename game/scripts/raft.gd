@@ -38,7 +38,7 @@ var _peg_mi := MeshInstance3D.new()
 const MOOR_DIST := 4.0        # привязывается, если берег ближе (от середины плота; от борта ~3 м)
 const DRIFT_K := 0.3          # брошенный непривязанный плот дрейфует со скоростью течения x DRIFT_K
 const POLE_HOLD := 0.3        # шест упёрт в дно, ввода нет: течение действует на 30%
-const HAND_THRUST := 0.8      # тяга руками без шеста
+const HAND_THRUST := 1.3      # тяга руками без шеста
 const POLE_THRUST := 2.1      # тяга шестом
 
 const FOAM_SHADER := """
@@ -110,6 +110,17 @@ func ok_at(p: Vector2, yw: float) -> bool:
 			break
 	_self_chk = false
 	return ok
+
+## Запас под днищем: минимум по углам (глубина − осадка); блокер на углу — сильный минус.
+func margin_at(p: Vector2, yw: float) -> float:
+	_self_chk = true
+	var m := 9.0
+	for c: Vector2 in _corners(p, yw):
+		m = minf(m, depth_at(c.x, c.y) - MIN_DEPTH)
+		if main.blocked(c.x, c.y, 0.25):
+			m = minf(m, -1.0)
+	_self_chk = false
+	return m
 
 ## Твёрдое тело пустого плота (повёрнутый прямоугольник HALF): (dx, dz — куда выталкивать, глубина) для точки
 ## с радиусом ходока rad; z = 0 — свободно. Пока герой на плоту, плот не препятствие.
@@ -379,25 +390,41 @@ func hero_tick(delta: float) -> void:
 	var p2 := Vector2(pos.x, pos.z)
 	var moved := false
 	if step.length() > 0.00001:
-		if ok_at(p2 + step, yaw):
+		# если плот уже сидит на мели (угол на дне) — любое движение, не ухудшающее запас, разрешено: можно отплыть
+		var m0 := margin_at(p2, yaw)
+		if m0 < 0.0:
+			# сидим на мели/у колышка: мягко выталкиваем в сторону большего запаса
+			var bd := Vector2.ZERO
+			var bm := m0
+			for k in 8:
+				var a := TAU * k / 8.0
+				var dv := Vector2(cos(a), sin(a))
+				var mm := margin_at(p2 + dv * 0.6, yaw)
+				if mm > bm:
+					bm = mm
+					bd = dv
+			step += bd * 0.5 * delta
+		var can := func(q: Vector2) -> bool:
+			return ok_at(q, yaw) or (m0 < 0.0 and margin_at(q, yaw) >= m0 - 0.002)
+		if can.call(p2 + step):
 			p2 += step
 			moved = true
-		elif ok_at(p2 + Vector2(step.x, 0.0), yaw):
+		elif can.call(p2 + Vector2(step.x, 0.0)):
 			p2.x += step.x
 			vel.y *= 0.2
 			moved = true
-		elif ok_at(p2 + Vector2(0.0, step.y), yaw):
+		elif can.call(p2 + Vector2(0.0, step.y)):
 			p2.y += step.y
 			vel.x *= 0.2
 			moved = true
 		else:
-			# мель или берег: плот упирается, отталкивается назад
+			# мель или берег: плот упирается и останавливается (не отскакивает — иначе кажется, что управление наоборот)
 			if vel.length() > 0.5 and _bump_t <= 0.0:
 				_bump_t = 0.8
 				if main.sfx != null:
 					main.sfx.play_at("thud", Vector3(pos.x, pos.y, pos.z), -6.0, 0.7)
 				main._say("Плот упёрся в мель или берег. Оттолкнитесь в другую сторону.")
-			vel = -vel * 0.15
+			vel *= 0.3
 	_bump_t = maxf(0.0, _bump_t - delta)
 	pos.x = p2.x
 	pos.z = p2.y
@@ -409,7 +436,10 @@ func hero_tick(delta: float) -> void:
 		want = atan2(d.x, d.y)
 	elif vel.length() > 0.3:
 		want = atan2(vel.x, vel.y)
-	yaw = lerp_angle(yaw, want, minf(1.0, 1.2 * delta))
+	var ny := lerp_angle(yaw, want, minf(1.0, 1.2 * delta))
+	# разворот только если углы повёрнутого корпуса не садятся на мель
+	if ok_at(p2, ny) or margin_at(p2, ny) >= margin_at(p2, yaw):
+		yaw = ny
 	# толчок шестом: удар и плеск в такт гребкам
 	if thrust > 0.0:
 		_push_t -= delta

@@ -18,7 +18,7 @@ const INV = preload("res://scripts/inventory.gd")
 const PRESETS := [
 	{"name": "Экономия", "scale": 0.6, "fps": 45, "shadow": 1024, "sh_dist": 22.0, "glow": false, "anim_n": 6, "grass_rad": 1, "veg_k": 0.7, "precip": 0.5, "info": "Меньше нагрев и расход батареи"},
 	{"name": "Баланс", "scale": 0.75, "fps": 60, "shadow": 2048, "sh_dist": 32.0, "glow": true, "anim_n": 12, "grass_rad": 2, "veg_k": 1.0, "precip": 1.0, "info": "Плавно и в меру прохладно"},
-	{"name": "Качество", "scale": 0.9, "fps": 60, "shadow": 4096, "sh_dist": 40.0, "glow": true, "anim_n": 24, "grass_rad": 2, "veg_k": 1.0, "precip": 1.0, "info": "Чётче картинка, телефон греется"},
+	{"name": "Качество", "scale": 0.8, "fps": 60, "shadow": 3072, "sh_dist": 36.0, "glow": true, "anim_n": 16, "grass_rad": 2, "veg_k": 1.0, "precip": 1.0, "info": "Чётче картинка, телефон греется"},
 ]
 
 var main: Node3D

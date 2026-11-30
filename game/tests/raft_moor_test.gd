@@ -46,6 +46,7 @@ func _run() -> void:
 	_test_solid()
 	_test_board_dismount()
 	_test_balance()
+	_test_shore_escape()
 	print("raft_moor_test: ", "PASS" if fails == 0 else "FAIL (%d)" % fails)
 	quit(0 if fails == 0 else 1)
 
@@ -317,5 +318,34 @@ func _test_balance() -> void:
 			_check(up_hand < 0.0, "руками без шеста не выгрести против обычного течения (%.2f)" % up_hand)
 	main.weather.wet = 0.0
 	main.weather.flood = 0.0
+	hero.on_raft = false
+	raft.boarded = false
+
+## У берега с любым курсом: толкаем от берега — плот должен отойти (не залипать, не ехать назад).
+func _test_shore_escape() -> void:
+	var sp := _shore_spot()
+	_check(sp != Vector3.INF, "место у берега для отплытия")
+	if sp == Vector3.INF:
+		return
+	for k in 6:
+		var yw := TAU * k / 6.0
+		raft.has = true
+		raft.boarded = true
+		hero.on_raft = true
+		raft.moored = false
+		raft.pos = sp
+		raft.yaw = yw
+		raft.vel = Vector2.ZERO
+		var shore: Vector3 = raft.shore_point(Vector2(sp.x, sp.z), 3.2)
+		var away := (Vector2(sp.x, sp.z) - Vector2(shore.x, shore.z)).normalized()
+		# джойстик в мировом направлении away при cam_yaw = 0: move_vec = away
+		hero.cam_yaw = 0.0
+		hero.move_vec = away
+		var p0 := Vector2(sp.x, sp.z)
+		for i in 240:
+			raft.hero_tick(1.0 / 60.0)
+		var moved := (Vector2(raft.pos.x, raft.pos.z) - p0).dot(away)
+		_check(moved > 0.6, "плот отходит от берега (курс %d°): сдвиг %.2f м" % [int(rad_to_deg(yw)), moved])
+	hero.move_vec = Vector2.ZERO
 	hero.on_raft = false
 	raft.boarded = false
