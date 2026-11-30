@@ -17,7 +17,7 @@ func _check(ok: bool, msg: String) -> void:
 
 func _states() -> Array:
 	var out: Array = []
-	var ids := ["creative", "raft", "wet", "cold", "warm", "shelter", "bleed", "fracture", "limp", "heavy", "swamp", "thin_ice"]
+	var ids := ["creative", "raft", "wet", "cold", "warm", "shelter", "bleed", "fracture", "limp", "heavy", "swamp", "thin_ice", "sick", "frost", "poison", "infect"]
 	for i in ids.size():
 		out.append(["Состояние %d" % i, Color(0.5, 0.6, 0.7), ids[i], 0.5 if i % 2 == 0 else -1.0])
 	return out

@@ -137,6 +137,17 @@ func _build(winter: bool) -> void:
 		parts = SK.build_animal(self, kind, scale_k, winter)
 	else:
 		parts = AM.build(self, kind, scale_k, male, winter)
+	if not parts.has("model"):
+		# модель без скелета (бобёр): корпус и части кладём в общий узел «model», чтобы и они рисовались
+		# по буферу снимков (иначе бобёр двигался бы рывками раз в тик 20/8 Гц)
+		var wrap := Node3D.new()
+		wrap.name = "Model"
+		add_child(wrap)
+		for c in get_children():
+			if c != wrap and not c.is_queued_for_deletion():
+				remove_child(c)
+				wrap.add_child(c)
+		parts["model"] = wrap
 	_cached_obstacle_radius = clampf(float(parts.get("L", 0.5)) * 0.18, 0.18, 0.75)
 	winter_skin = winter
 	if kind == "deer":
@@ -770,7 +781,7 @@ func tick(delta: float) -> void:
 		return
 	_pv_push(delta, p0, r0)
 
-const PV_BUF := 5
+const PV_BUF := 12
 var _pv_dur := 0.0          # > 0 — зверь рисуется по снимкам (модель смещена от узла)
 var _pv_t: Array = []       # времена снимков (часы _vclock)
 var _pv_p: Array = []       # позиции
@@ -825,7 +836,10 @@ func _pv_push(delta: float, p0: Vector3, r0: float) -> void:
 	_pv_t.append(_vclock)
 	_pv_p.append(position)
 	_pv_y.append(yaw)
-	if _pv_t.size() > PV_BUF:
+	# буфер по времени, а не по числу: хранится один снимок старше момента отрисовки (_vclock - задержка)
+	# и всё новее него; при неровных кадрах интервалы между тиками бывают 20 мс, и 5 снимков не хватало
+	# на задержку 0,17 с — зверь «примерзал» к самому старому снимку, а потом нагонял рывком
+	while _pv_t.size() > 2 and (float(_pv_t[1]) <= _vclock - _pv_delay or _pv_t.size() > PV_BUF):
 		_pv_t.pop_front()
 		_pv_p.pop_front()
 		_pv_y.pop_front()

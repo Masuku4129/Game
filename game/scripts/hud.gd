@@ -31,6 +31,7 @@ var safe_test := Vector4(-1, -1, -1, -1)    # тесты: вырез экран�
 # --- combat: рука, присед ---
 var hand_btn: RoundBtn
 var crouch_btn: RoundBtn
+var ski_btn: RoundBtn     # «Надеть лыжи» / «Снять лыжи»: над кнопкой «Рюкзак», не пересекается с остальными
 # --- /combat ---
 
 ## Кнопка короба: нарисованный берестяной короб с лямками и подписью.
@@ -171,6 +172,10 @@ func setup(m: Node3D) -> void:
 	crouch_btn.offset_top = -150.0
 	crouch_btn.offset_bottom = -16.0
 	crouch_btn.pressed.connect(func() -> void: main.hero.toggle_crouch())
+	ski_btn = _round("skis", "Надеть лыжи", -236.0, -590.0, 120.0)
+	ski_btn.pressed.connect(func() -> void:
+		main.hero.toggle_skis()
+		_ui_t = 0.0)
 	# --- /combat ---
 
 func IT_name(id: String) -> String:
@@ -291,6 +296,13 @@ func _process(delta: float) -> void:
 		crouch_btn.hot = hero.crouch
 		crouch_btn.queue_redraw()
 	# --- /combat ---
+	var on_sk: bool = hero.on_skis()
+	ski_btn.visible = free and (on_sk or hero.has_skis())
+	var sl := "Снять лыжи" if on_sk else "Надеть лыжи"
+	if ski_btn.caption != sl or ski_btn.hot != on_sk:
+		ski_btn.caption = sl
+		ski_btn.hot = on_sk
+		ski_btn.queue_redraw()
 
 ## Значки состояний (промок, мёрзнете, кровотечение…): [[текст, цвет, id, значение 0..1 или -1]].
 ## Рисуются мелкими кружками под основными (hud_rings.gd); id и значение необязательны.

@@ -27,6 +27,8 @@ var main: Node3D
 var preset := 1
 var fps := 60
 var volume := 0.8
+var sfx_volume := 1.0   # шина SFX (разовые звуки, шаги, звери)
+var amb_volume := 1.0   # шина Ambient (фон мира)
 var creative_mode := false
 var creative_btn: Button
 var gear: Button
@@ -35,6 +37,8 @@ var _q_btns: Array = []
 var _f_btns: Array = []
 var _vol: HSlider
 var _vol_lbl: Label
+var _sfx_sl: HSlider
+var _amb_sl: HSlider
 var _info: Label
 var _was_paused := false
 var adaptive_scale := 1.0
@@ -124,6 +128,8 @@ func _load() -> void:
 		if not FPS_OPTIONS.has(fps):
 			fps = 60
 		volume = clampf(float(c.get_value("audio", "volume", 0.8)), 0.0, 1.0)
+		sfx_volume = clampf(float(c.get_value("audio", "sfx", 1.0)), 0.0, 1.0)
+		amb_volume = clampf(float(c.get_value("audio", "amb", 1.0)), 0.0, 1.0)
 		creative_mode = bool(c.get_value("game", "creative_mode", false))
 	else:
 		fps = 60
@@ -133,6 +139,8 @@ func _store() -> void:
 	c.set_value("video", "preset", preset)
 	c.set_value("video", "fps", fps)
 	c.set_value("audio", "volume", volume)
+	c.set_value("audio", "sfx", sfx_volume)
+	c.set_value("audio", "amb", amb_volume)
 	c.set_value("game", "creative_mode", creative_mode)
 	c.save(_cfg_path())
 
@@ -160,6 +168,8 @@ func apply() -> void:
 			main.weather.precip_k = float(p["precip"]) * _th_precip
 		main.apply_range_quality(float(p["veg_k"]) * _th_veg, maxi(1, int(p["grass_rad"]) - (1 if _th_grass_drop else 0)))
 	AudioServer.set_bus_volume_db(0, linear_to_db(maxf(volume, 0.0001)))
+	if main != null and main.get("sfx") != null:
+		main.sfx.apply_volumes()
 	_refresh()
 
 # ---------- лист ----------
@@ -209,15 +219,35 @@ func _build_sheet() -> void:
 	_vol.value_changed.connect(_set_vol)
 	sheet.add_child(_vol)
 	_vol_lbl = _label("", Vector2(770, 450), 28)
-	var sv := _btn("Сохранить игру", Rect2(40, 540, 420, 84), 28)
+	_label("Эффекты", Vector2(40, 506), 26)
+	_sfx_sl = _slider(Vector2(260, 506), gr, ga)
+	_sfx_sl.value_changed.connect(_set_sfx_vol)
+	_label("Фон мира", Vector2(40, 560), 26)
+	_amb_sl = _slider(Vector2(260, 560), gr, ga)
+	_amb_sl.value_changed.connect(_set_amb_vol)
+	var sv := _btn("Сохранить игру", Rect2(40, 650, 420, 84), 28)
 	sv.pressed.connect(_save_now)
-	var cl := _btn("Закрыть", Rect2(480, 540, 420, 84), 28)
+	var cl := _btn("Закрыть", Rect2(480, 650, 420, 84), 28)
 	cl.pressed.connect(close)
-	_thermal_lbl = _label(thermal_text(), Vector2(40, 506), 21)
-	creative_btn = _btn(_creative_text(), Rect2(40, 636, 860, 68), 24)
+	_thermal_lbl = _label(thermal_text(), Vector2(40, 616), 21)
+	creative_btn = _btn(_creative_text(), Rect2(40, 746, 860, 68), 24)
 	creative_btn.pressed.connect(_toggle_creative_mode)
-	sheet.offset_top = -330.0
-	sheet.offset_bottom = 330.0
+	sheet.offset_top = -385.0
+	sheet.offset_bottom = 385.0
+
+func _slider(p: Vector2, gr: StyleBox, ga: StyleBox) -> HSlider:
+	var h := HSlider.new()
+	h.min_value = 0
+	h.max_value = 100
+	h.step = 5
+	h.position = p
+	h.size = Vector2(480, 44)
+	h.focus_mode = Control.FOCUS_NONE
+	h.add_theme_stylebox_override("slider", gr)
+	h.add_theme_stylebox_override("grabber_area", ga)
+	h.add_theme_stylebox_override("grabber_area_highlight", ga)
+	sheet.add_child(h)
+	return h
 
 func _label(t: String, p: Vector2, fs: int) -> Label:
 	var l := Label.new()
@@ -252,6 +282,9 @@ func _refresh() -> void:
 		_thermal_lbl.text = thermal_text()
 	_vol.set_value_no_signal(round(volume * 100.0))
 	_vol_lbl.text = "%d%%" % int(round(volume * 100.0))
+	if _sfx_sl != null:
+		_sfx_sl.set_value_no_signal(round(sfx_volume * 100.0))
+		_amb_sl.set_value_no_signal(round(amb_volume * 100.0))
 
 func _set_preset(i: int) -> void:
 	preset = i
@@ -266,6 +299,16 @@ func _set_fps(v: int) -> void:
 
 func _set_vol(v: float) -> void:
 	volume = v / 100.0
+	_store()
+	apply()
+
+func _set_sfx_vol(v: float) -> void:
+	sfx_volume = v / 100.0
+	_store()
+	apply()
+
+func _set_amb_vol(v: float) -> void:
+	amb_volume = v / 100.0
 	_store()
 	apply()
 

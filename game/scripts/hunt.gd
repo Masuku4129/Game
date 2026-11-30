@@ -402,12 +402,20 @@ func action_label() -> String:
 		var e: Dictionary = carc.get(c, {})
 		if not bool(e.get("done", false)):
 			return ("Разделать: " if float(e.get("p", 0.0)) <= 0.0 else "Дорезать: ") + String(RU.get(c.kind, ""))
+	# след зверя под ногами — осмотреть (ниже «Собрать» и «Пить»: они в hero.action_label идут позже,
+	# поэтому след предлагается, только если рядом нет ни сбора, ни воды)
+	if main.get("feet") != null and main.hero.state != "dead" and main.find_pick(p).is_empty() and not main.near_water(p) and main.find_seat(p).is_empty() \
+			and (main.weather.fire == null or main.weather.fire.action_label() == ""):
+		return String(main.feet.track_label())
 	return ""
 
 ## Нажата кнопка действия с надписью lbl; true — обработано здесь.
 func do_action(lbl: String) -> bool:
 	if lbl == "Прервать":
 		cancel()
+		return true
+	if lbl == "Осмотреть след":
+		main.feet.inspect()
 		return true
 	if lbl.begins_with("Забрать: "):
 		_take_pile(_pile_near(main.hero.position))

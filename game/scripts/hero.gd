@@ -341,7 +341,12 @@ func refresh_clothing() -> void:
 		if gear == null:
 			gear = preload("res://scripts/hero_gear.gd").new()
 			gear.call("setup", self, m_sk)
-		gear.call("apply", main.worn)
+		var gw: Dictionary = main.worn.duplicate()
+		if main.skis_on:
+			gw["snow"] = "skis"            # лыжи на ногах (вытесняют снегоступы)
+		elif int(main.inv.get("skis", 0)) > 0:
+			gw["ski_back"] = true          # лыжи в коробе — висят за спиной
+		gear.call("apply", gw)
 		return
 	var worn: Dictionary = main.worn
 	var fur := _paint(Color(0.72, 0.66, 0.53))
@@ -394,6 +399,11 @@ func _can_walk(p: Vector3) -> bool:
 	# обрыв вниз: шагнуть можно — дальше герой падает
 	if y < position.y - 0.6 or airborne:
 		return _free_at(p)
+	# на лыжах в воду не войти (выйти на мелководье можно)
+	if on_skis() and not airborne and float(main.weather.ice) < 0.85:
+		var wd: float = main.water_level(p.x, p.z) - y
+		if wd > 0.28 and wd > depth:
+			return false
 	var n: Vector3 = main.ground_normal(p.x, p.z)
 	# Проходимые скальные склоны не должны превращаться в невидимую стену.
 	# Почти отвесные участки остаются зоной отдельного лазания.
@@ -603,6 +613,8 @@ func do_action() -> void:
 		return
 	if lbl.begins_with("Собрать"):
 		main.take_pick(main.find_pick(position))
+		if main.sfx != null:
+			main.sfx.play_at("pickup", position + Vector3(0, 0.4, 0), -2.0, randf_range(0.9, 1.15))
 		land_t = 0.55
 		land_k = 0.85
 		return
@@ -668,6 +680,7 @@ func _process_main(delta: float) -> void:
 	var carried_load := 0.0
 	if main.inventory != null:
 		carried_load = clampf(main.inventory.weight() / main.inventory.capacity(), 0.0, 1.0)
+	_ski_tick(delta)
 	# промокание и высыхание ведёт survival.gd (дождь, костёр, укрытие)
 	if state == "dead":
 		pack_abort()
@@ -703,7 +716,7 @@ func _process_main(delta: float) -> void:
 	leg_l.rotation.z = 0.0
 	leg_r.rotation.z = 0.0
 	var mag := minf(move_vec.length(), 1.0)
-	swamp_depth = main.swamp_depth_at(position.x, position.z) if main.has_method("swamp_depth_at") else 0.0
+	swamp_depth = main.swamp_depth_at(position.x, position.z) if main.has_method("swamp_depth_at") and not on_raft and not _in_cabin() else 0.0
 	if swamp_depth > 0.22 and not airborne and depth < 0.6:
 		var exertion := 0.12 + mag * 0.34
 		swamp_sink = minf(1.3, swamp_sink + delta * swamp_depth * exertion)
@@ -727,6 +740,13 @@ func _process_main(delta: float) -> void:
 			f = clampf(1.0 + along * slope * 0.7, 0.5, 1.0)
 		else:
 			f = minf(1.0 + along * slope * 0.2, 1.15)
+		if on_skis():
+			# лыжи: под уклон по снегу катят (до 1.7x), в горку — «ёлочкой», тяжело
+			var sc := ski_cover()
+			if along > 0.0:
+				f = lerpf(f, minf(1.0 + along * slope * 0.9, 1.7), sc)
+			else:
+				f = lerpf(f, clampf(1.0 + along * slope * 1.1, 0.3, 1.0), 0.5 + 0.5 * sc)
 		var stam: float = main.stamina
 		running = mag > 0.92 and stam > 0.08 and (tools == null or tools.can_run()) and not crouch and not _in_cabin()
 		# Масса содержимого короба влияет на походку: пустой и перегруженный
@@ -765,6 +785,10 @@ func _process_main(delta: float) -> void:
 	var accel := 11.0 * (1.0 - minf(sliding * 2.2, 0.92)) * (1.0 - carried_load * 0.22)
 	if on_ice:
 		accel *= 0.45  # лёд скользкий: разгон и торможение вдвое длиннее
+	if on_skis():
+		# скольжение: на снегу разгон и торможение длиннее, на склоне доски сами едут
+		var skc := ski_cover()
+		accel *= lerpf(1.0, 0.55, skc) * (1.0 - clampf((slope - 0.2) * 1.6, 0.0, 0.8) * skc)
 	if airborne:
 		accel = 0.5
 		target = vel
@@ -772,6 +796,8 @@ func _process_main(delta: float) -> void:
 		target *= 0.2
 	vel = vel.move_toward(target, accel * delta)
 	vel.y = 0.0
+	if on_skis() and not airborne and depth < 0.5 and ski_cover() > 0.3 and slope > 0.18:
+		vel += down * minf(slope - 0.15, 0.6) * 5.0 * ski_cover() * delta   # доски сами едут под уклон
 	# Герой внутри препятствия (вещь поставили на него, постройка выросла рядом): плавно выталкиваем
 	# наружу, пока не освободится, — иначе все шаги внутрь блокировки запрещены и он стоит намертво.
 	if not airborne and main.blocked(position.x, position.z, 0.32, position.y):
@@ -796,12 +822,18 @@ func _process_main(delta: float) -> void:
 			var q := position + d * 0.5
 			var nq: Vector3 = main.ground_normal(q.x, q.z)
 			if mag > 0.5 and nq.y < 0.25 and depth < 0.5 and not main.blocked(q.x, q.z, 0.2) and float(main.stamina) > 0.1 and main.ground_at(q.x, q.z) > position.y + 0.3:
-				state = "climb"
+				if on_skis():
+					_ski_say("На лыжах не вскарабкаться. Снимите лыжи")
+				else:
+					state = "climb"
 			vel = Vector3.ZERO
 	# упёрлись в бревно выше колена: через 0,25 с упора — перелезаем (или встаём на него)
 	if mag > 0.5 and step.length() > 0.00001 and Vector2(p.x - position.x, p.z - position.z).length() < step.length() * 0.45 and not airborne and depth < 0.6:
 		_vault_push += delta
-		if _vault_push > 0.25:
+		if _vault_push > 0.25 and on_skis():
+			_vault_push = 0.0
+			_ski_say("На лыжах через бревно не перелезть. Снимите лыжи")
+		elif _vault_push > 0.25:
 			_vault_push = 0.0
 			var vt: Vector3 = main.log_vault(position, d, 0.32)
 			if vt.x < 1e8:
@@ -1014,8 +1046,116 @@ func _update_sink(delta: float) -> void:
 func _sink_slow() -> float:
 	if main.feet == null:
 		return 1.0
-	var gear: float = main.inventory.snow_speed() if main.inventory != null and sink > 0.02 else 1.0   # лыжи
-	return main.feet.slow(Vector2(sink, mud_sink)) * gear / (1.0 + swamp_sink * 1.8)
+	return main.feet.slow(Vector2(sink, mud_sink)) * ski_speed() / (1.0 + swamp_sink * 1.8)
+
+# ---------- лыжи: обувь-инструмент зимы ----------
+# Надеваются кнопкой (toggle_skis). На снегу: быстрее и не вязнут, под уклон катят. Без снега, на льду,
+# в чаще — тяжело и медленно; на лыжах нельзя лазить, перелезать брёвна и входить в воду; в избе и на плоту снимаются.
+const SKI_GROUND_K := 0.55      # скорость на лыжах по голой земле/камням
+const SKI_COVER_DEPTH := 0.12   # глубина снега, с которой лыжи «едут» полностью
+var _ski_msg_t := 0.0
+var _ski_vis := ""
+
+func on_skis() -> bool:
+	return main != null and bool(main.skis_on)
+
+func has_skis() -> bool:
+	return main != null and int(main.inv.get("skis", 0)) > 0
+
+## Покров под ногами для лыж: 0 — голая земля, 1 — снег в полную силу.
+func ski_cover() -> float:
+	if main == null or main.feet == null or _in_cabin():
+		return 0.0
+	return clampf(float(main.feet.snow_depth(position.x, position.z)) / SKI_COVER_DEPTH, 0.0, 1.0)
+
+## Множитель скорости от лыж (1 — не надеты): снег — «snow_speed», земля — тяжело, лёд и чаща — хуже.
+func ski_speed() -> float:
+	if not on_skis():
+		return 1.0
+	var c := ski_cover()
+	var k := lerpf(SKI_GROUND_K, main.inventory.snow_speed(), c)
+	if on_ice:
+		k *= 0.6
+	var fd: float = main.forest_density(position.x, position.z)
+	if fd > 0.45:
+		k *= lerpf(1.0, 0.65, clampf((fd - 0.45) / 0.4, 0.0, 1.0))   # подлесок, бурелом
+	return k
+
+## Дополнительный расход сил на лыжах вне снега/льда/чащи (main._update_stats).
+func ski_drain() -> float:
+	if not on_skis() or not moving:
+		return 0.0
+	var fd: float = main.forest_density(position.x, position.z)
+	return (1.0 - ski_cover()) * 0.005 + (0.003 if on_ice else 0.0) + clampf((fd - 0.45) / 0.4, 0.0, 1.0) * 0.002
+
+func _ski_say(t: String) -> void:
+	if _ski_msg_t <= 0.0:
+		_ski_msg_t = 5.0
+		main._say(t)
+
+func _ski_block_reason() -> String:
+	if _in_cabin():
+		return "В избе лыжи не нужны"
+	if on_raft:
+		return "На плоту лыжи не надеть"
+	if swimb > 0.2 or depth > 0.3:
+		return "В воде лыжи не надеть"
+	if swamp_sink > 0.3:
+		return "В трясине лыжи не надеть"
+	if airborne or state != "walk":
+		return "Сейчас не получится"
+	return ""
+
+## Кнопка «Надеть лыжи» / «Снять лыжи» (HUD и рюкзак).
+func toggle_skis() -> void:
+	if main == null or state == "dead":
+		return
+	if on_skis():
+		main.skis_on = false
+		refresh_clothing()
+		main._say("Лыжи сняты и закинуты за спину")
+		land_t = 0.7
+		land_k = 0.45
+		return
+	if not has_skis():
+		main._say("Нет лыж")
+		return
+	var why := _ski_block_reason()
+	if why != "":
+		main._say(why)
+		return
+	main.skis_on = true
+	refresh_clothing()
+	var c := ski_cover()
+	main._say("Лыжи надеты: по снегу легко, по земле и в чаще тяжело" if c > 0.5 else "Лыжи надеты, но снега мало: по земле идти тяжело")
+	vel = Vector3.ZERO
+	land_t = 0.9
+	land_k = 0.5
+
+## Каждый кадр: лыжи сами снимаются в избе, на плоту, в воде, при пропаже; вид (ноги/спина) обновляется.
+func _ski_tick(delta: float) -> void:
+	_ski_msg_t = maxf(0.0, _ski_msg_t - delta)
+	if main.skis_on:
+		var why := ""
+		if not has_skis():
+			why = "Лыж больше нет"
+		elif _in_cabin():
+			why = "Лыжи сняты у порога"
+		elif on_raft:
+			why = "Лыжи сняты: плот"
+		elif depth > 0.45 or swimb > 0.2:
+			why = "Лыжи сняты: вода"
+		if why != "":
+			main.skis_on = false
+			main._say(why)
+		elif move_vec.length() > 0.5 and not airborne and float(main.weather.ice) < 0.85:
+			var q := position + Vector3(move_vec.x, 0, move_vec.y).normalized().rotated(Vector3.UP, cam_yaw) * 0.7
+			if main.water_level(q.x, q.z) - main.ground_at(q.x, q.z) > 0.28:
+				_ski_say("На лыжах в воду нельзя. Снимите лыжи")
+	var key := "on" if main.skis_on else ("back" if has_skis() else "")
+	if key != _ski_vis:
+		_ski_vis = key
+		refresh_clothing()
 
 ## Падение: руки в стороны и вверх, ноги поджаты. Приземление: глубокий присед.
 func _pose_fall_land() -> void:
@@ -1192,6 +1332,8 @@ func _process_climb(delta: float) -> void:
 
 # ---------- готовая модель с анимациями (Quaternius, CC0) ----------
 const SK = preload("res://scripts/skin.gd")
+const HA = preload("res://scripts/hero_anim.gd")      # выбор походки и переходы клипов
+const HSKI = preload("res://scripts/hero_ski.gd")     # лыжная походка, палки, снежная пыль
 const HS = preload("res://scripts/hero_skin.gd")
 var model: Node3D
 var m_ap: AnimationPlayer
@@ -1230,6 +1372,8 @@ func _build_model() -> void:
 	# пояс с ножом, короб за спиной со скаткой и котелком
 	_attach(sk, tsk, "pelvis", _loft([[0.0, 0.2, 0.165, 0.0], [0.07, 0.195, 0.16, 0.0]], 22, false, false), belt, Vector3(0, hipy + 0.07, 0.0))
 	_build_pack(sk, ty, wood, roll, metal, belt)
+	ski_fx = HSKI.new()
+	ski_fx.setup(self, sk)
 	# нож, топор, копьё: в руке и на поясе (после модификатора короба — поверх его позы)
 	tools = preload("res://scripts/hero_tools.gd").new()
 	add_child(tools)
@@ -1248,16 +1392,28 @@ func _attach(sk: Skeleton3D, tsk: Transform3D, bone: String, mesh: Mesh, m: Mate
 	mi.transform = (tsk * sk.get_bone_global_rest(bi)).affine_inverse() * want
 	ba.add_child(mi)
 
-func _play(n: String, sc: float = 1.0, blend: float = 0.25) -> void:
+func _play(n: String, sc: float = 1.0, blend: float = -1.0) -> void:
 	var a := SK.find_anim(m_ap, [n])
 	if a != "" and a != m_cur:
-		m_ap.play(a, blend)
+		# время перехода — по паре клипов (hero_anim.gd); шаг ↔ бег переносит фазу, а не начинает с нуля
+		var from_n := m_cur.get_slice("/", m_cur.get_slice_count("/") - 1)
+		var to_n := a.get_slice("/", a.get_slice_count("/") - 1)
+		var bt := blend if blend >= 0.0 else HA.blend_time(from_n, to_n)
+		var ph := -1.0
+		if m_cur != "" and HA.keeps_phase(from_n, to_n) and m_ap.current_animation_length > 0.0:
+			ph = m_ap.current_animation_position / m_ap.current_animation_length
+		m_ap.play(a, bt)
+		if ph >= 0.0:
+			m_ap.seek(ph * m_ap.get_animation(a).length, false)
 		m_cur = a
 	m_ap.speed_scale = sc
 
 ## Скорость земли клипов (м/с при speed_scale = 1), см. tests/hero_stride_probe.gd.
 const STRIDE_WALK := 0.97
 const STRIDE_JOG := 4.2
+var _gait := "idle"       # походка с гистерезисом (hero_anim.gd)
+var _air_t := 0.0         # сколько в воздухе: клип прыжка не мигает на кочках
+var ski_fx                # hero_ski.gd: лыжная походка (создаётся вместе с моделью)
 
 func _animate_model(delta: float) -> void:
 	if model == null:
@@ -1270,6 +1426,9 @@ func _animate_model(delta: float) -> void:
 	# GLB-модель должна опускаться вместе с физическим провалом в трясину,
 	# а не только с мелкой грязью из карты следов.
 	model.position = Vector3(0, -mud_sink - swamp_sink * 0.72, 0)
+	_air_t = _air_t + delta if airborne else 0.0
+	if ski_fx != null:
+		ski_fx.update(delta, _hspeed)   # лыжи: веса режимов, наклон по склону, палки, пыль, звук
 	if state == "dead":
 		_play("Death01", 1.0, 0.2)
 		return
@@ -1312,7 +1471,7 @@ func _animate_model(delta: float) -> void:
 		if cl_a != null and cl_a.length > 0.0:
 			m_ap.seek(fposmod(climb_t, cl_a.length), true)
 		return
-	if airborne and vy < -2.5:
+	if airborne and vy < -2.5 and _air_t > 0.1:
 		_play("Jump", 1.0, 0.15)
 		return
 	# --- combat: присед ---
@@ -1320,18 +1479,26 @@ func _animate_model(delta: float) -> void:
 		if swimb > 0.3 or (tools != null and not tools.can_crouch()):
 			crouch = false
 		elif _hspeed > 0.15:
-			_play("Crouch_Fwd", clampf(_hspeed / 0.85, 0.6, 1.4), 0.3)
+			_play("Crouch_Fwd", clampf(_hspeed / 0.85, 0.3, 1.5), 0.3)
 			return
 		else:
 			_play("Crouch_Idle", 1.0, 0.3)
 			return
 	# --- /combat ---
+	# лыжи надеты: база — Idle, ноги, таз, корпус и руки с палками ведёт модификатор hero_ski.gd
+	if ski_fx != null and ski_fx.active:
+		_play("Idle", 1.0, 0.3)
+		model.rotation = Vector3(ski_fx.pitch, body.rotation.y, ski_fx.roll)
+		return
 	# Темп клипа = скорость тела / скорость земли клипа (замер tests/hero_stride_probe.gd:
 	# Walk ≈ 0.97 м/с, Jog_Fwd ≈ 4.2 м/с при масштабе 1), иначе ноги скользят по земле.
-	if _hspeed > 2.2:
-		_play("Jog_Fwd", clampf(_hspeed / STRIDE_JOG, 0.52, 1.7))
-	elif _hspeed > 0.2:
-		_play("Walk", clampf(_hspeed / STRIDE_WALK, 0.5, 1.85))
+	_gait = HA.gait(_gait, _hspeed)
+	if _gait == "sprint":
+		_play("Sprint", HA.scale_for("sprint", _hspeed))
+	elif _gait == "jog":
+		_play("Jog_Fwd", HA.scale_for("jog", _hspeed))
+	elif _gait == "walk":
+		_play("Walk", HA.scale_for("walk", _hspeed))
 	else:
 		_play("Idle")
 	# наклон корпуса вперёд на бегу и крен на поворотах: тело «входит» в движение, а не скользит прямым
@@ -1343,7 +1510,7 @@ func _animate_model(delta: float) -> void:
 	var kl: float = minf(1.0, delta * 6.0)
 	_lean_x = lerpf(_lean_x, want_x, kl)
 	_lean_z = lerpf(_lean_z, want_z, kl)
-	model.rotation = Vector3(_lean_x, yaw_now, _lean_z)
+	model.rotation = Vector3(_lean_x + (ski_fx.pitch if ski_fx != null else 0.0), yaw_now, _lean_z)
 
 
 # ---------- короб: снять со спины, поставить перед собой, открыть; обратно — закинуть на плечи ----------
@@ -1522,7 +1689,7 @@ func pack_open() -> bool:
 	if main != null:
 		var f := Vector3(sin(body.rotation.y), 0, cos(body.rotation.y))
 		var gp := position + f * 0.78
-		_pk_gy = clampf(float(main.ground_at(gp.x, gp.z)) - position.y, -0.25, 0.25) + mud_sink
+		_pk_gy = clampf(stand_y(gp.x, gp.z) - position.y, -0.25, 0.25) + mud_sink
 	pack.reparent(m_sk, true)
 	_play("Fixing_Kneeling", 0.0, 0.0)
 	return true
@@ -1575,7 +1742,17 @@ func _process_pack(delta: float) -> void:
 			_play("Idle", 1.0, 0.3)
 			return
 	if main != null:
-		position.y = lerpf(position.y, float(main.ground_at(position.x, position.z)), minf(1.0, 8.0 * delta))
+		position.y = lerpf(position.y, stand_y(position.x, position.z), minf(1.0, 8.0 * delta))
+
+## Высота, на которой герой стоит в точке: земля, а на льду над водой — поверхность льда (а не дно под ним).
+func stand_y(x: float, z: float) -> float:
+	var g: float = main.ground_at(x, z)
+	if float(main.weather.ice) >= 0.85:
+		var wl: float = main.water_level(x, z)
+		var in_hole := ice_hole_t > 0.0 and Vector2(x - ice_hole_pos.x, z - ice_hole_pos.z).length() < 2.4
+		if wl - g > 0.25 and not in_hole:
+			return maxf(g, wl)
+	return g
 
 ## Время в Fixing_Kneeling: опускание на колено, пока короб идёт вниз.
 func _pk_anim_time() -> float:

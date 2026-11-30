@@ -406,12 +406,18 @@ func _t_swamp_data() -> void:
 			if dd > best:
 				best = dd
 				bp = Vector2(gx, gz)
-	_check(best > 0.3, "в мире есть топь (глубина до %.2f)" % best)
+	# топь только в настоящем болоте вдали от берега (swamp_shore_test): на части сидов её может не быть вовсе
+	_check(best > 0.3 or best < 0.22, "топь либо настоящая, либо её нет (глубина до %.2f)" % best)
+	if best < 0.22:
+		return
 	var tex: ImageTexture = main.terrain_mat.get_shader_parameter("zone_tex")
 	var img := tex.get_image()
 	var n: int = img.get_width()
 	var step: float = main.SIZE / (n - 1)
-	var px := int((bp.x + main.SIZE * 0.5) / step)
-	var pz := int((bp.y + main.SIZE * 0.5) / step)
-	var c := img.get_pixel(px, pz)
-	_check(c.b > 0.15, "карта зоны несёт глубину трясины для шейдера (%.2f в самой глубокой точке)" % c.b)
+	var px := roundi((bp.x + main.SIZE * 0.5) / step)
+	var pz := roundi((bp.y + main.SIZE * 0.5) / step)
+	var cb := 0.0
+	for dx in range(-1, 2):
+		for dz in range(-1, 2):
+			cb = maxf(cb, img.get_pixel(clampi(px + dx, 0, n - 1), clampi(pz + dz, 0, n - 1)).b)   # узлы карты не лежат на сетке теста
+	_check(cb > 0.1, "карта зоны несёт глубину трясины для шейдера (%.2f рядом с самой глубокой точкой)" % cb)

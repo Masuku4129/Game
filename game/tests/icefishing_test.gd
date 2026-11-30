@@ -73,10 +73,36 @@ func _run() -> void:
 	_check(float(main.stamina) < s0, "рубка тратит силы")
 	var h: Dictionary = fs.holes[0]
 	_check(h["node"] != null and is_instance_valid(h["node"]), "у проруби есть узел")
-	# рядом: ловить, а не рубить
-	hero.position = (h["pos"] as Vector3) + Vector3(0.9, 0, 0)
+	# сразу после рубки (герой стоит там же, лунка в 1,3 м): «Удить», второй раз рубить не предлагают
+	_check(hero.tools.act != "icecut" and hero.tools.ice_vis == "", "после рубки инструмент убран из руки")
 	fs._ice_cache_t = 0.0
-	_check(fs.ice_label() == "Удить в проруби", "у проруби: «%s»" % fs.ice_label())
+	_check(fs.ice_label() == "Удить в проруби", "прорубил → сразу удит: «%s»" % fs.ice_label())
+	fs.ice_action()
+	_check(fs.st == fs.WAIT and fs.ice_mode and fs.holes.size() == 1, "действие после рубки — леска в проруби, не вторая лунка")
+	_check(hero.tools.held == "" and not (fs.rod_pose()).is_empty(), "удочка в руке (хват у героя)")
+	fs._stop("")
+	# лунка в 2,4 м — ещё «Удить»; в 2,7 м — уже можно рубить новую
+	for dd: float in [0.9, 2.4]:
+		hero.position = (h["pos"] as Vector3) + Vector3(dd, 0, 0)
+		fs._ice_cache_t = 0.0
+		_check(fs.ice_label() == "Удить в проруби", "лунка в %.1f м: «%s»" % [dd, fs.ice_label()])
+	hero.position = (h["pos"] as Vector3) + Vector3(2.7, 0, 0)
+	fs._ice_cache_t = 0.0
+	_check(fs.ice_label().begins_with("Прорубь: лёд"), "лунка в 2,7 м: можно новую «%s»" % fs.ice_label())
+	# топор при готовой лунке не нужен
+	hero.position = (h["pos"] as Vector3) + Vector3(0.9, 0, 0)
+	main.inv = {"fishing_rod": 1}
+	fs._ice_cache_t = 0.0
+	_check(fs.ice_label() == "Удить в проруби", "без топора у готовой лунки удим: «%s»" % fs.ice_label())
+	# без удочки: нельзя ни удить, ни рубить вторую
+	main.inv = {"axe": 1}
+	fs._ice_cache_t = 0.0
+	_check(fs.ice_label() == "Нужна удочка (прорубь)", "без удочки: «%s»" % fs.ice_label())
+	var nh0: int = fs.holes.size()
+	fs.ice_action()
+	_check(fs.st == fs.IDLE and fs.holes.size() == nh0, "без удочки вторая лунка не рубится")
+	main.inv = {"fishing_rod": 1, "axe": 1}
+	fs._ice_cache_t = 0.0
 	# --- лов в проруби ---
 	main.inv = {"fishing_rod": 1, "axe": 1}
 	fs._begin_ice_fish(h)
@@ -114,7 +140,14 @@ func _run() -> void:
 	fs._ice_cache_t = 0.0
 	hero.position = (h["pos"] as Vector3) + Vector3(0.9, 0, 0)
 	_check(fs.ice_label() == "Расчистить прорубь", "замёрзшую можно расчистить: «%s»" % fs.ice_label())
+	main.inv = {"fishing_rod": 1}
+	fs._ice_cache_t = 0.0
+	_check(fs.ice_label().begins_with("Прорубь замёрзла"), "замёрзшая без топора: «%s»" % fs.ice_label())
 	fs.ice_action()
+	_check(fs.st == fs.IDLE and fs.holes.size() == 1, "без топора замёрзшую не рубят и вторую не делают")
+	main.inv = {"fishing_rod": 1, "axe": 1}
+	fs.ice_action()
+	_check(fs.st == fs.CUT and hero.tools.act == "icecut" and hero.tools.ice_vis == "axe", "расчистка: топор в руке, клип рубки")
 	guard = 0
 	while fs.st == fs.CUT and guard < 500:
 		fs._cut_step(0.1)
@@ -144,11 +177,19 @@ func _run() -> void:
 	main.weather.ice = 0.93
 	fs.add_hole(hero.position + Vector3(1.0, 0, 0))
 	hero.ice_hole_t = 0.0
+	hero.vel = Vector3.ZERO
+	hero.on_ice = true
+	hero.state = "walk"
+	for i in 400:
+		fs._tick_holes(3.0)
+	_check(hero.ice_hole_t <= 0.0, "стоя у лунки (рюкзак, пауза) не проваливаешься: только треск")
+	hero.vel = Vector3(1.0, 0, 0)
 	for i in 400:
 		fs._tick_holes(3.0)
 		if hero.ice_hole_t > 0.0:
 			break
-	_check(hero.ice_hole_t > 0.0, "рядом с лункой на тонком льду можно провалиться")
+	hero.vel = Vector3.ZERO
+	_check(hero.ice_hole_t > 0.0, "рядом с лункой на тонком льду в движении можно провалиться")
 	# --- оттепель: проруби исчезают ---
 	hero.ice_hole_t = 0.0
 	fs.add_hole(hero.position + Vector3(8.0, 0, 0))
@@ -159,5 +200,50 @@ func _run() -> void:
 	main.weather.ice = 0.9
 	_check(fs.find_cast() == Vector3.INF, "обычный заброс на льду отключён")
 	main.weather.ice = 0.0
+	await _test_pack_on_ice()
 	print("icefishing_test: ", "PASS" if fails == 0 else "FAIL (%d)" % fails)
 	quit(0 if fails == 0 else 1)
+
+## Рюкзак на льду: герой не уходит под лёд (раньше короб опускал героя на дно под льдом) и не проваливается от стояния.
+func _test_pack_on_ice() -> void:
+	var hero = main.hero
+	var fs = main.fishing
+	var sp := Vector2.ZERO
+	var found := false
+	for xi in range(-200, 200, 4):
+		for zi in range(-200, 200, 4):
+			var d: float = float(main.water_level(xi, zi)) - float(main.ground_at(xi, zi))
+			if d > 1.5 and main.lake_k(xi, zi) < 0.5 and not found:
+				sp = Vector2(xi, zi)
+				found = true
+	_check(found, "найдена глубокая вода для льда")
+	if not found:
+		return
+	for ice in [1.0, 0.95, 0.9, 0.86]:
+		main.weather.ice = ice
+		fs.holes.clear()
+		hero.state = "walk"
+		hero.ice_hole_t = 0.0
+		hero.pack_abort()
+		var wl: float = main.water_level(sp.x, sp.y)
+		hero.position = Vector3(sp.x, wl, sp.y)
+		hero.vel = Vector3.ZERO
+		hero.move_vec = Vector2.ZERO
+		hero.depth = 0.0
+		hero.swimb = 0.0
+		hero.airborne = false
+		hero.land_t = 0.0
+		for i in 30:
+			hero._process_main(1.0 / 60.0)
+		_check(bool(hero.on_ice), "лёд %.2f: герой на льду" % ice)
+		var opened: bool = hero.pack_open()
+		_check(opened, "лёд %.2f: рюкзак открывается" % ice)
+		var min_y := 1e9
+		for i in 600:   # 10 с с открытым рюкзаком
+			hero._process_main(1.0 / 60.0)
+			fs._tick_holes(1.0 / 60.0)
+			min_y = minf(min_y, hero.position.y)
+		_check(min_y > wl - 0.08, "лёд %.2f: открытый рюкзак не опускает под лёд (y=%.2f, лёд %.2f)" % [ice, min_y, wl])
+		_check(hero.ice_hole_t <= 0.0, "лёд %.2f: стоя с рюкзаком не проваливаешься" % ice)
+		hero.pack_abort()
+		hero.state = "walk"

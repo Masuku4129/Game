@@ -3,7 +3,7 @@ extends Node
 ## На каждый игровой день из seed мира и номера дня составляется план (час, вид); детерминированно, не трогает
 ## ни rng погоды, ни раскладку мира. Виды:
 ##   howl     — ночью где-то воют волки (звук издалека + подсказка; в ответ второй вой);
-##   windfall — в ветреный день упало дерево и перекрыло путь впереди (4 бревна поперёк, реальные брёвна: перелезть
+##   windfall — в ветреный день упало дерево и перекрыло путь впереди (одно настоящее дерево с кроной и пнём; перелезть
 ##              или обойти; дерево-источник убрано из леса);
 ##   frost    — вечером ожидается ночной заморозок: до утра холоднее на 4–7 °C (weather.frost), осень и весна чаще.
 ## Часы идут от weather.step(dh): события срабатывают и при перемотке (сон), устаревшие (прошло > 4 ч) пропускаются.
@@ -18,6 +18,7 @@ var plan: Array = []        # [час, вид, сделано]
 var frost_on := false
 var frost_goal := 0.0
 var history := PackedStringArray()   # что случилось (для тестов): "день:вид"
+var _last_windfall := Vector3(1e6, 0, 1e6)
 var _howl_t := -1.0
 var _howl_dir := 0.0
 
@@ -97,7 +98,7 @@ func windfall() -> bool:
 		return false
 	var hp: Vector3 = hero.position
 	var yaw: float = hero.body.rotation.y
-	for attempt in 4:
+	for attempt in 8:
 		var a := yaw + (0.0 if attempt == 0 else rng.randf_range(-0.9, 0.9))
 		var fwd := Vector3(sin(a), 0.0, cos(a))
 		var p := hp + fwd * rng.randf_range(20.0, 30.0)
@@ -109,14 +110,26 @@ func windfall() -> bool:
 			continue
 		if main.camp != null and main.camp.overlaps(p.x, p.z, 4.0):
 			continue
+		# Одно настоящее дерево падает поперёк пути (ствол с кроной, пень на месте) — через ту же валку, что и
+		# топор: никаких стопок одинаковых брёвен. Не ближе 80 м к прошлому бурелому и не в воде/болоте.
+		if _last_windfall.distance_to(p) < 80.0:
+			continue
+		var rec: Array = tw.find_tree(p, 14.0)
+		if rec.is_empty() or tw.is_young(rec):
+			continue
+		var to: Vector3 = (rec[2] as Transform3D).origin
+		if to.y < main.WATER_Y + 0.8 or main.zone(to.x, to.z) == 2:
+			continue
 		var axis := Vector3(fwd.z, 0.0, -fwd.x)
-		var bark := Color(0.4, 0.31, 0.22)
-		for k in 4:
-			var c := p + axis * (float(k) - 1.5) * 1.25
-			tw._spawn_log(c, axis, 1.25, 0.34, bark)
-		var rec: Array = tw.find_tree(p, 7.0)
-		if not rec.is_empty():
-			tw._hide_tree(rec)
+		var side := 1.0 if rng.randf() < 0.5 else -1.0
+		var fake := to - axis * side * 6.0   # дерево валится от этой точки, т. е. вдоль оси поперёк тропы
+		if not tw.chop_tree(rec, fake, 1):
+			var f = tw.fells.get(int(rec[4]), null)
+			if f == null:
+				continue
+			f.hits = maxi(int(f.need) - 1, 0)
+			tw.chop_tree(rec, fake, 2)
+		_last_windfall = p
 		if main.get("sfx") != null:
 			main.sfx.play_at("crack", p + Vector3(0, 2, 0), 8.0, 0.9)
 		main._say("Неподалёку с треском упало дерево: путь впереди перекрыт")

@@ -427,23 +427,47 @@ func _note(x: float, z: float, r: float) -> void:
 	if ring_head == ring_tail:
 		ring_tail = (ring_tail + 1) % RING
 
+## Вид следа по зверю: [форма, размер (полуширина одного отпечатка), длина шага в долях L].
+## hoof — парные копыта, canid — лапа с когтями, cat — круглая лапа без когтей, bear — стопа
+## с пальцами, hare — две длинные задние лапы впереди, bird — трёхпалый, small — мелкий.
+const TRACK_SHAPE := {"roe": ["hoof", 0.04], "muskdeer": ["hoof", 0.03], "deer": ["hoof", 0.055], "moose": ["hoof", 0.08], "boar": ["hoof", 0.05],
+	"wolf": ["canid", 0.055], "fox": ["canid", 0.035], "lynx": ["cat", 0.05], "tiger": ["cat", 0.09], "wolverine": ["bear", 0.06],
+	"bear": ["bear", 0.11], "hare": ["hare", 0.04], "squirrel": ["small", 0.02], "capercaillie": ["bird", 0.05], "beaver": ["small", 0.05]}
+const TR_N := 96                # журнал свежих следов зверей (для «Осмотреть след»)
+const TR_GAP := 1.6             # м между записями одного зверя
+const TR_MAX_AGE := 10.0        # игровых часов: старше — не разобрать
+var tr_kind: Array = []
+var tr_pos := PackedFloat32Array()   # x, z, dx, dz, час записи
+var tr_head := 0
+var tr_count := 0
+var track_h := 0.0              # «часы выветривания»: игровое время, дождь и снегопад ускоряют
+var reads: Array = []           # прочитанные следы: [x, z, вид, до (часы выветривания)]
+
 ## Зверь: высота над землёй (стоит на снегу, лёгкие почти не проваливаются) и следы
-## ровной цепочкой вдоль его пути.
+## ровной цепочкой вдоль его пути, по виду зверя (копыта, лапы, птичьи).
 func animal_step(a: Node3D, _dist: float) -> float:
 	var x := a.position.x
 	var z := a.position.z
 	var sd := snow_depth(x, z)
 	var md := mud_depth(x, z)
-	if sd + md < 0.005:
-		return 0.0
 	var k: float = ANIMAL_SINK.get(a.kind, 0.5)
 	var sink := sd * k + md * k * 0.8
+	var soft := sd + md >= 0.005
+	var wetp := 0.0
+	if not soft:
+		# сырая земля и мокрая трава после дождя: неглубокие отпечатки
+		var w: float = main.weather.wet
+		if w > 0.15 and float(main.weather.temp) > 0.0 and absf(a.position.y - main.height(x, z)) < 0.2:
+			wetp = 0.02 * w
+		else:
+			return 0.0
+		sink = wetp
 	if not a.far:
 		var id := a.get_instance_id()
 		var st: Array = _animals.get(id, [])
 		var here := Vector2(x, z)
 		if st.is_empty():
-			_animals[id] = [here, 1.0]
+			_animals[id] = [here, 1.0, here]
 		else:
 			var last: Vector2 = st[0]
 			var dv := here - last
@@ -457,10 +481,135 @@ func animal_step(a: Node3D, _dist: float) -> float:
 				var side: float = -float(st[1])
 				st[0] = here
 				st[1] = side
-				var off := clampf(L * 0.09, 0.04, 0.15) * side
-				var w := clampf(L * 0.045, 0.03, 0.11) + sink * 0.2
-				_paint_oval(x + dir.y * off, z - dir.x * off, atan2(dir.x, dir.y), w, w * 1.3, maxf(sink, 0.02), 4.0)
-	return sd - sink
+				_animal_print(String(a.kind), x, z, dir, side, L, maxf(sink, 0.02))
+				if here.distance_to(st[2]) >= TR_GAP:
+					st[2] = here
+					_record_track(String(a.kind), x, z, dir)
+	return sd - sink if soft else 0.0
+
+## Один шаг зверя по форме вида: 1–3 штампа (не больше, чтобы не греть).
+func _animal_print(kind: String, x: float, z: float, dir: Vector2, side: float, L: float, depth: float) -> void:
+	var sh: Array = TRACK_SHAPE.get(kind, ["small", clampf(L * 0.045, 0.03, 0.11)])
+	var r: float = sh[1] + depth * 0.15
+	var yaw := atan2(dir.x, dir.y)
+	var off := clampf(L * 0.09, 0.04, 0.15) * side
+	var cx := x + dir.y * off
+	var cz := z - dir.x * off
+	var px := dir.y   # поперёк пути
+	var pz := -dir.x
+	match String(sh[0]):
+		"hoof":
+			# два узких копыта, расщеплённых вдоль
+			_paint_oval(cx + px * r * 0.55, cz + pz * r * 0.55, yaw, r * 0.5, r * 1.25, depth, 4.0)
+			_paint_oval(cx - px * r * 0.55, cz - pz * r * 0.55, yaw, r * 0.5, r * 1.25, depth, 4.0)
+		"canid":
+			# подушка и два пальца впереди (когти — вытянутые)
+			_paint_oval(cx, cz, yaw, r * 0.85, r * 0.8, depth, 4.0)
+			_paint_oval(cx + dir.x * r * 1.1 + px * r * 0.5, cz + dir.y * r * 1.1 + pz * r * 0.5, yaw, r * 0.3, r * 0.5, depth, 3.0)
+			_paint_oval(cx + dir.x * r * 1.1 - px * r * 0.5, cz + dir.y * r * 1.1 - pz * r * 0.5, yaw, r * 0.3, r * 0.5, depth, 3.0)
+		"cat":
+			# круглая лапа и три пальца-кружка, без когтей
+			_paint_oval(cx, cz, yaw, r * 0.9, r * 0.75, depth, 4.0)
+			_paint_oval(cx + dir.x * r * 1.0, cz + dir.y * r * 1.0, yaw, r * 0.7, r * 0.35, depth, 3.0)
+		"bear":
+			# широкая стопа с цепочкой пальцев
+			_paint_oval(cx, cz, yaw, r * 0.8, r * 1.3, depth, 4.0)
+			_paint_oval(cx + dir.x * r * 1.6, cz + dir.y * r * 1.6, yaw, r * 1.0, r * 0.35, depth, 3.0)
+		"hare":
+			# две задние лапы впереди, две передние позади
+			_paint_oval(cx + dir.x * r * 1.4 + px * r * 0.9, cz + dir.y * r * 1.4 + pz * r * 0.9, yaw, r * 0.5, r * 1.6, depth, 4.0)
+			_paint_oval(cx + dir.x * r * 1.4 - px * r * 0.9, cz + dir.y * r * 1.4 - pz * r * 0.9, yaw, r * 0.5, r * 1.6, depth, 4.0)
+			_paint_oval(cx - dir.x * r * 0.6, cz - dir.y * r * 0.6, yaw, r * 0.45, r * 0.6, depth, 4.0)
+		"bird":
+			# три пальца вперёд веером, один назад
+			for ang in [-0.5, 0.0, 0.5]:
+				var d2 := dir.rotated(ang)
+				_paint_oval(cx + d2.x * r * 0.9, cz + d2.y * r * 0.9, atan2(d2.x, d2.y), r * 0.22, r * 0.95, depth, 3.0)
+		_:
+			_paint_oval(cx, cz, yaw, r, r * 1.3, depth, 4.0)
+
+func _record_track(kind: String, x: float, z: float, dir: Vector2) -> void:
+	if tr_pos.is_empty():
+		tr_pos.resize(TR_N * 5)
+		tr_kind.resize(TR_N)
+	var j := tr_head * 5
+	tr_pos[j] = x
+	tr_pos[j + 1] = z
+	tr_pos[j + 2] = dir.x
+	tr_pos[j + 3] = dir.y
+	tr_pos[j + 4] = track_h
+	tr_kind[tr_head] = kind
+	tr_head = (tr_head + 1) % TR_N
+	tr_count = mini(tr_count + 1, TR_N)
+
+## Ближайший читаемый след рядом с точкой: {kind, age, dx, dz, x, z} или пусто.
+## Читается, пока не заметён: возраст до TR_MAX_AGE часов и под ним ещё есть вмятина или сырая земля.
+func nearest_track(p: Vector3, r: float = 2.2) -> Dictionary:
+	var best := r * r
+	var bi := -1
+	for i in tr_count:
+		var j := i * 5
+		var dx := tr_pos[j] - p.x
+		var dz := tr_pos[j + 1] - p.z
+		var d2 := dx * dx + dz * dz
+		if d2 < best and track_h - tr_pos[j + 4] <= TR_MAX_AGE:
+			best = d2
+			bi = i
+	if bi < 0:
+		return {}
+	var j2 := bi * 5
+	return {"kind": tr_kind[bi], "age": track_h - tr_pos[j2 + 4], "dx": tr_pos[j2 + 2], "dz": tr_pos[j2 + 3], "x": tr_pos[j2], "z": tr_pos[j2 + 1]}
+
+## Свежесть словами.
+static func age_text(age: float) -> String:
+	if age < 1.0:
+		return "совсем свежий — зверь прошёл меньше часа назад"
+	if age < 3.0:
+		return "свежий — прошёл пару часов назад"
+	if age < 6.0:
+		return "староват — прошёл несколько часов назад"
+	return "старый, почти заметён"
+
+## Сторона света по вектору (север — к уменьшению z).
+static func compass(dx: float, dz: float) -> String:
+	var names := ["север", "северо-восток", "восток", "юго-восток", "юг", "юго-запад", "запад", "северо-запад"]
+	var ang := atan2(dx, -dz)   # 0 — север, по часовой
+	return names[posmod(roundi(ang / (PI / 4.0)), 8)]
+
+## Название вида в родительном: «следы кабана».
+const GEN := {"roe": "косули", "deer": "изюбря", "boar": "кабана", "moose": "лося", "bear": "медведя", "wolf": "волка", "tiger": "тигра",
+	"lynx": "рыси", "wolverine": "росомахи", "fox": "лисы", "muskdeer": "кабарги", "beaver": "бобра", "hare": "зайца", "squirrel": "белки", "capercaillie": "глухаря"}
+
+## Метка действия «Осмотреть след» или "" (герой стоит у читаемого следа).
+func track_label() -> String:
+	if not nearest_track(main.hero.position, 1.8).is_empty():
+		return "Осмотреть след"
+	return ""
+
+## Осмотр: вид, свежесть, направление; запоминается — ловушки поблизости ловят этого зверя лучше.
+func inspect() -> String:
+	var t := nearest_track(main.hero.position, 1.8)
+	if t.is_empty():
+		return ""
+	var kind := String(t["kind"])
+	var txt := "Следы %s: %s. Шёл на %s." % [GEN.get(kind, kind), age_text(float(t["age"])), compass(float(t["dx"]), float(t["dz"]))]
+	if float(t["age"]) < 6.0:
+		reads.append([float(t["x"]), float(t["z"]), kind, track_h + 12.0])
+		if reads.size() > 12:
+			reads.pop_front()
+		if kind in ["hare", "capercaillie", "squirrel", "fox"]:
+			txt += " Место стоит запомнить для ловушки."
+	main._say(txt)
+	if main.sfx != null:
+		main.sfx.play_at("pickup", main.hero.position + Vector3(0, 0.3, 0), -6.0, 0.8)
+	return txt
+
+## Множитель шанса ловушки в точке p на зверя kind: прочитанный свежий след рядом (до 35 м) — в 1,6 раза.
+func trail_boost(p: Vector3, kind: String) -> float:
+	for e: Array in reads:
+		if String(e[2]) == kind and float(e[3]) > track_h and Vector2(float(e[0]) - p.x, float(e[1]) - p.z).length() < 35.0:
+			return 1.6
+	return 1.0
 
 # ---------- обновление ----------
 
@@ -545,6 +694,8 @@ func _process(delta: float) -> void:
 	# часы засыпания: снегопад, дождь и оттепель заметают следы быстрее
 	var rate := 0.33 * (1.0 + pr * 10.0 + maxf(temp - 1.0, 0.0) * 0.15 * cover)
 	clock += rate * delta
+	# выветривание следов зверей для журнала: игровое время (75 с = час), осадки и оттепель ускоряют
+	track_h += delta / 75.0 * (1.0 + pr * 5.0 + maxf(temp - 1.0, 0.0) * 0.15 * cover)
 	var hp: Vector3 = main.hero.position
 	# заплатку сдвигаем с запасом, чтобы она не металась туда-сюда на границе
 	if absf(hp.x - center.x) > SNAP * 0.7 or absf(hp.z - center.y) > SNAP * 0.7:
@@ -560,6 +711,8 @@ func _process(delta: float) -> void:
 	_expire()
 	if _animals.size() > 400:
 		_animals.clear()
+	while not reads.is_empty() and float(reads[0][3]) <= track_h:
+		reads.pop_front()
 	var m: ShaderMaterial = main.terrain_mat
 	m.set_shader_parameter("snow_m", snow_m)
 	m.set_shader_parameter("mud_m", mud_m)

@@ -80,6 +80,8 @@ func tick(dt: float) -> void:
 	s = clampf(s - dry * dt, 0.0, 1.0)
 	if hero.state != "dead":
 		hero.soaked = s
+	if main.get("ail") != null:
+		main.ail.tick(dt)   # болезни и лечение (health.gd)
 	_notices()
 	_hints(dt)
 	_chips()
@@ -177,7 +179,7 @@ func _chips() -> void:
 		c.append(["Промок насквозь", Color(0.3, 0.5, 0.75), "wet", bw])
 	elif bw > 0.3:
 		c.append(["Промокли", Color(0.38, 0.55, 0.72), "wet", bw])
-	if m.warmth < 0.25:
+	if m.warmth < 0.25 and not (m.get("ail") != null and m.ail.hypo_on()):
 		c.append(["Мёрзнете", Color(0.35, 0.55, 0.85), "cold", clampf(1.0 - m.warmth / 0.25, 0.0, 1.0)])
 	elif fire > 0.1:
 		c.append(["Тепло у огня" if not sheltered else "В тепле", Color(0.8, 0.45, 0.22), "warm", -1.0])
@@ -199,6 +201,8 @@ func _chips() -> void:
 		c.append(["Вязнете в топи", Color(0.35, 0.42, 0.2), "swamp", clampf(hero.swamp_sink, 0.0, 1.0)])
 	if hero.on_thin_ice:
 		c.append(["Тонкий лёд", Color(0.5, 0.7, 0.85), "thin_ice", -1.0])
+	if m.get("ail") != null:
+		c.append_array(m.ail.chips(maxi(3, 16 - c.size())))   # не больше трёх рядов кружков; простуда, обморожение, отравление, заражение, ожог, недосып
 	chips = c
 	if m.hud != null and m.hud.has_method("set_chips"):
 		m.hud.set_chips(c)

@@ -13,6 +13,7 @@ extends Node3D
 const IT = preload("res://scripts/items.gd")
 const GEO = preload("res://scripts/build_geo.gd")
 const GEO_CAMP = preload("res://scripts/build_geo_camp.gd")
+const LightCalc = preload("res://scripts/light_calc.gd")
 
 ## Что можно построить. cost — сразу при постановке; у избы — вносится на стройку.
 const DEFS := {
@@ -704,7 +705,8 @@ func _animate(s: Dictionary, _dt: float) -> void:
 		if s["type"] == "cabin":
 			_animate_cabin_glow(s, n, t)
 
-## Снаружи избы: фонарь у двери горит в сумерках, окно светится, когда в избе топят.
+## Снаружи избы: окна светятся только когда внутри горит печь (и снаружи не светло): тёплое мерцание,
+## пятно света на земле; фонарь у двери горит, пока в избе кто-то топит. Без огня изба тёмная.
 func _animate_cabin_glow(s: Dictionary, n: Node3D, t: float) -> void:
 	var cb: Node3D = n.get_node_or_null("cabin")
 	if cb == null:
@@ -712,26 +714,34 @@ func _animate_cabin_glow(s: Dictionary, n: Node3D, t: float) -> void:
 	var dark := 1.0 - float(main.day_factor)
 	var inside: bool = cabin_ctl != null and cabin_ctl.inside and cabin_ctl.cur == s
 	var stove_on: bool = bool(s.get("stove_lit", false))
-	var flick := 1.0 + 0.08 * sin(t * 11.0) + 0.05 * sin(t * 27.0)
-	var wg: Node3D = cb.get_node_or_null("window_glow")
-	var wnd := stove_on and not inside and dark > 0.08
+	var pw := power(s)
+	var flick := 1.0 + 0.09 * sin(t * 11.0) + 0.05 * sin(t * 27.0 + 0.6) + 0.04 * sin(t * 3.1)
+	var wnd := LightCalc.window_lit(stove_on, dark, inside)
+	var k := smoothstep(0.08, 0.6, dark) * (0.5 + 0.5 * pw)   # в сумерках слюда светится слабее, чем в ночи
+	var wg: MeshInstance3D = cb.get_node_or_null("window_glow")
 	if wg != null:
 		wg.visible = wnd
-	for nm: String in ["window_halo", "window_light"]:
-		var wn: Node3D = cb.get_node_or_null(nm)
-		if wn != null:
-			wn.visible = wnd
-			if wn is OmniLight3D:
-				(wn as OmniLight3D).light_energy = 1.6 * flick
+		if wnd and wg.material_override is StandardMaterial3D:
+			(wg.material_override as StandardMaterial3D).emission_energy_multiplier = 1.7 * k * flick
+	var wh: MeshInstance3D = cb.get_node_or_null("window_halo")
+	if wh != null:
+		wh.visible = wnd
+		if wnd and wh.material_override is ShaderMaterial:
+			(wh.material_override as ShaderMaterial).set_shader_parameter("k", 0.55 * k * flick)
+	var wl: OmniLight3D = cb.get_node_or_null("window_light")
+	if wl != null:
+		wl.visible = wnd
+		wl.light_energy = 1.6 * k * flick
+	var lantern := stove_on and not inside and dark > 0.3
 	var lg: Node3D = cb.get_node_or_null("lantern_glow")
 	if lg != null:
-		lg.visible = dark > 0.3 and not inside
+		lg.visible = lantern
 	var lh: Node3D = cb.get_node_or_null("lantern_halo")
 	if lh != null:
-		lh.visible = dark > 0.3 and not inside
+		lh.visible = lantern
 	var pl: OmniLight3D = cb.get_node_or_null("porch_light")
 	if pl != null:
-		pl.visible = dark > 0.3 and not inside
+		pl.visible = lantern
 		pl.light_energy = 1.1 * flick
 
 ## Обновить видимые части после смены состояния.
@@ -1376,6 +1386,8 @@ func sleep(quality: float) -> void:
 	main.hunger = maxf(0.0, float(main.hunger) - 0.02 * hours)
 	main.thirst = maxf(0.0, float(main.thirst) - 0.025 * hours)
 	main.health = minf(1.0, float(main.health) + 0.015 * hours * quality)
+	if main.get("ail") != null:
+		main.ail.on_sleep(hours, quality)   # болезни во сне: недосып уходит, простуда и заражение идут на убыль
 	main.warmth = clampf(float(main.warmth) + 0.2 * quality - 0.1, 0.05, 1.0)
 	if ui != null:
 		ui.fade_night()

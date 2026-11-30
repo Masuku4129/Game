@@ -569,3 +569,82 @@ func _scene_storm() -> void:
 	st.strike(hp + fwd * 60.0, 0)
 	await _frames(3)
 	await _shot("storm_bolt")
+
+# ---------- позы героя: ходьба, бег, лыжи (ровно, спуск, ёлочка, плуг), присед ----------
+func _hold_move(mv: Vector2, n: int) -> void:
+	for i in n:
+		main.weather.snow = 0.0
+		main.feet.snow_m = 0.0
+		main.joy.value = mv   # main.gd каждый кадр берёт move_vec из джойстика
+		await process_frame
+
+## Режим лыжной позы принудительно (без склона): присед, ёлочка, плуг.
+func _ski_mode(m: String) -> void:
+	var fx = main.hero.ski_fx
+	fx._hold = 100.0
+	fx.mode = m
+	await _hold_move(Vector2.ZERO, 25)
+
+func _scene_anim() -> void:
+	var hero = main.hero
+	var flat := _find_flat(hero.position)
+	main.inv = {"skis": 1}
+	main.skis_on = false
+	# вид сбоку: герой идёт вправо от камеры
+	_put_hero(flat, 0.0, 5.2)
+	main.rig.pitch = 8.0
+	hero.cam_yaw = main.rig.rotation.y
+	await _hold_move(Vector2(0.45, 0.0), 40)
+	await _shot("anim_walk")
+	await _hold_move(Vector2(1.0, 0.0), 40)
+	await _shot("anim_run")
+	main.joy.value = Vector2.ZERO
+	await _frames(20)
+	main.skis_on = true
+	hero.refresh_clothing()
+	await _hold_move(Vector2.ZERO, 30)
+	await _shot("anim_ski_stand")
+	await _hold_move(Vector2(0.55, 0.0), 45)
+	await _shot("anim_ski_flat_a")
+	await _frames(9)
+	await _shot("anim_ski_flat_b")
+	main.joy.value = Vector2.ZERO
+	hero.position = flat
+	await _ski_mode("tuck")
+	await _shot("anim_ski_tuck")
+	await _ski_mode("herring")
+	await _shot("anim_ski_herring")
+	await _ski_mode("brake")
+	await _shot("anim_ski_brake")
+	await _ski_mode("glide")
+	await _shot("anim_ski_glide")
+	main.skis_on = false
+	hero.refresh_clothing()
+	hero.crouch = true
+	await _hold_move(Vector2(0.4, 0.0), 40)
+	await _shot("anim_crouch")
+	hero.crouch = false
+	main.joy.value = Vector2.ZERO
+
+## Лыжные позы спереди: широкая постановка, ёлочка, плуг, присед.
+func _scene_animfront() -> void:
+	var hero = main.hero
+	var flat := _find_flat(hero.position)
+	main.inv = {"skis": 1}
+	main.skis_on = true
+	hero.refresh_clothing()
+	_put_hero(flat, 0.0, 4.6)
+	main.rig.pitch = 12.0
+	hero.cam_yaw = 0.0
+	hero.body.rotation.y = 0.0
+	await _hold_move(Vector2.ZERO, 30)
+	hero.body.rotation.y = 0.0
+	await _shot("front_stand")
+	await _ski_mode("herring")
+	await _shot("front_herring")
+	await _ski_mode("brake")
+	await _shot("front_brake")
+	await _ski_mode("tuck")
+	await _shot("front_tuck")
+	main.skis_on = false
+	hero.refresh_clothing()

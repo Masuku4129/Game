@@ -213,6 +213,24 @@ func _howto(k: String) -> Node3D:
 			var ek: Node3D = im.make("knife")
 			ek.position = Vector3(0.3, 0.0, 0.5)
 			n.add_child(ek)
+		"h_health":
+			var bd: Node3D = im.make("bandage")
+			n.add_child(bd)
+			var pl: Node3D = im.make("plantain")
+			pl.position = Vector3(0.3, 0, 0.3)
+			n.add_child(pl)
+			var ct: Node3D = im.make("chamomile_tea")
+			ct.position = Vector3(-0.25, 0, 0.3)
+			ct.scale = Vector3.ONE * 2.0
+			n.add_child(ct)
+		"h_herbs":
+			for hi in 3:
+				var hb: Node3D = im.make(["plantain", "chamomile", "hypericum"][hi])
+				hb.position = Vector3(-0.3 + 0.3 * hi, 0, 0.1 * (hi % 2))
+				n.add_child(hb)
+			var yr: Node3D = im.make("yarrow")
+			yr.position = Vector3(0.0, 0, 0.4)
+			n.add_child(yr)
 		"h_warm":
 			n.add_child(geo.lean_to())
 			var f: Node3D = geo.campfire()

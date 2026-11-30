@@ -183,7 +183,7 @@ func _run() -> void:
 	var tp: Vector3 = Vector3.INF
 	for i in 400:
 		var t: Array = storm.pick_target(open)
-		if int(t[1]) == 1:
+		if int(t[1]) == 1 and fire._fuel(fire.idx_of(t[0].x, t[0].z)) >= 0.4:
 			tp = t[0]
 			break
 	_c(tp != Vector3.INF, "найдено дерево-цель")
@@ -219,10 +219,10 @@ func _run() -> void:
 	_c(ev.howl(), "вой работает")
 	_storm_wx()
 	m.weather.wind = 1.5
-	m.hero.position = open
-	var logs0: int = m.tools_world.items.size()
+	m.hero.position = _find_spot(false)   # падает настоящее дерево: нужен лес рядом
+	var logs0: int = m.tools_world.fells.size()
 	_c(ev.windfall(), "упавшее дерево: событие сработало")
-	_c(m.tools_world.items.size() >= logs0 + 4, "поперёк пути лежат брёвна (+%d)" % (m.tools_world.items.size() - logs0))
+	_c(m.tools_world.fells.size() == logs0 + 1, "упало одно настоящее дерево (+%d), а не стопка брёвен" % (m.tools_world.fells.size() - logs0))
 	m.day_count = 40
 	m.t_hours = 21.5
 	

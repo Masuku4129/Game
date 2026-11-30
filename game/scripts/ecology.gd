@@ -15,6 +15,7 @@ extends RefCounted
 
 const SP := ["spruce", "fir", "pine", "larch", "cedar", "birch", "aspen"]
 ## Эффективный радиус кроны для разрежения (доля от половины габарита модели) и высота тени.
+const BOG_NO := ["e_bush", "e_fern", "e_ravine_fern", "e_raspberry", "e_flower", "e_bilberry", "e_lingon"]
 const CROWN := {"spruce": 1.0, "fir": 1.3, "pine": 1.5, "larch": 0.75, "cedar": 2.0, "birch": 1.05, "aspen": 0.8, "bare": 0.7, "spruce_dead": 0.7, "birch_dead": 0.6, "snag": 0.4, "snag_b": 0.4}
 const SPACING_K := 1.0
 
@@ -229,6 +230,9 @@ func trees_near(x: float, z: float, rad: float) -> int:
 func accept(rule: String, x: float, z: float, rng: RandomNumberGenerator) -> bool:
 	if not _accept(rule, x, z, rng):
 		return false
+	# границу болота проверяем точно (поля кешируются на сетке 3 м): обычных кустов и трав там нет
+	if rule in BOG_NO and main.zone(x, z) == 2:
+		return false
 	# поля кешируются на сетке 3 м; у воды и на полянах границы резче, поэтому проверяем точно
 	if rule.begins_with("e_t_") or rule in ["e_dead", "e_young_conifer", "e_burn_birch"]:
 		if main.height(x, z) < main.water_level(x, z) + 0.35:
@@ -250,6 +254,9 @@ func _accept(rule: String, x: float, z: float, rng: RandomNumberGenerator) -> bo
 	var cn: float = e[CAN]
 	var fd: float = e[FD]
 	var zn := int(e[ZONE])
+	# на болоте обычных кустов, трав, цветов и лесных ягод нет (там мох, осока, клюква, багульник — правила bog_z)
+	if zn == 2 and rule in BOG_NO:
+		return false
 	var open: float = e[OPEN]
 	var nth: float = e[NTH]
 	var ev: float = e[ELEV]

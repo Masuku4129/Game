@@ -67,6 +67,7 @@ var injuries := {}
 var inv := {}
 var resource_gained := {}
 var worn: Dictionary = {}
+var skis_on := false   # лыжи надеты (кнопка «Надеть лыжи»); иначе лежат в коробе / висят на спине
 var creative_mode := false
 var pickables := {}
 var animals
@@ -79,6 +80,7 @@ var water_mat: ShaderMaterial
 var beavers
 var inventory  # короб: inventory.gd
 var survival  # survival.gd: промокание, груз, подсказки, значки состояний
+var ail  # health.gd: болезни и лечение (простуда, обморожение, отравление, заражение ран…)
 var raft  # raft.gd: плот
 var fishing  # fishing.gd: удочка и подлёдный лов
 var preserve  # preserve.gd: порча мяса и рыбы
@@ -640,10 +642,29 @@ func zone(x: float, z: float) -> int:
 func swamp_depth_at(x: float, z: float) -> float:
 	if zone(x, z) != 2:
 		return 0.0
+	# Топь — только в настоящем болоте (мочажинная низина), а не на берегу: у русла, у озёр и в полосе
+	# размыва берега (река вырезана до ~26 м от оси) грунт держит; на плотинах, мостках и под любой
+	# постройкой пол твёрдый (насыпь), провалиться в него нельзя.
+	var bank := smoothstep(26.0, 38.0, river_dist(x, z))
+	if bank > 0.0 and lake_k(x, z) > 0.0:
+		return 0.0
+	if bank <= 0.0:
+		return 0.0
+	if beavers != null:
+		for c: Dictionary in beavers.colonies:
+			var cp: Vector3 = c["c"]
+			if Vector2(x - cp.x, z - cp.z).length() < 38.0:
+				return 0.0   # плотина, хатка и их берега: грунт утоптан и подсыпан
+	var h0 := height(x, z)
+	var mire := smoothstep(0.12, 0.4, wet_k(x, z, h0))
+	if mire <= 0.0:
+		return 0.0
+	if solid_top(x, z) > h0 + 0.12 or (camp != null and camp.overlaps(x, z, 0.3)):
+		return 0.0
 	var wet := smoothstep(-0.25, 0.42, n_wet.get_noise_2d(x * 0.72 + 137.0, z * 0.72 - 91.0))
 	var pockets := smoothstep(-0.18, 0.5, n_detail.get_noise_2d(x * 0.42 - 53.0, z * 0.42 + 211.0))
-	var low := clampf((WATER_Y + 3.8 - height(x, z)) / 3.2, 0.0, 1.0)
-	var depth := (0.18 + wet * 0.72 + pockets * 0.38) * low
+	var low := clampf((WATER_Y + 3.8 - h0) / 3.2, 0.0, 1.0)
+	var depth := (0.18 + wet * 0.72 + pockets * 0.38) * low * bank * mire
 	# Дождь насыщает торф водой и усиливает провал; в устойчивый мороз
 	# промёрзшая корка частично держит вес, но не превращает болото в сухую землю.
 	if weather != null:
@@ -700,15 +721,14 @@ func forest_density(x: float, z: float) -> float:
 		d *= 1.0 - locations.clear_k(x, z) * 0.97
 	return clampf(d, 0.0, 1.0)
 
-var sky_mat: ProceduralSkyMaterial
+var sky_mat: ShaderMaterial
 var env: Environment
 var sun: DirectionalLight3D
 var moon: DirectionalLight3D
 
 func _make_environment() -> void:
-	sky_mat = ProceduralSkyMaterial.new()
-	sky_mat.sun_angle_max = 25.0
-	sky_mat.sun_curve = 0.08
+	sky_mat = ShaderMaterial.new()
+	sky_mat.shader = load("res://shaders/sky.gdshader")
 	var sky := Sky.new()
 	sky.sky_material = sky_mat
 	# небо меняется медленно: радиансу не нужно перерисовываться каждый кадр
@@ -780,7 +800,10 @@ func _update_sky() -> void:
 	var winter := clampf(cos((yp - 0.375) * TAU) * 0.5 + 0.5, 0.0, 1.0)
 	var autumn: float = weather.autumn * (1.0 - winter) if weather != null else 0.0
 	var snow_cov: float = weather.snow if weather != null else 0.0
-	var lc: Dictionary = LightCalc.calc(e, cl, fogv, snow_cov, lamp_lit)
+	# луна: фаза по дню (цикл 12 суток), освещённая доля задаёт свет ночью
+	var moon_ph: float = LightCalc.moon_phase(day_count, t_hours)
+	var moon_k: float = LightCalc.moon_illum(moon_ph)
+	var lc: Dictionary = LightCalc.calc(e, cl, fogv, snow_cov, lamp_lit, moon_k, wet_air)
 	var sk: float = lc["snow_k"]
 	var max_elev := lerpf(34.0, 64.0, summer)
 	var elev := clampf(e, 0.0, 1.0) * max_elev + 5.0
@@ -788,12 +811,25 @@ func _update_sky() -> void:
 	sun.light_energy = lc["sun"]
 	var noon := Color(1.0, 0.95, 0.86).lerp(Color(0.95, 0.96, 1.0), winter * 0.6)
 	sun.light_color = Color(1.0, 0.52, 0.27).lerp(Color(1.0, 0.76, 0.52), smoothstep(0.0, 0.2, e)).lerp(noon, smoothstep(0.18, 0.5, e))
+	# пасмурно: холодный рассеянный свет вместо тёплого прямого
+	sun.light_color = sun.light_color.lerp(Color(0.8, 0.87, 1.0), clampf(cl * 0.8 + wet_air * 0.2, 0.0, 0.85))
 	sun.visible = e > -0.02
-	# в пасмурную погоду тени мягкие и бледные
+	# в пасмурную погоду тени мягкие и бледные, ясным днём — чёткие
 	# тени мягче: днём в лесу тень пропускает часть рассеянного света (раньше — чёрные пятна)
-	sun.shadow_opacity = clampf(0.74 - cl * 0.4 - fogv * 0.25, 0.28, 0.74)
+	sun.shadow_opacity = clampf(0.8 - cl * 0.5 - fogv * 0.3 - wet_air * 0.2, 0.2, 0.8)
+	sun.shadow_blur = lerpf(0.8, 3.2, clampf(cl + fogv * 0.5, 0.0, 1.0))
 	moon.light_energy = lc["moon"]
-	moon.visible = d < 0.98
+	moon.visible = d < 0.98 and float(lc["moon"]) > 0.005
+	# луна противоположна солнцу, ночью высоко (ниже 20° свет скользил бы по земле)
+	var moon_elev := 22.0 + clampf(-e, 0.0, 1.0) * 40.0
+	moon.rotation_degrees = Vector3(-moon_elev, 40.0 + (t_hours - 12.0) * 15.0 + 180.0, 0)
+	sky_mat.set_shader_parameter("sun_dir", sun.global_transform.basis.z)
+	sky_mat.set_shader_parameter("sun_color", sun.light_color)
+	sky_mat.set_shader_parameter("sun_k", clampf(1.0 - cl * 0.85, 0.0, 1.0) * (1.0 - fogv * 0.6) * smoothstep(-0.05, 0.1, e))
+	sky_mat.set_shader_parameter("moon_dir", moon.global_transform.basis.z)
+	sky_mat.set_shader_parameter("moon_phase", moon_ph)
+	sky_mat.set_shader_parameter("moon_k", (1.0 - d) * (1.0 - cl * 0.8) * (1.0 - fogv * 0.7) * (0.35 + 0.65 * moon_k) * (1.0 - 0.5 * wet_air))
+	sky_mat.set_shader_parameter("star_k", (1.0 - smoothstep(0.0, 0.7, d)) * (1.0 - cl * 0.95) * (1.0 - fogv) * (1.0 - wet_air) * (1.0 - 0.75 * moon_k))
 	var day_top := Color(0.31, 0.41, 0.53).lerp(Color(0.42, 0.48, 0.56), winter * 0.5)
 	var day_hor := Color(0.58, 0.62, 0.64)
 	var night_top := Color(0.012, 0.022, 0.055)
@@ -803,11 +839,11 @@ func _update_sky() -> void:
 	var grey := Color(0.5, 0.53, 0.56) * (0.12 + d * 0.88)
 	top = top.lerp(grey, cl * 0.8)
 	hor = hor.lerp(grey.lightened(0.15), cl * 0.6)
-	sky_mat.sky_top_color = top
-	sky_mat.sky_horizon_color = hor
-	sky_mat.ground_horizon_color = hor.darkened(0.15)
-	sky_mat.ground_bottom_color = hor.darkened(0.6)
-	sky_mat.sun_angle_max = lerpf(25.0, 8.0, cl)
+	sky_mat.set_shader_parameter("top_color", top)
+	sky_mat.set_shader_parameter("horizon_color", hor)
+	sky_mat.set_shader_parameter("ground_horizon_color", hor.darkened(0.15))
+	sky_mat.set_shader_parameter("ground_bottom_color", hor.darkened(0.6))
+	sky_mat.set_shader_parameter("sun_angle_max", lerpf(25.0, 8.0, cl))
 	# дымка: тёплая к закату, сизая днём, тёмно-синяя ночью; в дождь и туман светлее и серее
 	var haze := hor.lerp(top, 0.25).darkened(0.05)
 	haze = haze.lerp(Color(0.62, 0.65, 0.67) * (0.15 + d * 0.85), maxf(fogv, wet_air) * 0.5)
@@ -817,8 +853,10 @@ func _update_sky() -> void:
 	# рассеянный свет: днём от неба (голубой сверху + зелёный отсвет леса), ночью — лунный сизый
 	var amb_day := top.lerp(hor, 0.45).lerp(Color(0.5, 0.58, 0.42), 0.18)
 	# золотой час: рассеянный свет тёплый, тени остаются холодными за счёт цвета неба — контраст тёплого и холодного
-	amb_day = amb_day.lerp(Color(0.62, 0.45, 0.34), lowsun * d * 0.35 * (1.0 - cl))
-	var amb_night := Color(0.2, 0.26, 0.44)
+	amb_day = amb_day.lerp(Color(0.62, 0.45, 0.34), lowsun * d * 0.55 * (1.0 - cl))
+	# пасмурно: рассеянный свет холодный и серый (нет прямого тёплого)
+	amb_day = amb_day.lerp(Color(0.52, 0.6, 0.7), clampf(cl * 0.6 + wet_air * 0.3, 0.0, 0.7))
+	var amb_night := Color(0.24, 0.3, 0.5)
 	env.ambient_light_color = amb_night.lerp(amb_day, d)
 	env.ambient_light_energy = lc["ambient"]
 	# цветокоррекция: осень теплее и насыщеннее, зима и дождь — приглушённее, ночь — бледнее
@@ -826,7 +864,13 @@ func _update_sky() -> void:
 	# контраст 1,10 обрезал в ноль каналы тёмной зелени (пиксели вида 0,50,0): тени становились чёрными пятнами
 	env.adjustment_contrast = 1.0 + lowsun * d * 0.03 - fogv * 0.03
 	env.adjustment_brightness = lc["brightness"]
-	env.tonemap_exposure = lc["exposure"]   # снег не должен выгорать в чистый белый (днём и ночью)
+	# экспозиция: цель по свету и снегу; глаз подстраивается к ней плавно (_process), у огня зрачок сужается
+	var bright_src := 1.0 if lamp_lit else (_fire_near(7.0) * 0.8)
+	_exp_target = clampf(float(lc["exposure"]) * (1.0 - 0.22 * (1.0 - d) * bright_src), EXP_MIN, EXP_MAX)
+	if _exp_cur < 0.0:
+		_exp_cur = _exp_target
+		env.tonemap_exposure = _exp_cur
+	RenderingServer.global_shader_parameter_set("sky_light", float(lc["sky_light"]))
 	env.glow_hdr_threshold = lc["glow_threshold"]
 	# свечение: лампы, огонь и закат мягко «цветут»; днём выключено ради скорости
 	var glow_k := clampf((1.0 - d) * 1.2 + dusk * 0.8 + lowsun * d * 0.25, 0.0, 1.0)
@@ -867,7 +911,10 @@ func _update_sky() -> void:
 			env.fog_height_density = maxf(env.fog_height_density, swamp_air * 0.3)
 			env.fog_light_color = env.fog_light_color.lerp(Color(0.34, 0.4, 0.3) * (0.3 + d * 0.7), swamp_air * 0.55)
 	if hero != null:
-		hero.torch.light_energy = lc["torch"]  # core: жирник
+		# свет у героя — только от горящего факела или жирника; сам он не светится
+		_torch_base = float(lc["torch"])
+		hero.torch.light_energy = _torch_base
+		hero.torch.visible = _torch_base > 0.01
 		hero.torch.omni_attenuation = lc["torch_att"]
 		hero.torch.omni_range = 17.0 if lamp_lit else 11.0
 	
@@ -881,6 +928,42 @@ func _update_sky() -> void:
 ## Виньетка: края кадра темнее; сильнее ночью, в непогоду и в избе (там ещё и теплее).
 var _vig_mat: ShaderMaterial
 var _vig_k := 0.3
+
+const EXP_MIN := 0.55
+const EXP_MAX := 1.9
+var _exp_target := 1.25
+var _exp_cur := -1.0
+var _torch_base := 0.0
+
+## Сбросить адаптацию глаза: следующая экспозиция применяется сразу (загрузка, тесты).
+func eye_reset() -> void:
+	_exp_cur = -1.0
+
+## Есть ли зажжённый костёр, печь или огонь поблизости (0..1, ближе — больше): глаз привыкает к яркому.
+func _fire_near(r: float) -> float:
+	if camp == null or hero == null:
+		return 0.0
+	var best := 0.0
+	for s: Dictionary in camp.list:
+		var lit := bool(s.get("lit", false)) or bool(s.get("stove_lit", false))
+		if not lit:
+			continue
+		var p: Vector3 = s["pos"]
+		var dd := Vector2(p.x - hero.position.x, p.z - hero.position.z).length()
+		best = maxf(best, 1.0 - clampf(dd / r, 0.0, 1.0))
+	return best
+
+## Плавная адаптация глаза каждый кадр: к яркому привыкаем быстро (1,5 с), к темноте медленно (~6 с).
+func _eye_step(delta: float) -> void:
+	if _exp_cur < 0.0 or env == null:
+		return
+	var rate := 0.55 if _exp_target > _exp_cur else 1.6
+	_exp_cur = lerpf(_exp_cur, _exp_target, 1.0 - exp(-rate * delta))
+	env.tonemap_exposure = _exp_cur
+	# пламя факела живое: лёгкое мерцание без пересвета
+	if hero != null and _torch_base > 0.01:
+		var tt := Time.get_ticks_msec() * 0.001
+		hero.torch.light_energy = _torch_base * (1.0 + 0.07 * sin(tt * 11.0) + 0.05 * sin(tt * 23.0 + 1.7) + 0.03 * sin(tt * 37.0))
 
 func _update_vignette(d: float, cl: float, fogv: float) -> void:
 	if _vig_mat == null:
@@ -1215,6 +1298,7 @@ func _process(delta: float) -> void:
 	if joy != null:
 		hero.move_vec = joy.value if health > 0.0 else Vector2.ZERO
 		hero.cam_yaw = rig.rotation.y
+	_eye_step(delta)
 	# время суток: 1 игровой час за 75 секунд
 	t_hours += delta / 75.0
 	weather.step(delta / 75.0)
@@ -1337,7 +1421,7 @@ func _update_stats(dt: float) -> void:
 			drain = 0.012
 		# по колено в снегу или грязи — тяжело, по пояс — очень тяжело
 		var sk: float = hero.sink + hero.mud_sink * 1.5
-		drain = drain * (1.0 + sk * 3.0) + sk * 0.01
+		drain = drain * (1.0 + sk * 3.0) + sk * 0.01 + hero.ski_drain()
 		if survival != null:
 			drain *= 1.0 + survival.load_k * 0.5  # тяжёлый короб утомляет
 		stamina = maxf(0.0, stamina - drain * dt)
@@ -1824,6 +1908,10 @@ func near_water(p: Vector3) -> bool:
 
 func drink() -> void:
 	thirst = minf(1.0, thirst + 0.35)
+	if ail != null:
+		ail.on_drink()
+	if sfx != null:
+		sfx.play_at("gulp", hero.position + Vector3(0, 0.8, 0), -3.0, randf_range(0.92, 1.08))
 	# --- core: кувшины наполняются у воды (3 глотка на кувшин) ---
 	# ёмкости (кувшин 3 глотка, бурдюк 4, туесок 2) наполняются у воды; вода весит 0,5 кг за глоток
 	var vol := 0
@@ -1856,6 +1944,8 @@ func bandage() -> void:
 	for k in injuries.keys():
 		if k != "перелом ноги":
 			injuries[k] = minf(float(injuries[k]), 24.0)
+	if ail != null:
+		ail.on_dressed()
 	_say("Раны перевязаны")
 
 # --- build: станции ремесла (inventory.station_ok) — костёр "fire", печь "stove", верстак "camp" ---
@@ -1948,6 +2038,8 @@ func hurt(amount: float, from: Vector3, kind: String) -> void:
 	# --- /hunt ---
 	var key := "рана: " + part
 	injuries[key] = float(injuries.get(key, 0.0)) + 24.0 + dmg * 80.0
+	if ail != null:
+		ail.on_hurt(part, kind)
 	if part == "нога" and (big or kind == "boar") and randf() < 0.35:
 		injuries["перелом ноги"] = 96.0
 	var away: Vector3 = hero.position - from
@@ -1960,9 +2052,11 @@ func hurt(amount: float, from: Vector3, kind: String) -> void:
 		_die(kind)
 
 func _die(kind: String) -> void:
+	if kind == "" and ail != null:
+		kind = ail.death_cause()   # смерть от болезни: подпись в экране смерти
 	hero.state = "dead"
 	dead_t = 6.0
-	var who: String = {"wolf": "волки", "bear": "медведь", "tiger": "тигр", "boar": "кабан", "moose": "лось", "wolverine": "росомаха", "fall": "падение с высоты", "fire": "лесной пожар", "lightning": "молния"}.get(kind, "")
+	var who: String = {"wolf": "волки", "bear": "медведь", "tiger": "тигр", "boar": "кабан", "moose": "лось", "wolverine": "росомаха", "fall": "падение с высоты", "fire": "лесной пожар", "lightning": "молния", "infection": "заражение раны", "poison": "отравление", "hypothermia": "переохлаждение", "frost": "обморожение", "sick": "болезнь", "heat": "тепловой удар"}.get(kind, "")
 	dead_lbl.text = "Вы погибли" + ("\n" + who if who != "" else "")
 	dead_lbl.visible = true
 
@@ -1971,6 +2065,8 @@ func _respawn() -> void:
 	health = 0.6
 	bleed = 0.0
 	injuries.clear()
+	if ail != null:
+		ail.reset()
 	hero.soaked = 0.0
 	hunger = maxf(hunger, 0.5)
 	thirst = maxf(thirst, 0.5)
@@ -1988,6 +2084,8 @@ func move_factor() -> float:
 		f = 0.5
 	elif injuries.has("рана: нога"):
 		f = 0.78
+	if ail != null:
+		f *= ail.move_k()
 	return f * (0.6 + 0.4 * clampf(health * 2.0, 0.0, 1.0))
 
 const BLOCK_R := {"fungus_snag": 0.22, "birch_dead": 0.2, "snag": 0.25, "snag_b": 0.25, "cherry": 0.15, "fir": 0.36, "cedar": 0.38, "rowan": 0.2, "spruce": 0.4, "pine": 0.32, "birch": 0.28, "bare": 0.3, "spruce_dead": 0.3, "stump": 0.45, "rock": 0.5, "boulder": 0.6, "larch": 0.32, "aspen": 0.26}
@@ -2562,6 +2660,8 @@ func _accept(kind: String, x: float, z: float, rng: RandomNumberGenerator) -> bo
 		"bank":
 			return slope < 0.3 and y < WATER_Y + 0.9 and river_dist(x, z) < 22.0 and rng.randf() < 0.8
 	# на гари и болоте живого леса мало; отдельного каменного биома больше нет
+	if zn == 2 and kind in ["grass", "under", "fern"]:
+		return false   # на болоте обычной травы, кустов и папоротника нет
 	var zk: float = [1.0, 0.06, 0.25, 0.3, 0.7][zn]
 	if kind.ends_with("_t") or kind in ["tree", "edge", "under", "fern"]:
 		if rng.randf() > zk:
@@ -2629,6 +2729,9 @@ func _core_setup(_ui: CanvasLayer) -> void:
 	survival = preload("res://scripts/survival.gd").new()
 	survival.setup(self)
 	add_child(survival)
+	ail = preload("res://scripts/health.gd").new()
+	ail.main = self
+	add_child(ail)
 	raft = preload("res://scripts/raft.gd").new()
 	raft.main = self
 	add_child(raft)
@@ -2653,6 +2756,7 @@ func _core_setup(_ui: CanvasLayer) -> void:
 	saver.register("raft", raft, 95)
 	saver.register("preserve", preserve, 96)
 	saver.register("fishing", fishing, 97)
+	saver.register("health", ail, 98)
 	# меню «Продолжить / Новая игра» (без экрана и в тестах — сразу в игру)
 	var auto := OS.get_environment("SAVE_AUTO")
 	if OS.get_environment("UI_SHOTS") != "":
@@ -2718,7 +2822,7 @@ func to_save() -> Dictionary:
 	var t: Node = hero.tools
 	return {"t_hours": t_hours, "day": day_count, "map_seed": map_seed, "gen_ver": gen_ver, "fog": fog_map().to_save(), "picked": _picked.keys(), "hunger": hunger, "thirst": thirst, "warmth": warmth,
 		"stamina": stamina, "health": health, "bleed": bleed, "injuries": injuries.duplicate(),
-		"inv": inv.duplicate(), "worn": worn.duplicate(true), "pos": SV.enc(hero.position), "yaw": float(hero.body.rotation.y),
+		"inv": inv.duplicate(), "worn": worn.duplicate(true), "skis_on": skis_on, "pos": SV.enc(hero.position), "yaw": float(hero.body.rotation.y),
 		"cam_yaw": float(rig.rotation.y), "held": String(t.held) if t != null else "",
 		"belt": (t.belt as Array).duplicate() if t != null else [], "lamp_h": _lamp_h, "torch_left": float(t.get("torch_left")) if t != null and t.get("torch_left") != null else 0.0,
 		"back": String(t.get("back")) if t != null and t.get("back") != null else "",
@@ -2759,6 +2863,10 @@ func from_save(d: Dictionary) -> void:
 		injuries[k] = float(inj[k])
 	inv = SV.int_dict(d.get("inv", {}))
 	worn = d.get("worn", {}).duplicate(true)
+	skis_on = bool(d.get("skis_on", false))
+	if String(worn.get("snow", "")) == "skis":   # старое сохранение: лыжи были в слоте «По снегу»
+		worn.erase("snow")
+		skis_on = true
 	if hero != null:
 		hero.refresh_clothing()
 	var p: Vector3 = SV.dec(d.get("pos", SV.enc(hero.position)))

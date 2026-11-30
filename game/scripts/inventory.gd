@@ -258,6 +258,11 @@ func _update_buttons() -> void:
 		btn_use.disabled = false
 		btn_belt.text = "На пояс"
 		btn_belt.disabled = true
+	elif d.has("ski"):
+		btn_use.text = "Снять лыжи" if bool(main.skis_on) else "Надеть лыжи"
+		btn_use.disabled = false
+		btn_belt.text = "На пояс"
+		btn_belt.disabled = true
 	elif d.has("tool"):
 		btn_use.text = "Убрать" if tools.held == sel else "В руку"
 		btn_use.disabled = false
@@ -371,13 +376,16 @@ func capacity() -> float:
 
 ## Множитель погружения в снег от снегоступов и лыж (1 — без них).
 func snow_k() -> float:
+	if main != null and main.hero != null and main.hero.on_skis():
+		return float(ITEMS["skis"]["snow_k"])
 	var id := String(main.worn.get("snow", "")) if main != null else ""
 	return float(ITEMS.get(id, {}).get("snow_k", 1.0)) if id != "" else 1.0
 
 ## Множитель скорости по снегу (лыжи ускоряют).
 func snow_speed() -> float:
-	var id := String(main.worn.get("snow", "")) if main != null else ""
-	return float(ITEMS.get(id, {}).get("snow_speed", 1.0)) if id != "" else 1.0
+	if main != null and main.hero != null and main.hero.on_skis():
+		return float(ITEMS["skis"]["snow_speed"])
+	return 1.0
 
 func add_item(id: String, n: int = 1) -> bool:
 	if n <= 0:
@@ -586,6 +594,9 @@ func _use() -> void:
 	if d.has("wear"):
 		_wear_toggle(sel)
 		return
+	if d.has("ski"):
+		main.hero.toggle_skis()
+		return
 	if d.has("tool"):
 		# --- combat: состояние рук и пояса — только через hero_tools ---
 		var tools: Node = main.hero.tools
@@ -603,6 +614,11 @@ func _use() -> void:
 	if String(d.get("cure", "")) == "fracture" and not main.injuries.has("перелом ноги"):
 		main._say("Перелома нет: шина пригодится позже")
 		return
+	if d.has("cure") and main.get("ail") != null:
+		var why: String = main.ail.can_use(String(d["cure"]))
+		if why != "":
+			main._say(why)
+			return
 	# сначала списываем вещь: съеденное не остаётся в коробе и не пропадает без эффекта
 	var id := sel
 	var stale: float = main.preserve.freshness(id) if main.get("preserve") != null else -1.0   # порча: до списания штуки
@@ -622,10 +638,14 @@ func _use() -> void:
 		main.health = maxf(0.05, float(main.health) + float(e[2]))
 		main.flash.color.a = 0.25
 		main._say("Мухомор! Отравление" if id == "amanita" else "Живот скрутило: сырое, несвежее или тухлое")
+		if main.get("ail") != null:
+			main.ail.on_poisoned(-float(e[2]) * 4.0, id == "amanita")   # отравление тянется во времени (health.gd)
 	else:
 		if float(e[2]) > 0.0:
 			main.health = minf(1.0, float(main.health) + float(e[2]))
 		main._say(("Применил: " if d.has("cure") else "Съел: ") + _name(id).to_lower())
+	if main.sfx != null and not d.has("cure"):
+		main.sfx.play_at("crunch", main.hero.position + Vector3(0, 0.9, 0), -2.0, randf_range(0.9, 1.1))
 	if d.has("cure"):
 		_cure(String(d["cure"]))
 	main.hero.pack_eat()
@@ -642,6 +662,8 @@ func _cure(kind: String) -> void:
 		"fracture":
 			main.injuries["перелом ноги"] = minf(float(main.injuries["перелом ноги"]), 36.0)
 			main._say("Шина наложена: нога заживает быстрее")
+	if main.get("ail") != null:
+		main.ail.cure(kind)   # обработка ран, травы, отвары (health.gd)
 
 func _belt() -> void:
 	if tab == 3:
@@ -1082,6 +1104,8 @@ func _draw_clothes(ci: CanvasItem, f: Font) -> void:
 	var total_warm := 0.0
 	for slot: String in SLOTS:
 		var id2 := String(main.worn.get(slot, ""))
+		if slot == "snow" and bool(main.skis_on):
+			id2 = "skis"
 		if id2 != "":
 			total_warm += float(ITEMS.get(id2, {}).get("warm", 0.0))
 			icon(ci, id2, Vector2(676, y2 - 6), 11.0)

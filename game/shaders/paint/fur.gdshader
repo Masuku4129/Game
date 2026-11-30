@@ -41,6 +41,8 @@ void vertex() {
 	lp = VERTEX * length(MODEL_MATRIX[0].xyz);   // метры в системе тела: узор не «плывёт» вместе с движением зверя
 }
 
+// боковая подсветка шкуры — отражённый свет неба: ночью и в серую погоду её нет (sky_light из main.gd), герой не светится сам
+global uniform float sky_light;
 void fragment() {
 	vec3 base = use_vc ? COLOR.rgb : tint;
 	if (young > 2.5) {
@@ -105,5 +107,5 @@ void fragment() {
 	ROUGHNESS = mix(0.95, 0.55, wet);
 	SPECULAR = 0.15;
 	float rim = pow(1.0 - clamp(dot(NORMAL, VIEW), 0.0, 1.0), 3.0);
-	EMISSION = base * rim * 0.12;
+	EMISSION = base * rim * 0.12 * sky_light;
 }

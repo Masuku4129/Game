@@ -585,6 +585,27 @@ static func torch() -> ArrayMesh:
 	_cache["torch"] = m
 	return m
 
+## Пешня: жердь 1,4 м с костяным остриём на нижнем (рабочем) конце; хват у середины, остриё — к +Y.
+static func ice_pick() -> ArrayMesh:
+	if _cache.has("ice_pick"):
+		return _cache["ice_pick"]
+	var b := B.new(41)
+	var hp: Array = []
+	var hr: Array = []
+	var hc: Array = []
+	for i in 16:
+		var t := float(i) / 15.0
+		hp.append(Vector3(0.004 * sin(t * 5.0), lerpf(-0.55, 0.72, t), 0.0))
+		hr.append(lerpf(0.0185, 0.0155, t) + (0.003 if i == 11 else 0.0))
+		hc.append(WOOD.darkened(0.04 + 0.06 * sin(t * 17.0)))
+	b.tube(hp, hr, hc, 8, true, 3.0)
+	# костяное остриё на верхнем конце жерди (в руке оно — рабочий конец, смотрит вперёд-вниз)
+	b.tube([Vector3(0.0, 0.72, 0.0), Vector3(0.002, 0.8, 0.0), Vector3(0.004, 0.9, 0.0)], [0.014, 0.011, 0.002], [Color(0.86, 0.82, 0.72), Color(0.9, 0.86, 0.76), Color(0.95, 0.92, 0.84)], 6)
+	b.wrap(Vector3(0.0, 0, 0.0), Vector3.UP, 0.0165, 0.7, 0.76, 6.0, FIBRE)
+	var m := b.commit(mat())
+	_cache["ice_pick"] = m
+	return m
+
 static func mesh_of(id: String) -> Mesh:
 	match id:
 		"rifle":

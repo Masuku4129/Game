@@ -232,6 +232,24 @@ func _build(id: String) -> void:
 					var a7 := TAU * j / 5.0
 					g.stone_like("paint", tp + Vector3(cos(a7) * 0.02, 0.004, sin(a7) * 0.02), Vector3(0.013, 0.007, 0.013), Basis(), fl)
 				g.frond(o + Vector3(0, 0.07, 0), Vector3(1 if k % 2 == 0 else -1, 0.3, 0), Vector3.UP, 0.1, 0.03)
+		"plantain":
+			# розетка широких жилковатых листьев и колосок
+			for k in 6:
+				var ap := TAU * k / 6.0
+				g.frond(Vector3(0, 0.02, 0), Vector3(cos(ap), 0.35, sin(ap)), Vector3.UP, 0.15, 0.06, 0.1)
+			g.logp(Vector3(0, 0.02, 0), Vector3(0.01, 0.2, 0), 0.004, 0.003, Color(0.4, 0.5, 0.25), "paint", false, 5, 0.0)
+			g.logp(Vector3(0.01, 0.2, 0), Vector3(0.012, 0.27, 0), 0.008, 0.004, Color(0.45, 0.4, 0.2), "paint", true, 6, 0.0)
+		"chamomile", "hypericum":
+			var fl2 := Color(0.97, 0.97, 0.94) if id == "chamomile" else Color(0.98, 0.82, 0.12)
+			for k in 4:
+				var o2 := Vector3(-0.045 + k * 0.03, 0.0, (k % 2) * 0.03 - 0.015)
+				g.logp(o2, o2 + Vector3(0.012 * (k - 1.5), 0.2 + k * 0.012, 0.01), 0.004, 0.003, Color(0.34, 0.5, 0.22), "paint", false, 5, 0.0)
+				var tp2 := o2 + Vector3(0.012 * (k - 1.5), 0.21 + k * 0.012, 0.01)
+				for j in 8:
+					var a10 := TAU * j / 8.0
+					g.stone_like("paint", tp2 + Vector3(cos(a10) * 0.026, 0.002, sin(a10) * 0.026), Vector3(0.013, 0.004, 0.006), Basis(Vector3.UP, -a10), fl2)
+				g.stone_like("paint", tp2 + Vector3(0, 0.006, 0), Vector3(0.012, 0.009, 0.012), Basis(), Color(0.95, 0.75, 0.1) if id == "chamomile" else Color(0.85, 0.55, 0.08))
+				g.frond(o2 + Vector3(0, 0.06, 0), Vector3(1 if k % 2 == 0 else -1, 0.3, 0), Vector3.UP, 0.08, 0.02)
 		"cedar_nut":
 			for k in 7:
 				var a8 := k * 2.3
@@ -346,6 +364,11 @@ func _build(id: String) -> void:
 				g.box("wood", Transform3D(Basis().rotated(Vector3.RIGHT, 0.5), Vector3(sx7, 0.05, 0.74)), Vector3(0.07, 0.025, 0.16), GEO.C_PLANK)
 				g.box("paint", Transform3D(Basis(), Vector3(sx7, 0.04, 0.0)), Vector3(0.075, 0.012, 0.18), Color(0.34, 0.22, 0.14))
 				g.lashing(Vector3(sx7, 0.045, 0.0), Vector3.RIGHT, 0.04)
+			# лыжные палки рядом: древко, ручка, кольцо у острия
+			for sp: float in [-0.27, 0.27]:
+				g.logp(Vector3(sp, 0.03, -0.62), Vector3(sp + 0.02, 0.03, 0.62), 0.011, 0.008, Color(0.74, 0.6, 0.36), "paint", true, 6, 0.0)
+				g.logp(Vector3(sp, 0.035, -0.62), Vector3(sp, 0.035, -0.5), 0.018, 0.018, Color(0.27, 0.17, 0.1), "paint", true, 6, 0.0)
+				g.stone_like("paint", Vector3(sp + 0.019, 0.03, 0.52), Vector3(0.05, 0.012, 0.05), Basis(), Color(0.3, 0.2, 0.12))
 		# ---------- рюкзаки ----------
 		"pack_bark", "pack_hide", "pack_frame":
 			var kc := Color(0.9, 0.86, 0.76) if id == "pack_bark" else Color(0.5, 0.34, 0.2)
@@ -375,9 +398,16 @@ func _build(id: String) -> void:
 			g.logp(Vector3(-0.3, 0.02, 0.02), Vector3(0.3, 0.02, 0.02), 0.014, 0.012, GEO.C_LOG, "bark", true, 6, 0.0)
 			for k in 3:
 				g.lashing(Vector3(-0.2 + k * 0.2, 0.02, 0), Vector3.RIGHT, 0.028)
-		"herbal_tea", "rosehip_tea":
+		"herbal_tea", "rosehip_tea", "chamomile_tea", "hypericum_tea":
 			_cup(Vector3.ZERO, 0.045, 0.1, C_WOOD, "wood")
-			g.lathe("paint", Vector3(0, 0.085, 0), [Vector2(0.0, 0.0), Vector2(0.04, 0.0)], Color(0.7, 0.46, 0.14) if id == "herbal_tea" else Color(0.72, 0.22, 0.12), 12)
+			var tcol := Color(0.7, 0.46, 0.14)
+			if id == "rosehip_tea":
+				tcol = Color(0.72, 0.22, 0.12)
+			elif id == "chamomile_tea":
+				tcol = Color(0.86, 0.74, 0.3)
+			elif id == "hypericum_tea":
+				tcol = Color(0.62, 0.3, 0.12)
+			g.lathe("paint", Vector3(0, 0.085, 0), [Vector2(0.0, 0.0), Vector2(0.04, 0.0)], tcol, 12)
 			g.logp(Vector3(0.05, 0.03, 0), Vector3(0.075, 0.05, 0), 0.008, 0.008, C_WOOD_D, "wood", true, 6, 0.0)
 		"morse":
 			_cup(Vector3.ZERO, 0.045, 0.1, C_WOOD, "wood")

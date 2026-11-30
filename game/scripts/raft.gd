@@ -15,6 +15,7 @@ var has := false
 var pos := Vector3.ZERO       # x, z — положение, y — уровень воды под плотом
 var yaw := 0.0
 var vel := Vector2.ZERO
+var vrel := Vector2.ZERO      # скорость относительно воды (на плоту)
 var boarded := false
 var speed01 := 0.0
 var disp := Node3D.new()
@@ -24,6 +25,7 @@ var _foam := MeshInstance3D.new()
 var _foam_mat := ShaderMaterial.new()
 var _t := 0.0
 var _push_t := 0.0
+var _vdir_s := Vector2(0.0, 1.0)   # сглаженное направление хода в осях корпуса (кильватер)
 var _bump_t := 0.0
 var _hint_pole := false
 var _spot := Vector3.INF      # найденное для спуска место (кэш action_label)
@@ -44,24 +46,76 @@ const POLE_THRUST := 2.1      # тяга шестом
 const FOAM_SHADER := """
 shader_type spatial;
 render_mode unshaded, depth_draw_never, cull_disabled, blend_mix;
-uniform float amt = 0.3;
-uniform float push = 0.0;
-// пена только вдоль бортов: мягкая кромка вокруг прямоугольного корпуса, не диск
+// Один плоский меш под плотом (локальные оси корпуса): мягкая пена у бортов, медленные круги от корпуса,
+// V-образный кильватер за ходом и круги от шеста. Все края — гауссианы и сглаженный спад к границе меша.
+uniform float amt = 0.4;       // общая сила (растёт со скоростью)
+uniform float spd = 0.0;       // скорость 0..1
+uniform float push = 0.0;      // гребок шестом 0..1
+uniform float pole_ph = 0.0;   // фаза гребков 0..1
+uniform vec2 vdir = vec2(0.0, 1.0);   // направление хода в осях корпуса (x вправо, y вперёд)
+varying vec2 lp;
+
+void vertex() {
+	lp = VERTEX.xz;
+}
+
+float sd_box(vec2 p, vec2 b, float r) {
+	vec2 q = abs(p) - b + r;
+	return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - r;
+}
+
+float g(float x, float w) {
+	return exp(-x * x / (w * w));
+}
+
 void fragment() {
-	vec2 p = (UV - 0.5) * vec2(3.6, 4.2);
-	vec2 q = abs(p) - vec2(0.97, 1.27);
-	float d = length(max(q, 0.0)) + min(max(q.x, q.y), 0.0);
-	float edge = smoothstep(0.34, 0.03, d) * smoothstep(-0.06, 0.04, d);
-	float w = 0.5 + 0.5 * sin(TIME * 1.6 + p.x * 5.0 + p.y * 4.0);
-	float w2 = 0.5 + 0.5 * sin(TIME * 2.3 - p.y * 7.0 + p.x * 3.0);
-	float a = edge * (0.35 + 0.65 * w * w2);
-	// рябь от шеста: расходящиеся кольца у борта
-	float rd = length(p - vec2(1.05, -0.1));
-	float ph = fract(TIME * 1.1 - rd * 1.6);
-	float ring = smoothstep(0.0, 0.15, ph) * (1.0 - smoothstep(0.15, 0.6, ph)) * smoothstep(0.9, 0.2, rd) * smoothstep(0.1, 0.25, rd);
-	a = max(a * amt, ring * push * 0.35);
-	ALBEDO = vec3(0.86, 0.94, 0.96);
-	ALPHA = a;
+	vec2 p = lp;
+	float d = sd_box(p, vec2(0.95, 1.25), 0.3);
+	float n1 = 0.5 + 0.5 * sin(p.x * 3.3 + TIME * 0.9 + sin(p.y * 2.4 + TIME * 0.7) * 1.6);
+	float n2 = 0.5 + 0.5 * sin(p.y * 4.1 - TIME * 1.3 + sin(p.x * 3.7 - TIME * 0.5) * 1.4);
+	float nn = 0.35 + 0.65 * n1 * (0.6 + 0.4 * n2);
+	// пена у бортов: мягкий вал снаружи, чуть дышит
+	float breath = 0.85 + 0.15 * sin(TIME * 1.4);
+	float edge = g(max(d, 0.0), 0.17 * breath) * smoothstep(-0.12, 0.05, d);
+	float a = edge * nn * 0.8;
+	// расходящиеся от корпуса круги (три, со сдвигом по фазе)
+	float dr = sd_box(p, vec2(0.7, 1.0), 0.65);   // круглее корпуса: круги не повторяют углы
+	float ang = atan(p.y, p.x);
+	float rings = 0.0;
+	for (int k = 0; k < 3; k++) {
+		float ph = fract(TIME * 0.2 + float(k) * 0.3333);
+		float rr = 0.25 + ph * 1.3;
+		float brk = 0.3 + 0.7 * smoothstep(0.1, 0.9, 0.5 + 0.5 * sin(ang * 3.0 + float(k) * 2.1 + TIME * 0.5 + sin(ang * 5.0 - TIME * 0.4) * 1.2));
+		rings += g(dr - rr, 0.06 + 0.05 * ph) * pow(1.0 - ph, 1.8) * smoothstep(0.0, 0.1, ph) * brk;
+	}
+	a = max(a, rings * 0.42);
+	// кильватер: V-образные усы от носа и пенная полоса за кормой
+	vec2 bk = -normalize(vdir);
+	vec2 sd = vec2(-bk.y, bk.x);
+	vec2 rel = p + bk * 1.15;
+	float w = dot(rel, bk);
+	float l = dot(rel, sd);
+	float arm_c = 0.36 * w + 0.15;
+	float da = abs(abs(l) - arm_c);
+	float arms = g(da, 0.09 + 0.05 * w) * smoothstep(0.0, 0.5, w) * exp(-w * 0.42);
+	arms *= 0.55 + 0.45 * sin(w * 9.0 - TIME * 2.6 + sign(l) * 1.3);
+	float tur = smoothstep(1.3, 0.1, abs(l)) * smoothstep(1.6, 2.4, w) * exp(-(w - 2.0) * 0.55);
+	tur *= 0.5 + 0.5 * n2;
+	float wake = max(arms * 0.75, tur * 0.7) * smoothstep(0.05, 0.4, spd);
+	a = max(a * amt * 1.3, wake * (0.45 + 0.55 * spd));
+	// круги от шеста у борта: расходятся, пока идёт гребок
+	vec2 pp = vec2(1.2, -0.3);
+	float rd = length(p - pp);
+	float pr = 0.0;
+	for (int k = 0; k < 2; k++) {
+		float ph = fract(pole_ph + float(k) * 0.5);
+		pr += g(rd - ph * 0.9, 0.06 + 0.04 * ph) * pow(1.0 - ph, 1.4) * smoothstep(0.0, 0.1, ph);
+	}
+	a = max(a, pr * push * 0.55);
+	// спад к границе меша — без видимых краёв квадрата
+	float fade = smoothstep(4.0, 2.6, length(p));
+	ALBEDO = mix(vec3(0.8, 0.9, 0.95), vec3(0.95, 0.98, 1.0), a);
+	ALPHA = clamp(a, 0.0, 0.5) * fade;
 }
 """
 
@@ -96,31 +150,73 @@ func depth_at(x: float, z: float) -> float:
 
 # ---------- проходимость ----------
 
-func _corners(p: Vector2, yw: float) -> Array:
-	var f := Vector2(sin(yw), cos(yw))
-	var r := Vector2(f.y, -f.x)
-	return [p, p + f * HALF.y + r * HALF.x, p + f * HALF.y - r * HALF.x, p - f * HALF.y + r * HALF.x, p - f * HALF.y - r * HALF.x]
+## Столкновение плота с дном/берегом — круг радиуса HULL_R (а не повёрнутый прямоугольник): курс корпуса
+## (чисто визуальный) не влияет на проходимость, поэтому разворот не сажает плот на мель, а берег скользит вдоль нормали.
+const HULL_R := 1.2
+const HULL_N := 12
+var _slide_sign := 1.0
+var _slide_side := 1.0
+var _slide_lock := 0.0
+var _pcache := {}        # недавние пробы (точка → результат): следующий кадр берёт запас у только что проверенной точки
+var _pcache_age := 0.0
+var _ring: Array = []   # единичные направления проб по кругу
 
-func ok_at(p: Vector2, yw: float) -> bool:
-	_self_chk = true
-	var ok := true
-	for c: Vector2 in _corners(p, yw):
-		if depth_at(c.x, c.y) < MIN_DEPTH or main.blocked(c.x, c.y, 0.25):
-			ok = false
-			break
-	_self_chk = false
-	return ok
+func _ring_init() -> void:
+	if _ring.is_empty():
+		for k in HULL_N:
+			var a := TAU * float(k) / float(HULL_N)
+			_ring.append(Vector2(cos(a), sin(a)))
 
-## Запас под днищем: минимум по углам (глубина − осадка); блокер на углу — сильный минус.
-func margin_at(p: Vector2, yw: float) -> float:
+## Запас под днищем в центре и по кругу: (margin, nx, nz); n — единичная нормаль «от мели» (0, если мели нет).
+func _probe(p: Vector2) -> Vector3:
+	if _pcache.has(p):
+		return _pcache[p]
+	var r := _probe_raw(p)
+	if _pcache.size() > 40:
+		_pcache.clear()
+	_pcache[p] = r
+	return r
+
+func _probe_raw(p: Vector2) -> Vector3:
+	_ring_init()
 	_self_chk = true
-	var m := 9.0
-	for c: Vector2 in _corners(p, yw):
-		m = minf(m, depth_at(c.x, c.y) - MIN_DEPTH)
-		if main.blocked(c.x, c.y, 0.25):
-			m = minf(m, -1.0)
+	var m := depth_at(p.x, p.y) - MIN_DEPTH
+	var bp0: float = main.block_pen(p.x, p.y, 0.25)
+	if bp0 > 0.0:
+		m = minf(m, -bp0)
+	if m > 2.2 and bp0 <= 0.0:
+		_self_chk = false
+		return Vector3(m, 0.0, 0.0)   # глубоко в середине реки: берега рядом нет — кольцо проб не нужно (дёшево)
+	var n := Vector2.ZERO
+	for u: Vector2 in _ring:
+		var q := p + u * HULL_R
+		var mm := depth_at(q.x, q.y) - MIN_DEPTH
+		var bpq: float = main.block_pen(q.x, q.y, 0.25)
+		if bpq > 0.0:
+			mm = minf(mm, -bpq)
+		if mm < 0.15:
+			n -= u * (0.15 - mm)
+		m = minf(m, mm)
 	_self_chk = false
-	return m
+	var nl := n.length()
+	if nl > 0.0001:
+		n /= nl
+	return Vector3(m, n.x, n.y)
+
+## Нормаль «от мели» как градиент запаса (конечные разности): плавная, не привязана к 12 пробам по кругу.
+func _grad_n(p: Vector2, m0: float, fallback: Vector2) -> Vector2:
+	var e := 0.12
+	var g := Vector2(_probe(p + Vector2(e, 0.0)).x - _probe(p - Vector2(e, 0.0)).x, _probe(p + Vector2(0.0, e)).x - _probe(p - Vector2(0.0, e)).x)
+	if g.length() < 0.004:
+		return fallback
+	return g.normalized()
+
+func ok_at(p: Vector2, _yw: float = 0.0) -> bool:
+	return _probe(p).x >= 0.0
+
+## Запас под днищем (минимум по кругу; блокер — сильный минус). Курс не важен.
+func margin_at(p: Vector2, _yw: float = 0.0) -> float:
+	return _probe(p).x
 
 ## Твёрдое тело пустого плота (повёрнутый прямоугольник HALF): (dx, dz — куда выталкивать, глубина) для точки
 ## с радиусом ходока rad; z = 0 — свободно. Пока герой на плоту, плот не препятствие.
@@ -374,72 +470,134 @@ func hero_tick(delta: float) -> void:
 			main._say("Без шеста плот почти не движется. Жердь: 2 жерди + лыко.")
 	elif pole_ok and not frozen():
 		fl *= POLE_HOLD   # шест упёрт в дно: плот стоит почти на месте, течение сносит лишь слегка
-	var vrel := vel - fl
+	if frozen():
+		vrel = Vector2.ZERO
+		fl = Vector2.ZERO
+	# скорость относительно воды хранится отдельно: упор в берег гасит только «лишнюю» тягу, не копит откат
 	vrel += d * thrust * delta
 	vrel *= exp(-1.0 * delta)
 	if vrel.length() > MAX_SPEED:
 		vrel = vrel.normalized() * MAX_SPEED
-	if frozen():
-		vrel = Vector2.ZERO
-		fl = Vector2.ZERO
+	_slide_lock = maxf(0.0, _slide_lock - delta)
+	_pcache_age += delta
+	if _pcache_age > 0.2:      # уровень воды и препятствия меняются — кэш короткоживущий
+		_pcache_age = 0.0
+		_pcache.clear()
+	var p2 := Vector2(pos.x, pos.z)
+	var pr := _probe(p2)
+	var n0 := Vector2(pr.y, pr.z)
+	var contact := n0.length() > 0.5 and pr.x < 0.12
+	if contact:
+		n0 = _grad_n(p2, pr.x, n0)
+		# контакт с берегом/мелью: «в стенку» скорость не копится (скользим вдоль), лоб — мягкий увод вбок, где воды больше
+		var vrn := vrel.dot(n0)
+		if vrn < 0.0:
+			vrel -= n0 * vrn
+		if d.length() > 0.1 and d.dot(n0) < -0.5:
+			var tg2 := Vector2(-n0.y, n0.x)
+			if absf(d.dot(tg2)) < 0.5:
+				var own := d.dot(tg2)
+				var ms := _probe(p2 + tg2 * 1.2).x
+				var mo := _probe(p2 - tg2 * 1.2).x
+				var ft := fl.dot(tg2)       # течение вдоль берега — идём по течению, а не против него
+				if absf(own) > 0.15:
+					_slide_side = signf(own)                   # игрок и сам тянет вдоль берега в эту сторону — помогаем, не спорим
+				elif _slide_lock <= 0.0 and absf(ft) > 0.08:
+					_slide_side = signf(ft)
+				elif _slide_lock <= 0.0 and absf(ms - mo) > 0.05:
+					_slide_side = 1.0 if ms > mo else -1.0     # сторону выбираем один раз, пока давим в берег (без дрожи)
+				else:
+					var m_cur := ms if _slide_side > 0.0 else mo
+					var m_oth := mo if _slide_side > 0.0 else ms
+					if m_cur < -0.02 and m_oth > 0.0:
+						_slide_side = -_slide_side              # путь вдоль берега закрыт, а в другую сторону открыт
+				_slide_lock = 0.6
+				vrel += tg2 * _slide_side * thrust * 0.7 * delta
 	vel = vrel + fl
 	# ветер сносит плот понемногу
 	if w != null:
 		vel += Vector2(cos(w.wind_angle), sin(w.wind_angle)) * float(w.wind) * 0.05
-	var step := vel * delta
-	var p2 := Vector2(pos.x, pos.z)
-	var moved := false
-	if step.length() > 0.00001:
-		# если плот уже сидит на мели (угол на дне) — любое движение, не ухудшающее запас, разрешено: можно отплыть
-		var m0 := margin_at(p2, yaw)
-		if m0 < 0.0:
-			# сидим на мели/у колышка: мягко выталкиваем в сторону большего запаса
-			var bd := Vector2.ZERO
-			var bm := m0
+	if contact:
+		var vn2 := vel.dot(n0)
+		if vn2 < 0.0:
+			vel -= n0 * vn2
+		if pr.x < 0.04:
+			vel += n0 * (0.04 - pr.x) * 3.0   # мягко держим запас под днищем
+	if pr.x < 0.0:
+		# сидим на мели: сами выталкиваемся к глубокой воде (шестом от дна), тяга игрока всё равно работает
+		var nn := Vector2(pr.y, pr.z)
+		if nn.length() < 0.5:
+			var bm := pr.x
 			for k in 8:
-				var a := TAU * k / 8.0
-				var dv := Vector2(cos(a), sin(a))
-				var mm := margin_at(p2 + dv * 0.6, yaw)
+				var dv := Vector2(cos(TAU * k / 8.0), sin(TAU * k / 8.0))
+				var mm := _probe(p2 + dv * 0.6).x
 				if mm > bm:
 					bm = mm
-					bd = dv
-			step += bd * 0.5 * delta
-		var can := func(q: Vector2) -> bool:
-			return ok_at(q, yaw) or (m0 < 0.0 and margin_at(q, yaw) >= m0 - 0.002)
-		if can.call(p2 + step):
+					nn = dv
+		vel += nn * 1.0
+	var step := vel * delta
+	if step.length() > 0.00001:
+		var m0 := pr.x
+		var ok_step := func(st: Vector2) -> bool:
+			var mq := _probe(p2 + st).x
+			return mq >= 0.0 or (m0 < 0.03 and mq >= m0 - 0.003)   # у самой кромки шаг, не ухудшающий запас, разрешён
+		var moved := false
+		var slid := false
+		if ok_step.call(step):
 			p2 += step
 			moved = true
-		elif can.call(p2 + Vector2(step.x, 0.0)):
-			p2.x += step.x
-			vel.y *= 0.2
-			moved = true
-		elif can.call(p2 + Vector2(0.0, step.y)):
-			p2.y += step.y
-			vel.x *= 0.2
-			moved = true
 		else:
-			# мель или берег: плот упирается и останавливается (не отскакивает — иначе кажется, что управление наоборот)
-			if vel.length() > 0.5 and _bump_t <= 0.0:
+			# упёрлись (берег, мель, камень): обходим — поворачиваем шаг в обе стороны, пока не пройдёт; скользит вдоль берега
+			slid = true
+			var n2 := n0 if contact else Vector2(pr.y, pr.z)
+			# скольжение по нормали берега: убираем из шага составляющую «в берег»
+			if n2.length() > 0.5:
+				var sn := step - n2 * minf(0.0, step.dot(n2))
+				if sn.length() > 0.2 * step.length() and ok_step.call(sn):
+					p2 += sn
+					moved = true
+					slid = false
+			var sgn := _slide_sign
+			if n2.length() > 0.5:
+				var tg := Vector2(-n2.y, n2.x)
+				if absf(step.dot(tg)) > 0.15 * step.length():
+					sgn = signf(step.dot(tg))
+			for a in [0.4, 0.8, 1.2, 1.57, 2.0]:
+				var done := moved
+				for sg in [sgn, -sgn]:
+					var st: Vector2 = step.rotated(a * float(sg)) * (1.0 if a < 1.0 else 0.8)
+					if ok_step.call(st):
+						p2 += st
+						moved = true
+						_slide_sign = float(sg)
+						done = true
+						break
+				if done:
+					break
+			if moved and n2.length() > 0.5:
+				var vn := vrel.dot(n2)
+				if vn < 0.0:
+					vrel -= n2 * vn      # тяга в берег гасится
+		if not moved:
+			if vel.length() > 0.8 and _bump_t <= 0.0:
 				_bump_t = 0.8
 				if main.sfx != null:
 					main.sfx.play_at("thud", Vector3(pos.x, pos.y, pos.z), -6.0, 0.7)
-				main._say("Плот упёрся в мель или берег. Оттолкнитесь в другую сторону.")
-			vel *= 0.3
+			vrel *= 0.5
+		elif slid:
+			vel = (p2 - Vector2(pos.x, pos.z)) / delta
 	_bump_t = maxf(0.0, _bump_t - delta)
 	pos.x = p2.x
 	pos.z = p2.y
 	pos.y = main.water_level(pos.x, pos.z)
 	speed01 = clampf(vel.length() / MAX_SPEED, 0.0, 1.0)
-	# курс — по направлению движения / тяги
+	# курс — только вид: плавный разворот носом по тяге/движению (на проходимость не влияет)
 	var want := yaw
 	if d.length() > 0.1:
 		want = atan2(d.x, d.y)
 	elif vel.length() > 0.3:
 		want = atan2(vel.x, vel.y)
-	var ny := lerp_angle(yaw, want, minf(1.0, 1.2 * delta))
-	# разворот только если углы повёрнутого корпуса не садятся на мель
-	if ok_at(p2, ny) or margin_at(p2, ny) >= margin_at(p2, yaw):
-		yaw = ny
+	yaw = wrapf(yaw + clampf(angle_difference(yaw, want) * 4.0 * delta, -2.0 * delta, 2.0 * delta), -PI, PI)
 	# толчок шестом: удар и плеск в такт гребкам
 	if thrust > 0.0:
 		_push_t -= delta
@@ -529,7 +687,15 @@ func _process(delta: float) -> void:
 	_pole.visible = boarded
 	_pole.rotation.x = lerpf(_pole.rotation.x, -0.35 - push * 0.55, minf(1.0, 8.0 * delta))
 	_foam_mat.set_shader_parameter("amt", 0.4 + speed01 * 0.4)
+	_foam_mat.set_shader_parameter("spd", speed01)
 	_foam_mat.set_shader_parameter("push", push)
+	_foam_mat.set_shader_parameter("pole_ph", fposmod(_t * 5.4 / TAU, 1.0))
+	if vel.length() > 0.05:
+		var fwd := Vector2(sin(yaw), cos(yaw))
+		var rt := Vector2(fwd.y, -fwd.x)
+		var vd := Vector2(vel.dot(rt), vel.dot(fwd)).normalized()
+		_vdir_s = _vdir_s.lerp(vd, minf(1.0, 4.0 * delta)).normalized() if _vdir_s.length() > 0.01 else vd
+	_foam_mat.set_shader_parameter("vdir", _vdir_s)
 	_foam.global_position = Vector3(pos.x, pos.y + 0.04, pos.z)
 	_foam.global_rotation = Vector3(0.0, yaw, 0.0)
 	_foam.visible = not frozen()
@@ -695,7 +861,7 @@ func _build() -> void:
 	sh.code = FOAM_SHADER
 	_foam_mat.shader = sh
 	var pl := PlaneMesh.new()
-	pl.size = Vector2(3.6, 4.2)
+	pl.size = Vector2(8.0, 8.0)
 	_foam.mesh = pl
 	_foam.material_override = _foam_mat
 	_foam.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF

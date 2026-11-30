@@ -5,6 +5,7 @@ extends Node3D
 
 const GEO = preload("res://scripts/build_geo.gd")
 const IT = preload("res://scripts/items.gd")
+const LightCalc = preload("res://scripts/light_calc.gd")
 const GRID := 0.25
 
 const FURN := {
@@ -36,6 +37,7 @@ var _old_dist := 12.0
 var _env_i: Environment
 var _glass: Array = []
 var _walls: Array = []
+var _lamps_on := false   # лампы избы горят: печь или жирник/факел (иначе ночью темно)
 var _loading: CanvasLayer
 var _load_rect: ColorRect
 var _load_lbl: Label
@@ -117,9 +119,9 @@ func _make_env() -> Environment:
 	e.background_color = Color(0.02, 0.015, 0.012)
 	e.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
 	e.ambient_light_color = Color(0.82, 0.66, 0.5)
-	e.ambient_light_energy = 0.7
+	e.ambient_light_energy = 0.05
 	e.tonemap_mode = Environment.TONE_MAPPER_FILMIC
-	e.tonemap_exposure = 1.05
+	e.tonemap_exposure = 1.3
 	e.tonemap_white = 1.6
 	e.glow_enabled = true
 	e.glow_intensity = 0.5
@@ -231,20 +233,32 @@ func _process(delta: float) -> void:
 	# «кукольный домик»: стена, за которой стоит камера, прячется, чтобы не закрывать комнату
 	for w: Node3D in _walls:
 		var nrm: Vector3 = w.get_meta("nrm")
-		w.visible = cp.dot(nrm) < float(w.get_meta("dist")) + 0.2
+		w.visible = cp.dot(nrm) < float(w.get_meta("dist")) + 0.2 and (_lamps_on or w.name != "lamp_glow")
 	var lit := bool(cur.get("stove_lit", false))
-	var dayk := float(main.day_factor)
+	# внутри светло от окон днём (по погоде), от огня печи и ламп; ночью без огня темно
+	var wx: Node = main.weather
+	var li: Dictionary = LightCalc.interior(float(main.day_factor), float(wx.cloud) if wx != null else 0.0, float(wx.precip) if wx != null else 0.0, LightCalc.moon_illum(LightCalc.moon_phase(main.day_count, main.t_hours)), lit, bool(main.lamp_lit))
+	var dayk := float(li["window"])
+	var moonk := (1.0 - float(main.day_factor)) * LightCalc.moon_illum(LightCalc.moon_phase(main.day_count, main.t_hours))
 	for gm: StandardMaterial3D in _glass:
-		gm.emission_energy_multiplier = lerpf(0.05, 1.9, dayk)
-	_env_i.ambient_light_color = _env_i.ambient_light_color.lerp(Color(0.86, 0.68, 0.5) if lit else Color(0.62, 0.68, 0.82), 1.0 - exp(-2.0 * delta))
-	_env_i.ambient_light_energy = lerpf(_env_i.ambient_light_energy, 0.75 if lit else 0.6, 1.0 - exp(-2.0 * delta))
+		var gk := 0.03 + 0.4 * moonk * (1.0 - dayk) + dayk
+		gm.emission_energy_multiplier = 1.7 * gk
+		gm.albedo_color = Color(0.62, 0.72, 0.85) * (0.3 * gk)   # стекло не светится само: без дня и луны тёмное
+	var amb_col := Color(0.62, 0.68, 0.82).lerp(Color(0.86, 0.68, 0.5), 1.0 if lit else 0.0).lerp(Color(0.78, 0.82, 0.9), dayk * 0.7)
+	_env_i.ambient_light_color = _env_i.ambient_light_color.lerp(amb_col, 1.0 - exp(-2.0 * delta))
+	_env_i.tonemap_exposure = lerpf(1.7, 1.2, dayk)
+	_env_i.ambient_light_energy = lerpf(_env_i.ambient_light_energy, float(li["ambient"]), 1.0 - exp(-2.0 * delta))
 	var rl := root_i.get_node_or_null("room_light") as OmniLight3D
 	if rl != null:
-		rl.light_color = Color(1.0, 0.76, 0.5) if lit else Color(0.75, 0.8, 0.95)
-		rl.light_energy = (0.55 if lit else 0.35) * (1.0 + 0.05 * sin(_t * 9.0) + 0.03 * sin(_t * 21.0))
+		rl.light_color = Color(1.0, 0.76, 0.5) if (lit or bool(main.lamp_lit)) else Color(0.78, 0.84, 0.95)
+		rl.light_energy = float(li["room"]) * (1.0 + 0.05 * sin(_t * 9.0) + 0.03 * sin(_t * 21.0))
+		rl.visible = rl.light_energy > 0.01
+	var lamps_on := float(li["lamps"]) > 0.5
+	_lamps_on = lamps_on
 	for c in root_i.get_children():
 		if c.name == "lamp_light":
-			(c as OmniLight3D).light_energy = (0.6 if lit else 0.45) * (1.0 + 0.06 * sin(_t * 7.0 + c.position.x))
+			(c as OmniLight3D).visible = lamps_on
+			(c as OmniLight3D).light_energy = (0.6 if lit else 0.4) * (1.0 + 0.07 * sin(_t * 7.0 + c.position.x) + 0.04 * sin(_t * 19.0 + c.position.z))
 	# огонь печи
 	if _stove_i != null:
 		_stove_i.get_node("mouth_fire").visible = lit

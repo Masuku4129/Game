@@ -142,6 +142,8 @@ func weights(s: Dictionary) -> Dictionary:
 		if bm <= 0.0:
 			continue
 		var pop := clampf(float(nearby(k, p)) / 2.0, 0.12, 1.0)
+		if main.get("feet") != null:
+			pop = minf(1.0, pop * float(main.feet.trail_boost(p, k)))   # прочитанный свежий след рядом
 		out[k] = BASE * kk * bm * site(k, p.x, p.z) * pop * _activity(k, float(main.t_hours)) * spread * env
 	return out
 

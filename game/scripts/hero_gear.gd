@@ -25,10 +25,16 @@ func _m(c: Color) -> ShaderMaterial:
 	return _mats[key]
 
 func _clear() -> void:
+	_ski_nodes.clear()
 	for n in nodes:
 		if is_instance_valid(n):
 			n.queue_free()
 	nodes.clear()
+
+## Лыжи на ногах держатся плоско (кость стопы качается в шаге — нос лыжи не должен зарываться):
+## каждый кадр кладём их в позу «пол», сохраняя только положение стопы. {mi, att, off, bas}.
+var _ski_nodes: Array = []
+var _ski_back_shown := false
 
 ## Узел-крепление к кости (создаётся и запоминается).
 func _bone(name: String) -> Dictionary:
@@ -143,6 +149,7 @@ func apply(worn: Dictionary) -> void:
 	_legs(String(worn.get("legs", "")))
 	_hands(String(worn.get("hands", "")))
 	_feet(String(worn.get("feet", "")), String(worn.get("snow", "")))
+	_ski_back(bool(worn.get("ski_back", false)), String(worn.get("back", "")))
 	_back(String(worn.get("back", "")))
 	_back_worn = String(worn.get("back", "")) != ""
 
@@ -267,8 +274,34 @@ func _feet(id: String, snow: String) -> void:
 		elif snow == "skis":
 			var fb3 := _bone("foot_" + sl)
 			var wood := _m(Color(0.7, 0.58, 0.4))
-			_box(fb3, Vector3(x, 0.015, 0.22), Vector3(0.085, 0.02, 1.5), wood)
-			_box(fb3, Vector3(x, 0.05, 0.99), Vector3(0.085, 0.02, 0.16), wood, Vector3(-0.5, 0, 0))
+			_ski_box(fb3, Vector3(x, 0.015, 0.22), Vector3(0.085, 0.02, 1.5), wood)
+			_ski_box(fb3, Vector3(x, 0.05, 0.99), Vector3(0.085, 0.02, 0.16), wood, Vector3(-0.5, 0, 0))
+			_ski_box(fb3, Vector3(x, 0.035, 0.02), Vector3(0.07, 0.02, 0.3), _m(Color(0.34, 0.22, 0.14)))
+
+## Деталь лыжи на ноге: как _box, но запоминается для плоской постановки (tick).
+func _ski_box(b: Dictionary, c: Vector3, size: Vector3, mat: Material, rot: Vector3 = Vector3.ZERO) -> void:
+	var bm := BoxMesh.new()
+	bm.size = Vector3.ONE
+	var bas := Basis.from_euler(rot).scaled(size)
+	var mi := _put(b, bm, mat, Transform3D(bas, c))
+	var r0: Vector3 = (b["inv"] as Transform3D).affine_inverse().origin
+	_ski_nodes.append({"mi": mi, "att": b["att"], "off": c - r0, "bas": bas})
+
+## Лыжи за спиной, пока не надеты: две доски стоймя, над пестерем.
+func _ski_back(on: bool, back_id: String) -> void:
+	if not on:
+		return
+	var b := _bone("spine_03")
+	(b["att"] as BoneAttachment3D).set_meta("ski_back", true)
+	var zb := -0.2 if back_id == "" else -0.62
+	var wood := _m(Color(0.7, 0.58, 0.4))
+	for sx: float in [-1.0, 1.0]:
+		_box(b, Vector3(sx * 0.07, 1.18, zb), Vector3(0.08, 1.3, 0.024), wood, Vector3(0, 0, -sx * 0.1))
+		_box(b, Vector3(sx * 0.1, 1.86, zb + 0.025), Vector3(0.08, 0.14, 0.022), wood, Vector3(0.45, 0, 0))
+	# палки торчат из-за плеча рядом с лыжами: тонкие шесты с кольцами
+	var cane := _m(Color(0.74, 0.6, 0.36))
+	for sx: float in [-1.0, 1.0]:
+		_limb(b, Vector3(sx * 0.2, 0.9, zb + 0.03), Vector3(sx * 0.17, 1.75, zb + 0.03), 0.011, 0.011, cane, 6)
 
 func _back(id: String) -> void:
 	if id == "":
@@ -314,4 +347,15 @@ func tick(pack_stage: String) -> void:
 		if is_instance_valid(n) and n is BoneAttachment3D:
 			var is_back: bool = (n as BoneAttachment3D).bone_name == "spine_03"
 			if is_back:
-				(n as BoneAttachment3D).visible = show_gear
+				(n as BoneAttachment3D).visible = pack_stage == "" if (n as BoneAttachment3D).has_meta("ski_back") else show_gear
+	if not _ski_nodes.is_empty():
+		var ska: Basis = sk.global_transform.basis
+		var fx = hero.get("ski_fx")
+		for e: Dictionary in _ski_nodes:
+			var mi: MeshInstance3D = e["mi"]
+			if is_instance_valid(mi):
+				var att := e["att"] as BoneAttachment3D
+				var ao: Vector3 = att.global_transform.origin
+				# «ёлочка» и «плуг»: доска поворачивается вместе со стопой (hero_ski.gd), остаётся плоской
+				var yb := Basis(Vector3.UP, float(fx.foot_yaw(att.bone_name)) if fx != null else 0.0)
+				mi.global_transform = Transform3D(ska * yb * (e["bas"] as Basis), ao + ska * (yb * (e["off"] as Vector3)))

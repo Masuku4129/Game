@@ -878,6 +878,10 @@ func harvest(r: Dictionary, knife: bool) -> void:
 		"herb":
 			_spend(r["key"], 3)
 			_give("yarrow", 2 if knife else 1)
+			var herb: String = main.ail.gather_bonus(rng) if main.get("ail") != null else ""
+			if herb != "":
+				_give(herb, 1)
+				main._say("Среди трав: " + String(preload("res://scripts/items.gd").DEF[herb]["name"]).to_lower())
 			_snd("cut", r["pos"], -10.0, 1.6)
 		"cones":
 			_spend(r["key"], 3)

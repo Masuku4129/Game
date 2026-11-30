@@ -14,6 +14,8 @@ void vertex() {
 	wn = normalize((MODEL_MATRIX * vec4(NORMAL, 0.0)).xyz);
 }
 
+// боковая подсветка шкуры — отражённый свет неба: ночью и в серую погоду её нет (sky_light из main.gd), герой не светится сам
+global uniform float sky_light;
 void fragment() {
 	vec4 t = use_tex ? texture(tex, UV) : vec4(1.0);
 	vec3 c = t.rgb * lin(tint);
@@ -32,5 +34,5 @@ void fragment() {
 	ROUGHNESS = mix(0.9, 0.5, wet);
 	SPECULAR = 0.2;
 	float rim = pow(1.0 - clamp(dot(NORMAL, VIEW), 0.0, 1.0), 3.0);
-	EMISSION = c * rim * 0.15;
+	EMISSION = c * rim * 0.15 * sky_light;
 }

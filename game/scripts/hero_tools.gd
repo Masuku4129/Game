@@ -92,6 +92,9 @@ var act_dur := 0.0
 var act_data := {}
 var act_hits := 0
 var _long_xf := Transform3D()
+## Рубка льда (fishing.gd): топор или пешня временно в правой руке, клип рубки дерева.
+## "" — нет; "axe" — топор с пояса/из короба; "ice_pick" — пешня (отдельная модель, в руки не «берётся» навсегда).
+var ice_vis := ""
 
 class GripMod extends SkeletonModifier3D:
 	var tools: Node
@@ -143,6 +146,12 @@ func setup(h: Node3D, s: Skeleton3D) -> void:
 		mi.visible = false
 		pelvis_att.add_child(mi)
 		nodes[id] = mi
+	# Пешня: видна в руке только на время рубки льда (ice_vis)
+	var pick_mi := MeshInstance3D.new()
+	pick_mi.mesh = TM.ice_pick()
+	pick_mi.visible = false
+	pelvis_att.add_child(pick_mi)
+	nodes["ice_pick"] = pick_mi
 	# Факел: жердь с горящей головкой; пока held == "torch", головка горит (_torch_step)
 	var torch_mi := MeshInstance3D.new()
 	torch_mi.mesh = TM.torch()
@@ -269,6 +278,8 @@ func place_of(id: String) -> String:
 
 ## Где вещь видна сейчас: в первой половине перехода — ещё там, откуда её берут.
 func vis_place(id: String) -> String:
+	if ice_vis == id:
+		return "hand"
 	if tr_id == id and tr_t < TR_DUR * 0.5:
 		return tr_from
 	return place_of(id)
@@ -296,7 +307,7 @@ func check() -> String:
 		return "брёвен на плече %d" % logs
 	if held != "log" and logs != 0:
 		return "брёвна без руки"
-	if tr_t >= TR_DUR and not hidden:
+	if tr_t >= TR_DUR and not hidden and ice_vis == "":
 		for id: String in nodes:
 			var mi: MeshInstance3D = nodes[id]
 			var pl := place_of(id)
@@ -518,7 +529,47 @@ func _say(t: String) -> void:
 # ---------- действия ----------
 
 func busy() -> bool:
-	return act != ""
+	return act != "" and act != "icecut"   # рубка льда: джойстик её прерывает (fishing.gd), а не блокируется
+
+## Начать рубку льда топором ("axe") или пешнёй ("ice_pick"): рука свободна, инструмент в кулаке, клип рубки.
+func begin_ice(id: String) -> bool:
+	if held == "log" or bundle != null:
+		_say("Сначала освободите руки")
+		return false
+	if act != "":
+		_cancel()
+	if is_long(held):
+		if not can_stick():
+			_say("Сначала уберите %s" % IT.name_of(held))
+			return false
+		_stick_now()
+	elif held != "" and held != id:
+		_stow(held)
+	_start("icecut", 999.0, {})
+	ice_vis = id
+	tr_t = TR_DUR
+	_refresh()
+	return true
+
+func end_ice() -> void:
+	if act == "icecut":
+		_cancel()
+	ice_vis = ""
+	_refresh()
+
+## Освободить правую руку под удочку (fishing.gd): нож/топор — на пояс, копьё — воткнуть. false — не вышло.
+func free_for_rod() -> bool:
+	if held == "":
+		return true
+	if held == "log" or bundle != null:
+		_say("Сначала освободите руки")
+		return false
+	if act != "":
+		_cancel()
+	if not holster():
+		_say("Сначала уберите %s" % IT.name_of(held))
+		return false
+	return true
 
 ## Множитель скорости ходьбы: бревно на плече, связка волоком.
 func speed_factor() -> float:
@@ -545,6 +596,8 @@ func _start(a: String, dur: float, data: Dictionary = {}) -> void:
 	act_hits = 0
 
 func _cancel() -> void:
+	if act == "icecut":
+		ice_vis = ""
 	act = ""
 	act_data = {}
 	drawk = 0.0
@@ -897,6 +950,9 @@ func process(delta: float) -> void:
 	_torch_step(delta)
 	if bundle != null:
 		bundle.step(delta, rope_anchor())
+	if act == "" and ice_vis != "":
+		ice_vis = ""
+		_refresh()
 	if act == "":
 		return
 	if hero.state != "walk":
@@ -1191,6 +1247,9 @@ func anim_override() -> bool:
 		"chop", "trunk", "split":
 			hero._play("TreeChopping", 1.0, 0.15)
 			return true
+		"icecut":
+			hero._play("TreeChopping", 1.0, 0.15)
+			return true
 		"cut", "hand":
 			hero._play(String(act_data.get("anim", "Farm_Harvest")), float(act_data.get("speed", 1.0)), 0.2)
 			return true
@@ -1296,6 +1355,16 @@ func _modify(s: Skeleton3D) -> void:
 		_curl(curl_r, 1.0 if r_tool else _ss(0.3, 0.5, tu))
 		if held in ["knife", "axe"] and not (act in ["chop", "trunk", "split", "cut", "attack"]) and not trn:
 			_hand_axis("r", Vector3(-0.12, -0.55, 1.0) if held == "knife" else Vector3(-0.1, -0.6, 0.8))
+	# --- рубка льда: кулак сжат на рукояти
+	if ice_vis != "" and not hidden:
+		_curl(curl_r, 1.0)
+	# --- удочка в правой руке: рука поднята вперёд, жилка к поплавку (fishing.gd решает, где удилище)
+	if not hidden and hero.main != null and hero.main.get("fishing") != null:
+		var rp: Dictionary = hero.main.fishing.rod_pose()
+		if not rp.is_empty():
+			var ski := sk.global_transform.affine_inverse()
+			_curl(curl_r, 1.0)
+			_hold("r", ski * (rp["grip"] as Vector3), ski.basis * (rp["dir"] as Vector3), Vector3(0, 0, 1), 0.95)
 	# --- достать/убрать: кисть к поясу и обратно (переход только для вида)
 	if trn and tr_id in BELT_OK and (tr_from == "belt" or tr_to == "belt"):
 		var bt: Transform3D = _gpose("pelvis") * belt_xf[tr_id]

@@ -2,7 +2,8 @@ extends Control
 ## Кружки показателей вместо табличек: пять основных (Здоровье, Сытость, Жажда, Тепло, Силы) —
 ## диаметр MAIN_D, значок внутри и заливка снизу вверх, дуга по краю — доля; ниже ряд мелких
 ## кружков состояний (промок, мёрзнете, кровотечение, перелом, хромота, тяжёлая ноша, тонкий
-## лёд, топь, на плоту, творческий режим) диаметром STATE_D: заливка по тяжести там, где она
+## лёд, топь, на плоту, творческий режим; болезни — health.gd: простуда, обморожение, переохлаждение,
+## перегрев, отравление, заражение раны, ожог, недосып) диаметром STATE_D: заливка по тяжести там, где она
 ## есть (value 0..1), иначе простое кольцо. Ниже 20% кружок пульсирует. Касание кружка —
 ## подпись с названием и значением на 2 секунды. Всё рисуется кодом (_draw), без картинок.
 ## Данные: set_values([5 чисел]), set_states([[текст, цвет, id, значение или -1]]).
@@ -289,6 +290,51 @@ func _glyph(c: Vector2, s: float, id: String) -> void:
 		"thin_ice":
 			_poly(c, s, [Vector2(0, -1.0), Vector2(0.9, 0), Vector2(0, 1.0), Vector2(-0.9, 0)], Color(0.82, 0.93, 1.0))
 			draw_polyline(PackedVector2Array([c + Vector2(-0.2, -0.7) * s, c + Vector2(0.15, -0.2) * s, c + Vector2(-0.15, 0.1) * s, c + Vector2(0.2, 0.7) * s]), Color(0.2, 0.35, 0.5), 2.0, true)
+		"sick":
+			# градусник: колба и столбик
+			draw_line(c + Vector2(0, -0.85) * s, c + Vector2(0, 0.35) * s, GL, s * 0.34, true)
+			draw_circle(c + Vector2(0, 0.55) * s, s * 0.42, GL)
+			draw_line(c + Vector2(0, -0.35) * s, c + Vector2(0, 0.55) * s, Color(0.85, 0.2, 0.18), s * 0.16, true)
+			draw_circle(c + Vector2(0, 0.55) * s, s * 0.24, Color(0.85, 0.2, 0.18))
+		"frost":
+			# снежинка с тёмным кончиком-пальцем
+			for k in 3:
+				var a2 := PI * float(k) / 3.0 + PI * 0.5
+				var d2 := Vector2(cos(a2), sin(a2)) * s
+				draw_line(c - d2, c + d2, Color(0.75, 0.9, 1.0), 2.4, true)
+			draw_circle(c, s * 0.28, Color(0.55, 0.75, 0.95))
+			draw_circle(c + Vector2(0, -1.0) * s, s * 0.2, Color(0.35, 0.3, 0.45))
+		"hypo":
+			# градусник с низким уровнем и стрелка вниз
+			draw_line(c + Vector2(-0.35, -0.85) * s, c + Vector2(-0.35, 0.3) * s, GL, s * 0.3, true)
+			draw_circle(c + Vector2(-0.35, 0.5) * s, s * 0.38, GL)
+			draw_circle(c + Vector2(-0.35, 0.5) * s, s * 0.22, Color(0.3, 0.5, 0.95))
+			_poly(c + Vector2(0.45, 0.0) * s, s * 0.5, [Vector2(-0.4, -0.5), Vector2(0.4, -0.5), Vector2(0.0, 0.7)], Color(0.45, 0.65, 1.0))
+		"heat":
+			draw_circle(c, s * 0.42, Color(1.0, 0.85, 0.3))
+			for k in 8:
+				var a3 := TAU * float(k) / 8.0
+				draw_line(c + Vector2(cos(a3), sin(a3)) * s * 0.62, c + Vector2(cos(a3), sin(a3)) * s * 0.95, Color(1.0, 0.7, 0.2), 2.4, true)
+		"poison":
+			# колба с пузырями
+			_poly(c, s, [Vector2(-0.22, -0.95), Vector2(0.22, -0.95), Vector2(0.22, -0.3), Vector2(0.8, 0.75), Vector2(-0.8, 0.75), Vector2(-0.22, -0.3)], GL)
+			draw_colored_polygon(PackedVector2Array([c + Vector2(-0.5, 0.2) * s, c + Vector2(0.5, 0.2) * s, c + Vector2(0.8, 0.75) * s, c + Vector2(-0.8, 0.75) * s]), Color(0.45, 0.7, 0.2))
+			draw_circle(c + Vector2(0.0, -0.1) * s, s * 0.12, Color(0.55, 0.8, 0.3))
+		"infect":
+			# воспалённая точка: красный круг с лучами-припухлостью
+			draw_circle(c, s * 0.62, Color(0.85, 0.4, 0.3))
+			draw_circle(c, s * 0.34, Color(0.95, 0.8, 0.5))
+			for k in 6:
+				var a4 := TAU * float(k) / 6.0
+				draw_line(c + Vector2(cos(a4), sin(a4)) * s * 0.7, c + Vector2(cos(a4), sin(a4)) * s * 0.98, Color(0.85, 0.3, 0.25), 2.2, true)
+		"burn":
+			_flame(c, s, Color(0.95, 0.3, 0.15))
+		"drowsy":
+			# «Z z»
+			for q: Array in [[Vector2(-0.1, -0.35), 0.7], [Vector2(0.45, 0.3), 0.45]]:
+				var o3: Vector2 = c + (q[0] as Vector2) * s
+				var z := s * float(q[1])
+				draw_polyline(PackedVector2Array([o3 + Vector2(-0.5, -0.5) * z, o3 + Vector2(0.5, -0.5) * z, o3 + Vector2(-0.5, 0.5) * z, o3 + Vector2(0.5, 0.5) * z]), Color(0.85, 0.82, 1.0), 2.6, true)
 		"shelter":
 			_poly(c, s, [Vector2(0, -1.0), Vector2(1.0, -0.1), Vector2(0.7, -0.1), Vector2(0.7, 0.9), Vector2(-0.7, 0.9), Vector2(-0.7, -0.1), Vector2(-1.0, -0.1)], GL)
 		"creative":
