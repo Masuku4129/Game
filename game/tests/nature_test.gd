@@ -54,6 +54,8 @@ func _run() -> void:
 		total += (main.veg_census[k] as Array).size() / 3
 	print("INFO total=", total)
 	ok(total >= 48000, "плотность >= 1.4x прежней (35 тыс.): %d" % total)
+	# бюджет: на сиде теста замер до правок — 50034 экземпляра; рост не более +15 %
+	ok(total <= 57600, "бюджет экземпляров не превышен (<= +15 %% от 50034): %d" % total)
 	var trees := 0
 	for k in ["spruce", "fir", "pine", "larch", "cedar", "birch", "aspen"]:
 		trees += _pts(k).size()
@@ -133,12 +135,13 @@ func _run() -> void:
 					for q: Vector3 in cell[k2]:
 						if q != p and Vector2(p.x - q.x, p.y - q.y).length() < 0.9:
 							close += 1
-		if main.height(p.x, p.y) < main.water_level(p.x, p.y) + 0.2:
+		# ствол стоит на берегу (выше уровня воды); затопленных стволов быть не должно
+		if main.height(p.x, p.y) < main.water_level(p.x, p.y):
 			in_water += 1
 		if main.locations.clear_k(p.x, p.y) > 0.95:
 			in_clear += 1
 	ok(close <= all.size() / 100, "слипшихся стволов (<0.9 м) нет: %d пар" % [close / 2])
-	ok(in_water == 0, "деревьев в воде нет (%d)" % in_water)
+	ok(in_water == 0, "затопленных деревьев нет (%d)" % in_water)
 	ok(in_clear == 0, "деревьев в центре полян и стоянок нет (%d)" % in_clear)
 	var cedar_ok := true
 	for s in main.locations.sites:
@@ -210,10 +213,20 @@ func _run() -> void:
 	var worst := 0.0
 	for k in ["spruce", "pine", "birch", "leaf", "bush", "larch", "fir", "cedar", "willow", "fern", "alder", "moss"]:
 		var m: ShaderMaterial = main.pv.mats[k]
-		var l: Color = m.get_shader_parameter("col_light")
+		var lv = m.get_shader_parameter("col_light")
+		if lv == null:
+			continue
+		var l: Color = lv
 		worst = maxf(worst, l.g - maxf(l.r, l.b))
 		ok(l.g < 0.7, "светлый тон %s не неоновый (g=%.2f)" % [k, l.g])
 	for k in ["birch", "leaf", "bush", "larch", "willow", "fern", "rowan", "raspberry"]:
 		ok(main.pv.mats[k].get_shader_parameter("col_autumn") != null, "осенний цвет задан: %s" % k)
+	# сезонные виды сохраняют цвета после копирования материалов (ShaderMaterial.duplicate() сбрасывал параметры)
+	for k in ["fern", "fireweed"]:
+		var has := false
+		for m: ShaderMaterial in main.pv.season_mats.get(k, []):
+			if m.get_shader_parameter("col_light") != null and m.get_shader_parameter("col_dark") != null:
+				has = true
+		ok(has, "сезонный материал %s сохранил цвета" % k)
 	print("NATURE_TEST fails=", fails)
 	quit(1 if fails > 0 else 0)

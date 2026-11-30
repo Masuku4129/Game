@@ -17,14 +17,14 @@ func _init() -> void:
 	var fol := load("res://shaders/paint/foliage.gdshader")
 	var brk := load("res://shaders/paint/bark.gdshader")
 	for f in [
-		["spruce", Color(0.055, 0.13, 0.11), Color(0.15, 0.29, 0.21), Color(0.31, 0.46, 0.34), 0],
-		["pine", Color(0.07, 0.15, 0.1), Color(0.19, 0.33, 0.19), Color(0.37, 0.5, 0.28), 0.04],
-		["birch", Color(0.08, 0.17, 0.06), Color(0.23, 0.37, 0.12), Color(0.46, 0.58, 0.2), 1],
+		["spruce", Color(0.14, 0.25, 0.19), Color(0.26, 0.41, 0.29), Color(0.42, 0.56, 0.4), 0],
+		["pine", Color(0.15, 0.25, 0.15), Color(0.28, 0.42, 0.24), Color(0.45, 0.56, 0.32), 0.04],
+		["birch", Color(0.11, 0.21, 0.08), Color(0.26, 0.4, 0.15), Color(0.46, 0.58, 0.2), 1],
 		["leaf", Color(0.07, 0.16, 0.06), Color(0.2, 0.34, 0.11), Color(0.42, 0.55, 0.2), 1],
-		["bush", Color(0.04, 0.1, 0.04), Color(0.14, 0.27, 0.08), Color(0.33, 0.47, 0.14), 0.8],
-		["larch", Color(0.09, 0.18, 0.07), Color(0.26, 0.4, 0.15), Color(0.48, 0.6, 0.26), 1],
-		["fir", Color(0.045, 0.12, 0.1), Color(0.13, 0.27, 0.19), Color(0.27, 0.42, 0.3), 0],
-		["cedar", Color(0.06, 0.14, 0.1), Color(0.17, 0.31, 0.19), Color(0.33, 0.47, 0.29), 0],
+		["bush", Color(0.1, 0.19, 0.08), Color(0.21, 0.34, 0.13), Color(0.33, 0.47, 0.14), 0.8],
+		["larch", Color(0.12, 0.22, 0.09), Color(0.29, 0.43, 0.17), Color(0.48, 0.6, 0.26), 1],
+		["fir", Color(0.13, 0.23, 0.18), Color(0.23, 0.38, 0.27), Color(0.38, 0.52, 0.37), 0],
+		["cedar", Color(0.14, 0.24, 0.17), Color(0.26, 0.4, 0.26), Color(0.4, 0.54, 0.36), 0],
 		["willow", Color(0.1, 0.17, 0.07), Color(0.28, 0.4, 0.16), Color(0.52, 0.62, 0.32), 0.9],
 		["rowan", Color(0.1, 0.16, 0.05), Color(0.3, 0.4, 0.11), Color(0.55, 0.62, 0.2), 1],
 		["juniper", Color(0.08, 0.15, 0.11), Color(0.2, 0.32, 0.22), Color(0.42, 0.52, 0.34), 0.0],
@@ -33,7 +33,7 @@ func _init() -> void:
 		["cap_red", Color(0.45, 0.06, 0.04), Color(0.72, 0.14, 0.08), Color(0.9, 0.35, 0.2), 0.0],
 		["cap_brown", Color(0.25, 0.14, 0.07), Color(0.45, 0.28, 0.14), Color(0.62, 0.45, 0.26), 0.0],
 		["anthill", Color(0.18, 0.12, 0.07), Color(0.34, 0.24, 0.14), Color(0.5, 0.38, 0.22), 0.0],
-		["alder", Color(0.045, 0.11, 0.045), Color(0.16, 0.29, 0.09), Color(0.34, 0.46, 0.17), 0.25],
+		["alder", Color(0.1, 0.18, 0.08), Color(0.22, 0.34, 0.12), Color(0.34, 0.46, 0.17), 0.25],
 		["rose", Color(0.08, 0.15, 0.06), Color(0.2, 0.31, 0.11), Color(0.4, 0.48, 0.2), 0.9],
 		["cherry", Color(0.07, 0.14, 0.05), Color(0.24, 0.36, 0.1), Color(0.5, 0.6, 0.2), 1],
 		["bilberry", Color(0.06, 0.14, 0.08), Color(0.14, 0.27, 0.13), Color(0.3, 0.42, 0.2), 0.6],
@@ -1232,11 +1232,26 @@ func seasonalize(kind: String, vars: Array) -> void:
 				continue
 			var key := kind + "#" + str(src.get_instance_id())
 			if not _season_clone.has(key):
-				var c: ShaderMaterial = (src as ShaderMaterial).duplicate()
+				var c := _clone_mat(src as ShaderMaterial)
 				_season_clone[key] = c
 				season_mats[kind].append(c)
 				fade_list.append(c)
 			(m as ArrayMesh).surface_set_material(si, _season_clone[key])
+
+## Копия материала с параметрами. ShaderMaterial.duplicate() в Godot 4.3 сбрасывает параметры шейдера
+## (у копии и у оригинала): сезонные виды (папоротник, цветы, кипрей, грибы) теряли свои цвета и
+## рисовались цветами шейдера по умолчанию — оранжево-жёлтыми осенью. Параметры переносим вручную.
+func _clone_mat(src: ShaderMaterial) -> ShaderMaterial:
+	var c := ShaderMaterial.new()
+	c.shader = src.shader
+	for u: Dictionary in src.shader.get_shader_uniform_list():
+		var un := String(u["name"])
+		var v: Variant = src.get_shader_parameter(un)
+		if v != null:
+			c.set_shader_parameter(un, v)
+	c.render_priority = src.render_priority
+	c.next_pass = src.next_pass
+	return c
 
 ## Варианты породы из GLB: [[ArrayMesh, высота], ...] или [] если породы нет в таблице.
 func model_variants(kind: String) -> Array:

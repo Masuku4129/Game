@@ -293,6 +293,8 @@ func _test_buildings() -> void:
 							dn = minf(dn, Vector2(q2.x - pos.x, q2.z - pos.z).length())
 						if dn > STOP_MAX:
 							invisible += 1
+							if OS.get_environment("PHYS_DEBUG") != "":
+								_debug_stop(t, k, off, pos, dv, node)
 		pts_total += body.size()
 		covered_total += body.size() - uncovered
 		report.append("BUILD %-13s точек_тела=%4d покрыто=%3d%% проходов_сквозь=%d/%d min_d=%.2f невидимых_стен=%d" % [t, body.size(), roundi(cover * 100.0), through, walks, worst if worst < 1e8 else -1.0, invisible])
@@ -306,6 +308,37 @@ func _test_buildings() -> void:
 	_check(skipped <= 2, "почти все типы построек проверены (пропущено %d)" % skipped)
 	_check(pts_total > 0, "нашлись точки геометрии построек")
 	report.append("BUILD итого: покрытие коллизией %d%% (%d точек)" % [roundi(100.0 * covered_total / maxf(pts_total, 1.0)), pts_total])
+
+## Отладка «невидимой стены»: что держит героя — рельеф или блокер (какой, где в осях постройки).
+func _debug_stop(t: String, k: int, off: float, pos: Vector3, dv: Vector3, node: Node3D) -> void:
+	var nxt := pos - dv * STEP * 1.5
+	var inv := node.global_transform.affine_inverse()
+	var y: float = main.ground_at(nxt.x, nxt.z)
+	var n: Vector3 = main.ground_normal(nxt.x, nxt.z)
+	var txt := "    СТЕНА %s dir=%d off=%.1f стоп(лок)=%s рельеф dy=%.2f n.y=%.2f cliff=%s free=%s блокеры:" % [t, k, off, str(inv * pos), y - pos.y, n.y, str(hero._cliff_ahead(nxt)), str(hero._free_at(nxt))]
+	var c := Vector2i(floori(nxt.x / 8.0), floori(nxt.z / 8.0))
+	for dz in range(-1, 2):
+		for dx in range(-1, 2):
+			var kk := Vector2i(c.x + dx, c.y + dz)
+			if main.blockers.has(kk):
+				for b in main.blockers[kk]:
+					if Vector2(b.x - nxt.x, b.y - nxt.z).length() < float(b.z) + 0.6:
+						txt += " (%.2f,%.2f r=%.2f)" % [(inv * Vector3(b.x, pos.y, b.y)).x, (inv * Vector3(b.x, pos.y, b.y)).z, b.z]
+	var ck := Vector2i(floori(nxt.x / 8.0), floori(nxt.z / 8.0))
+	for dz2 in range(-1, 2):
+		for dx2 in range(-1, 2):
+			var k2 := Vector2i(ck.x + dx2, ck.y + dz2)
+			if main.solids.has(k2):
+				for sd in main.solids[k2]:
+					var a: Vector3 = sd[1]
+					var bb: Vector3 = sd[2]
+					var abx: float = bb.x - a.x
+					var abz: float = bb.z - a.z
+					var tt := clampf(((nxt.x - a.x) * abx + (nxt.z - a.z) * abz) / maxf(abx * abx + abz * abz, 0.001), 0.0, 1.0)
+					var dd := Vector2(nxt.x - a.x - abx * tt, nxt.z - a.z - abz * tt).length()
+					if dd < float(sd[3]) + 0.9:
+						txt += " CAP kind=%d r=%.2f a=%s b=%s d=%.2f" % [int(sd[0]), float(sd[3]), str(inv * a), str(inv * bb), dd]
+	print(txt)
 
 # ---------- деревья ----------
 

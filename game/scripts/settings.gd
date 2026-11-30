@@ -1,20 +1,24 @@
 extends Control
 ## --- core: настройки (main.settings) — качество, предел кадров, громкость. ---
 ## Кнопка-шестерёнка справа вверху открывает лист-пергамент; игра на паузе, пока он открыт.
-## Хранятся в user://settings.cfg. Пресеты:
-##   Энергосбережение — 3D в 60 % разрешения, 30 кадров, тени 1024 на 22 м, без свечения;
-##   Баланс           — 75 %, 60 кадров, тени 2048 на 32 м, свечение;
-##   Качество         — 90 %, 60 кадров, тени 4096 на 40 м, свечение.
-## Предел кадров (30/60) — отдельно; на экране 120 Гц без предела телефон греется вдвое.
+## Хранятся в user://settings.cfg. Пресеты (масштаб 3D, тени, дальность травы и мелкой растительности,
+## число зверей с покадровой анимацией, плотность осадков):
+##   Экономия — 60 % разрешения, 45 кадров, тени 1024 на 22 м, трава 1 клетка, мелочь на 70 %, звери 6, осадки 50 %;
+##   Баланс   — 75 %, 60 кадров, тени 2048 на 32 м, трава 2 клетки (как раньше), звери 12, осадки 100 %;
+##   Качество — 90 %, 60 кадров, тени 4096 на 40 м, звери 24.
+## Предел кадров (30/45/60/90/120) — отдельно; на экране 120 Гц без предела телефон греется вдвое.
+## Если средний кадр дольше 20 мс 10 секунд подряд — один раз предлагается «Экономия» (не навязывается).
 
+var CFG_OVERRIDE := ""   # для тестов
 const CFG := "user://settings.cfg"
+const FPS_OPTIONS := [30, 45, 60, 90, 120]
 const UI = preload("res://scripts/ui_palette.gd")
 const SHEET = preload("res://scripts/camp_ui.gd").Sheet
 const INV = preload("res://scripts/inventory.gd")
 const PRESETS := [
-	{"name": "Энергосбережение", "scale": 0.6, "fps": 30, "shadow": 1024, "sh_dist": 22.0, "glow": false, "info": "Меньше нагрев и расход батареи"},
-	{"name": "Баланс", "scale": 0.75, "fps": 60, "shadow": 2048, "sh_dist": 32.0, "glow": true, "info": "Плавно и в меру прохладно"},
-	{"name": "Качество", "scale": 0.9, "fps": 60, "shadow": 4096, "sh_dist": 40.0, "glow": true, "info": "Чётче картинка, телефон греется"},
+	{"name": "Экономия", "scale": 0.6, "fps": 45, "shadow": 1024, "sh_dist": 22.0, "glow": false, "anim_n": 6, "grass_rad": 1, "veg_k": 0.7, "precip": 0.5, "info": "Меньше нагрев и расход батареи"},
+	{"name": "Баланс", "scale": 0.75, "fps": 60, "shadow": 2048, "sh_dist": 32.0, "glow": true, "anim_n": 12, "grass_rad": 2, "veg_k": 1.0, "precip": 1.0, "info": "Плавно и в меру прохладно"},
+	{"name": "Качество", "scale": 0.9, "fps": 60, "shadow": 4096, "sh_dist": 40.0, "glow": true, "anim_n": 24, "grass_rad": 2, "veg_k": 1.0, "precip": 1.0, "info": "Чётче картинка, телефон греется"},
 ]
 
 var main: Node3D
@@ -35,6 +39,10 @@ var adaptive_scale := 1.0
 var _adaptive_low_t := 0.0
 var _adaptive_high_t := 0.0
 var _adaptive_frame_ms := 16.7
+var _hint_acc := 0.0
+var _hint_n := 0
+var _hint_sum := 0.0
+var hint_shown := false
 
 class GearBtn extends Button:
 	var kind := "gear"   # gear | book
@@ -92,11 +100,16 @@ func _corner(b: Control, x: float) -> void:
 	b.offset_top = 96.0
 	b.offset_bottom = 200.0
 
+func _cfg_path() -> String:
+	return CFG if CFG_OVERRIDE == "" else CFG_OVERRIDE
+
 func _load() -> void:
 	var c := ConfigFile.new()
-	if c.load(CFG) == OK:
+	if c.load(_cfg_path()) == OK:
 		preset = clampi(int(c.get_value("video", "preset", 1)), 0, 2)
 		fps = int(c.get_value("video", "fps", 60))
+		if not FPS_OPTIONS.has(fps):
+			fps = 60
 		volume = clampf(float(c.get_value("audio", "volume", 0.8)), 0.0, 1.0)
 		creative_mode = bool(c.get_value("game", "creative_mode", false))
 	else:
@@ -108,7 +121,7 @@ func _store() -> void:
 	c.set_value("video", "fps", fps)
 	c.set_value("audio", "volume", volume)
 	c.set_value("game", "creative_mode", creative_mode)
-	c.save(CFG)
+	c.save(_cfg_path())
 
 ## Применить всё к движку.
 func apply() -> void:
@@ -128,6 +141,11 @@ func apply() -> void:
 			main.sun.directional_shadow_max_distance = float(p["sh_dist"])
 		if main.env != null:
 			main.env.glow_enabled = bool(p["glow"])
+		if main.animals != null:
+			main.animals.anim_full_n = int(p["anim_n"])
+		if main.weather != null:
+			main.weather.precip_k = float(p["precip"])
+		main.apply_range_quality(float(p["veg_k"]), int(p["grass_rad"]))
 	AudioServer.set_bus_volume_db(0, linear_to_db(maxf(volume, 0.0001)))
 	_refresh()
 
@@ -154,9 +172,9 @@ func _build_sheet() -> void:
 		_q_btns.append(b)
 	_info = _label("", Vector2(40, 244), 22)
 	_label("Предел кадров", Vector2(40, 300), 30)
-	for i in 2:
-		var b2 := _btn(["30 кадров", "60 кадров"][i], Rect2(40 + i * 290, 340, 275, 80), 26)
-		b2.pressed.connect(_set_fps.bind([30, 60][i]))
+	for i in FPS_OPTIONS.size():
+		var b2 := _btn("%d" % FPS_OPTIONS[i], Rect2(40 + i * 172, 340, 160, 80), 26)
+		b2.pressed.connect(_set_fps.bind(FPS_OPTIONS[i]))
 		_f_btns.append(b2)
 	_label("Громкость", Vector2(40, 450), 30)
 	_vol = HSlider.new()
@@ -214,7 +232,7 @@ func _refresh() -> void:
 	for i in _q_btns.size():
 		(_q_btns[i] as Button).modulate = Color(1, 1, 1) if i == preset else Color(1, 1, 1, 0.55)
 	for i in _f_btns.size():
-		(_f_btns[i] as Button).modulate = Color(1, 1, 1) if [30, 60][i] == fps else Color(1, 1, 1, 0.55)
+		(_f_btns[i] as Button).modulate = Color(1, 1, 1) if FPS_OPTIONS[i] == fps else Color(1, 1, 1, 0.55)
 	_info.text = "%s · 3D %d%% разрешения · тени %d" % [PRESETS[preset]["info"], int(float(PRESETS[preset]["scale"]) * 100.0), int(PRESETS[preset]["shadow"])]
 	_vol.set_value_no_signal(round(volume * 100.0))
 	_vol_lbl.text = "%d%%" % int(round(volume * 100.0))
@@ -277,6 +295,7 @@ func _process(delta: float) -> void:
 	if main == null or main.hero == null:
 		return
 	_adaptive_tick(delta)
+	_hint_tick(delta)
 	var inv_open: bool = main.inventory != null and (main.inventory.is_open() or main.hero.pack_stage != "")
 	gear.visible = not inv_open and main.hero.state != "dead"
 
@@ -310,3 +329,20 @@ func _adaptive_tick(delta: float) -> void:
 		changed = true
 	if changed:
 		get_viewport().scaling_3d_scale = maxf(0.5, float(PRESETS[preset]["scale"]) * adaptive_scale)
+
+## Подсказка «Экономия»: средний кадр > 20 мс за 10 с (только при пределе от 45 кадров, не на паузе, один раз).
+func _hint_tick(delta: float) -> void:
+	if hint_shown or preset == 0 or fps < 45 or get_tree().paused or OS.get_environment("PERF") != "":
+		return
+	_hint_acc += delta
+	_hint_n += 1
+	_hint_sum += delta
+	if _hint_acc < 10.0:
+		return
+	var avg_ms := _hint_sum / float(maxi(_hint_n, 1)) * 1000.0
+	_hint_acc = 0.0
+	_hint_n = 0
+	_hint_sum = 0.0
+	if avg_ms > 20.0:
+		hint_shown = true
+		main._say("Тяжело идёт? В настройках есть режим «Экономия»: меньше нагрев")

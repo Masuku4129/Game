@@ -78,5 +78,65 @@ func _run() -> void:
 		_check(rg._pop_i == -1, "подпись гаснет за 2 с " + tag)
 		_check(rg.caption_of(5 + 0) == "Состояние 0: 50%", "подпись состояния с процентом " + tag)
 		host.queue_free()
+	await _actions_layout()
 	print("ui_hud_test: провалов ", fails)
 	quit(1 if fails > 0 else 0)
+
+## Кнопки действий (кнопка «Действие», круглая кнопка орудия, «Метнуть», «Воткнуть», пояс, «Присесть», рюкзак):
+## при любых 2-4 одновременно видимых и при всех сразу — без перекрытий, внутри экрана. Подписи — самые длинные.
+func _actions_layout() -> void:
+	var gs := GDScript.new()
+	gs.source_code = "extends Node3D\nvar act_btn: Button\nvar hero\nvar combat\nvar inventory\n"
+	gs.reload()
+	for sz: Vector2 in [Vector2(1920, 864), Vector2(2316, 1080)]:
+		var host := Control.new()
+		host.size = sz
+		root.add_child(host)
+		var fm: Node3D = Node3D.new()
+		fm.set_script(gs)
+		var ab := Button.new()
+		ab.text = "Сложить связку на стройку"
+		ab.anchor_left = 1.0
+		ab.anchor_right = 1.0
+		ab.anchor_top = 1.0
+		ab.anchor_bottom = 1.0
+		ab.offset_left = -330.0   # как в main.gd; hud.setup задаёт раскладку сам
+		ab.offset_right = -60.0
+		ab.offset_top = -230.0
+		ab.offset_bottom = -90.0
+		var hud: Control = HUD.new()
+		hud.safe_test = Vector4(0, 0, 0, 0)
+		host.add_child(hud)
+		hud.size = sz
+		hud.add_child(ab)
+		fm.act_btn = ab
+		hud.setup(fm)
+		hud.set_anchors_preset(Control.PRESET_FULL_RECT)
+		await process_frame
+		var named := {"Действие": ab, "Орудие": hud.use_btn, "Метнуть": hud.throw_btn, "Воткнуть": hud.stick_btn,
+			"Рука": hud.hand_btn, "Присесть": hud.crouch_btn, "Рюкзак": hud.bag_btn}
+		for id: String in hud.belt_btns:
+			named["Пояс " + id] = hud.belt_btns[id]
+		var screen := Rect2(Vector2.ZERO, sz)
+		var names: Array = named.keys()
+		for n: String in names:
+			var c: Control = named[n]
+			c.visible = true
+		await process_frame
+		var tag := "%dx%d" % [int(sz.x), int(sz.y)]
+		if OS.get_environment("HUD_DEBUG") != "":
+			for n: String in names:
+				print(n, " ", (named[n] as Control).get_global_rect())
+		for i in names.size():
+			var a: Control = named[names[i]]
+			_check(screen.encloses(a.get_global_rect()), "кнопка вне экрана %s %s %s" % [names[i], tag, str(a.get_global_rect())])
+			for j in range(i + 1, names.size()):
+				var b: Control = named[names[j]]
+				_check(not a.get_global_rect().intersects(b.get_global_rect()), "кнопки перекрываются %s: %s %s и %s %s" % [tag, names[i], str(a.get_global_rect()), names[j], str(b.get_global_rect())])
+		# подпись «Действие» не вылезает за кнопку
+		hud._fit_act_force()
+		var f: Font = ab.get_theme_font("font")
+		var fs := ab.get_theme_font_size("font_size")
+		var tw := f.get_string_size(ab.text, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x
+		_check(tw <= ab.size.x - 40.0 or ab.autowrap_mode != TextServer.AUTOWRAP_OFF, "подпись «Действие» не помещается %s" % tag)
+		host.queue_free()

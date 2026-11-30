@@ -313,6 +313,10 @@ func _scene_zoo() -> void:
 		var p := base + Vector3(row * 3.2, 0, 0)
 		var a: Node3D = main.animals._spawn(k, p, 1.0, -1)
 		main.animals.list.erase(a)
+		if OS.get_environment("ZOO_YOUNG") == "1":
+			# выводок: мельче и в окраске детёныша (мать не нужна)
+			a.scale_k *= 0.5
+			a.make_young(null, 0.0)
 		a.position.y = base.y
 		a.heading = float(OS.get_environment("ZOO_HEAD")) if OS.get_environment("ZOO_HEAD") != "" else PI * 0.8
 		a.rotation.y = a.heading

@@ -402,6 +402,29 @@ func _build(id: String) -> void:
 				g.logp(Vector3(-0.02, 0.045, 0), Vector3(0.15, 0.04, 0), 0.04, 0.012, Color(0.72, 0.5, 0.2), "paint", true, 10, 0.02)
 				g.tri("paint", Vector3(0.14, 0.04, 0), Vector3(0.22, 0.08, 0), Vector3(0.22, 0.0, 0), Color(0.4, 0.27, 0.12))
 				g.tri("paint", Vector3(0.14, 0.04, 0), Vector3(0.22, 0.0, 0), Vector3(0.22, 0.08, 0), Color(0.4, 0.27, 0.12))
+		"table":
+			g.box("wood", Transform3D(Basis(), Vector3(0, 0.36, 0)), Vector3(0.7, 0.04, 0.45), GEO.C_PLANK)
+			for sx: float in [-1.0, 1.0]:
+				for sz: float in [-1.0, 1.0]:
+					g.logp(Vector3(sx * 0.3, 0.0, sz * 0.18), Vector3(sx * 0.3, 0.34, sz * 0.18), 0.03, 0.027, GEO.C_LOG, "bark")
+		"raft":
+			# семь брёвен на лыке, две поперечины, настил (как scripts/raft.gd), брёвна вдоль x
+			for k in 7:
+				var zz := -0.39 + k * 0.13
+				g.logp(Vector3(-0.62, 0.065, zz), Vector3(0.62, 0.065, zz), 0.065, 0.06, GEO.C_LOG.darkened(0.06 * (k % 3)), "bark")
+			for xx: float in [-0.38, 0.38]:
+				g.box("wood", Transform3D(Basis(), Vector3(xx, 0.145, 0.0)), Vector3(0.08, 0.035, 1.0), GEO.C_PLANK)
+				g.lashing(Vector3(xx, 0.16, -0.3), Vector3.FORWARD, 0.03)
+				g.lashing(Vector3(xx, 0.16, 0.3), Vector3.FORWARD, 0.03)
+			for xx: float in [-0.2, 0.2]:
+				g.box("wood", Transform3D(Basis(), Vector3(xx, 0.17, 0.0)), Vector3(0.3, 0.025, 0.8), GEO.C_PLANK * 0.95)
+		"bog_pole":
+			# длинная жердь с обмотанной лыком рукоятью и вилкой-упором на конце
+			g.logp(Vector3(-0.8, 0.03, 0), Vector3(0.8, 0.03, 0.02), 0.03, 0.022, GEO.C_LOG, "bark")
+			g.logp(Vector3(0.8, 0.03, 0.02), Vector3(0.9, 0.03, 0.1), 0.014, 0.01, GEO.C_LOG, "bark")
+			g.logp(Vector3(0.8, 0.03, 0.02), Vector3(0.9, 0.03, -0.06), 0.014, 0.01, GEO.C_LOG, "bark")
+			for k in 4:
+				g.lashing(Vector3(-0.62 + k * 0.05, 0.03, 0.0), Vector3.RIGHT, 0.03)
 		_:
 			g.stone_like("paint", Vector3(0, 0.04, 0), Vector3(0.06, 0.04, 0.06), Basis(), Color(0.5, 0.42, 0.3))
 

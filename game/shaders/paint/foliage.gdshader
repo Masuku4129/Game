@@ -49,7 +49,7 @@ void fragment() {
 	}
 	float s = strokes(wp.xz * 0.9 + wp.y * 0.55);
 	float up = wn.y * 0.5 + 0.5;
-	float g_raw = clamp(up * 0.82 + (s - 0.5) * 0.32 + COLOR.r * 0.22 - 0.12, 0.0, 1.0);
+	float g_raw = clamp(up * 0.82 + (s - 0.5) * 0.32 + COLOR.r * 0.22 - 0.04, 0.2, 1.0);
 	// Stylized foliage: five broad color bands keep silhouettes readable on mobile.
 	float g = floor(g_raw * 4.0 + 0.5) / 4.0;
 	vec3 c = g < 0.5 ? mix(lin(col_dark), lin(col_mid), g * 2.0) : mix(lin(col_mid), lin(col_light), g * 2.0 - 1.0);

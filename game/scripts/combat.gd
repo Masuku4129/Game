@@ -165,15 +165,31 @@ func melee_sweep(tool: String, segs: Array) -> bool:
 	var w: Node = main.get("tools_world")
 	if w == null or main.animals == null:
 		return false
+	# Из всех задетых зверей бьём ближайшего к герою (а не первого в списке сетки): рядом с целью мог оказаться
+	# другой зверь — удар доставался ему, цель оставалась целой (плавающий «удар засчитан» в COMBAT_TEST).
+	var best: Node3D = null
+	var best_z: Array = []
+	var bd := 1e9
 	for a: Node3D in main.animals.near(main.hero.position, 4.5, 10.0):
 		if a.dead or not a.visible:
 			continue
 		for sg: Array in segs:
 			var z: Array = w._hit_zone(a, sg[0], sg[1], 0.1)
 			if not z.is_empty():
-				impact(a, String(z[0]), tool, z[1])
-				return true
-	return false
+				var dh: float = Vector2(a.position.x - main.hero.position.x, a.position.z - main.hero.position.z).length()
+				if dh < bd:
+					bd = dh
+					best = a
+					best_z = z
+				break
+	if best == null:
+		return false
+	last_hit = best
+	impact(best, String(best_z[0]), tool, best_z[1])
+	return true
+
+## Последний задетый ближним боем зверь (для теста боя).
+var last_hit: Node3D = null
 
 ## Удар не прошёл через зверя, но тот прямо перед героем на длине удара — засчитать по корпусу.
 func melee_assist(tool: String) -> bool:
@@ -181,6 +197,8 @@ func melee_assist(tool: String) -> bool:
 	var m: Dictionary = T.MELEE[tool]
 	var hp: Vector3 = main.hero.position
 	var yaw: float = main.hero.body.rotation.y
+	var best: Node3D = null
+	var bd := 1e9
 	for a: Node3D in main.animals.near(hp, 4.5, 10.0):
 		if a.dead or not a.visible:
 			continue
@@ -190,10 +208,15 @@ func melee_assist(tool: String) -> bool:
 			continue
 		if absf(wrapf(atan2(d.x, d.z) - yaw, -PI, PI)) > 0.75:
 			continue
-		var H: float = float(a.parts.get("H", 0.7))
-		impact(a, "body", tool, a.position + Vector3(0, H * 0.6, 0))
-		return true
-	return false
+		if dl < bd:   # ближайший перед героем, а не первый в списке
+			bd = dl
+			best = a
+	if best == null:
+		return false
+	var H: float = float(best.parts.get("H", 0.7))
+	last_hit = best
+	impact(best, "body", tool, best.position + Vector3(0, H * 0.6, 0))
+	return true
 
 ## Попадание: урон, кровь (hunt), стоп-кадр, тряска, звук, зверь вздрагивает.
 func impact(a: Node3D, zone: String, tool: String, p: Vector3) -> void:
@@ -640,6 +663,11 @@ func _foe_in_front(dist: float) -> Node3D:
 			x.visible = true
 			_td["an"] = x
 			_td["an_p"] = x.position
+			# посторонние звери рядом с героем — прочь: удар должен достаться цели теста, а не случайному соседу
+			for o: Node3D in main.animals.list:
+				if o != x and not o.dead and o.position.distance_to(hero.position) < maxf(9.0, dist + 3.0):
+					o.position += Vector3(40.0, 0, 40.0)
+					o.position.y = main.ground_at(o.position.x, o.position.z)
 			main.animals._rebuild_grid()   # зверя переставили скачком: сетка (раз в 0,75 с) устарела
 			return x
 	return null
@@ -896,6 +924,7 @@ func _test(delta: float) -> void:
 				_ok(false, "нет зверя")
 				return
 			var hp0: float = float(main.hunt.hp.get(an, 1.0))
+			last_hit = null
 			_ok(T.use_label() == "Ударить", "метка удара %s: %s" % [tool, T.use_label()])
 			T.use()
 			_ok(T.act == "attack", "удар начался")
@@ -908,9 +937,11 @@ func _test(delta: float) -> void:
 			var hp1: float = float(main.hunt.hp.get(an, 1.0))
 			print("CT melee ", tool, " hp ", hp0, " -> ", hp1, " dead=", an.dead, " ms=", Time.get_ticks_msec() - t0)
 			_ok(hp1 < hp0 or an.dead, "удар %s засчитан" % tool)
+			_ok(last_hit == null or last_hit == an, "удар %s достался цели, а не соседнему зверю" % tool)
 			if an.dead:
 				an.call("_revive")
 			main.hunt.hp.erase(an)
+			main.hunt.wounds.erase(an)   # иначе рана кровит дальше и портит hp0 следующего удара
 			_td.erase("an_p")
 		"place_far":
 			T.act = ""

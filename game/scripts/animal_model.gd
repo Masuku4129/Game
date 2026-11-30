@@ -310,6 +310,26 @@ static func _an_mat(pattern: float, stripes: float = 0.0) -> ShaderMaterial:
 	_an_mats[key] = m
 	return m
 
+## Окраска выводка: оленята и косулята — светлые пятна по спине, поросята — продольные светлые полосы.
+## У остальных видов детёныши той же окраски, что у взрослых (None). Материал один на вид.
+static var _young_mats := {}
+const YOUNG_TINT := {"roe": Color(0.58, 0.38, 0.22), "deer": Color(0.56, 0.38, 0.22), "boar": Color(0.4, 0.32, 0.24)}
+static func young_mat(kind: String, use_tint: bool) -> Material:
+	if not YOUNG_TINT.has(kind):
+		return null
+	if _young_mats.has(kind):
+		return _young_mats[kind]
+	if _fur_sh == null:
+		_fur_sh = load("res://shaders/paint/fur.gdshader")
+	var m := ShaderMaterial.new()
+	m.shader = _fur_sh
+	var tc: Color = YOUNG_TINT[kind]
+	m.set_shader_parameter("use_vc", not use_tint)
+	m.set_shader_parameter("tint", Vector3(tc.r, tc.g, tc.b))
+	m.set_shader_parameter("young", 2.0 if kind == "boar" else 1.0)
+	_young_mats[kind] = m
+	return m
+
 ## Накопитель сетки со скелетом.
 class SMB extends RefCounted:
 	var names: Array = []
@@ -800,7 +820,7 @@ static func _sp_moose(male: bool, winter: bool) -> Dictionary:
 		["neck2", Vector3(0, 1.61, 1.18), Vector3(0, -1, -0.15), [[0.0, 0.03, 0.06, 0.0], [0.12, 0.035, 0.07, 0.0], [0.24 if male else 0.12, 0.02, 0.04, 0.0], [0.3 if male else 0.15, 0.005, 0.01, 0.0]], "bell", false],
 	]
 	sp["pieces"] = pieces
-	if male:
+	if male and not winter:   # быки сбрасывают рога к зиме
 		var custom := []
 		for sd in [-1.0, 1.0]:
 			# лопата: +Z — вбок и вверх, ширина — почти вертикально, лопата смотрит вперёд
@@ -1245,7 +1265,7 @@ static func _sp_bear() -> Dictionary:
 ## Амурский тигр: длинное мощное тело, глубокая грудь, поджарый пах, широкие лапы, крупная
 ## круглая голова с белыми щеками, длинный хвост; полосы — в шейдере.
 static func _sp_tiger() -> Dictionary:
-	var back := Color(0.86, 0.48, 0.18)
+	var back := Color(0.8, 0.45, 0.19)
 	var belly := Color(0.95, 0.92, 0.86)
 	var pal := {
 		"body": {"back": back, "belly": belly}, "leg": {"back": back, "belly": back.lerp(belly, 0.5)}, "paw": {"back": back.lerp(belly, 0.4)},

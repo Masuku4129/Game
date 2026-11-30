@@ -789,7 +789,8 @@ func _update_sky() -> void:
 	sun.light_color = Color(1.0, 0.52, 0.27).lerp(Color(1.0, 0.76, 0.52), smoothstep(0.0, 0.2, e)).lerp(noon, smoothstep(0.18, 0.5, e))
 	sun.visible = e > -0.02
 	# в пасмурную погоду тени мягкие и бледные
-	sun.shadow_opacity = clampf(1.0 - cl * 0.55 - fogv * 0.3, 0.3, 1.0)
+	# тени мягче: днём в лесу тень пропускает часть рассеянного света (раньше — чёрные пятна)
+	sun.shadow_opacity = clampf(0.74 - cl * 0.4 - fogv * 0.25, 0.28, 0.74)
 	moon.light_energy = lc["moon"]
 	moon.visible = d < 0.98
 	var day_top := Color(0.31, 0.41, 0.53).lerp(Color(0.42, 0.48, 0.56), winter * 0.5)
@@ -1092,7 +1093,8 @@ var _sky_timer := 0.0
 ## Трава клетками 32 м вокруг героя (3×3): меньше вызовов отрисовки, чем 5×5 клеток по 16 м;
 ## клетка строится по частям за несколько кадров, без рывка.
 const GCELL := 32.0
-const GRADIUS := 2
+var grass_rad := 2        # радиус травы в клетках (настройка качества: 1 / 2); раньше константа GRADIUS
+var veg_range_k := 1.0    # множитель дальности мелкой растительности (настройка качества)
 var _gb := {}
 
 var _shot_n := 0
@@ -1237,7 +1239,7 @@ func _process(delta: float) -> void:
 	var c := Vector2i(floori((player_rig.position.x + SIZE * 0.5) / GCELL), floori((player_rig.position.z + SIZE * 0.5) / GCELL))
 	# удалить далёкие клетки
 	for k in grass_cells.keys():
-		if absi(k.x - c.x) > GRADIUS + 1 or absi(k.y - c.y) > GRADIUS + 1:
+		if absi(k.x - c.x) > grass_rad + 1 or absi(k.y - c.y) > grass_rad + 1:
 			grass_cells[k].queue_free()
 			grass_cells.erase(k)
 	# построить одну недостающую клетку за раз: ближайшую, а из равных — ту, что впереди по
@@ -1249,8 +1251,8 @@ func _process(delta: float) -> void:
 		fwd = (fwd + mv.normalized() * 1.5).normalized()
 	var best := Vector2i.ZERO
 	var best_d := 1e9
-	for dz in range(-GRADIUS, GRADIUS + 1):
-		for dx in range(-GRADIUS, GRADIUS + 1):
+	for dz in range(-grass_rad, grass_rad + 1):
+		for dx in range(-grass_rad, grass_rad + 1):
 			var k := Vector2i(c.x + dx, c.y + dz)
 			if grass_cells.has(k) or k.x < 0 or k.y < 0 or k.x >= int(SIZE / GCELL) or k.y >= int(SIZE / GCELL):
 				continue
@@ -1260,6 +1262,14 @@ func _process(delta: float) -> void:
 				best = k
 	if best_d < 1e9:
 		_grass_begin(best)
+
+## Применить дальность мелкой растительности и травы (вызывает settings.gd при смене качества).
+func apply_range_quality(k: float, grass_radius: int) -> void:
+	veg_range_k = k
+	grass_rad = grass_radius
+	for n in get_children():
+		if n is MultiMeshInstance3D and n.has_meta("vr0"):
+			(n as MultiMeshInstance3D).visibility_range_end = float(n.get_meta("vr0")) * k
 
 ## Проверка сезонов: тап по часам в правом верхнем углу перематывает время на 2 дня вперёд.
 func _unhandled_input(e: InputEvent) -> void:
@@ -1361,7 +1371,7 @@ func grid_height(x: float, z: float) -> float:
 ## Трава вокруг точки заранее, пока игрок не видит карту (при старте), без «вырастания» на глазах.
 func _grass_prebuild(c: Vector3) -> void:
 	var ck := Vector2i(floori((c.x + SIZE * 0.5) / GCELL), floori((c.z + SIZE * 0.5) / GCELL))
-	for r in range(0, GRADIUS + 1):
+	for r in range(0, grass_rad + 1):
 		for dz in range(-r, r + 1):
 			for dx in range(-r, r + 1):
 				if maxi(absi(dx), absi(dz)) != r:
@@ -2217,7 +2227,9 @@ func _scatter_all(progress_label: Label = null) -> void:
 						mm.set_instance_transform(i, xs[i])
 					var mmi := MultiMeshInstance3D.new()
 					mmi.multimesh = mm
-					mmi.visibility_range_end = r[3]
+					mmi.visibility_range_end = r[3] * (1.0 if is_tree else veg_range_k)
+					if not is_tree:
+						mmi.set_meta("vr0", float(r[3]))   # исходная дальность: настройки качества пересчитывают её
 					mmi.visibility_range_end_margin = 14.0
 					mmi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
 					mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON if r[4] else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
@@ -2517,7 +2529,11 @@ func _accept(kind: String, x: float, z: float, rng: RandomNumberGenerator) -> bo
 	if y < WATER_Y + 0.3:
 		return kind == "rock" and y > WATER_Y - 0.8 and rng.randf() < 0.3
 	if kind.begins_with("g_"):
-		return locations != null and locations.accept(kind, x, z, rng)
+		# rng расходуется как раньше (раскладка не сдвигается); у воды локационные деревья не растут
+		var g_ok: bool = locations != null and locations.accept(kind, x, z, rng)
+		if g_ok and y < WATER_Y + 0.35 and kind in ["g_cedar", "g_birch", "g_clearcut", "g_stone_juniper"]:
+			return false
+		return g_ok
 	if kind.begins_with("e_"):
 		return eco != null and eco.accept(kind, x, z, rng)
 	var slope := 1.0 - normal_at(x, z).y

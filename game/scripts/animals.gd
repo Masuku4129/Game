@@ -146,11 +146,12 @@ func populate_stream_chunk(coord: Vector2i, chunk_seed: int) -> void:
 		habitat_candidates = open_candidates
 	var center_pos: Vector3 = habitat_candidates[rng.randi_range(0, habitat_candidates.size() - 1)]
 	var herd_size := rng.randi_range(1, 3) if herd_kind in ["roe", "deer", "boar"] else 1
+	var moms: Array = []   # кандидаты в матери выводка (см. _chunk_young)
 	for i in range(herd_size):
 		var p := center_pos
 		if i > 0:
 			p = _near(center_pos, 7.0)
-		_spawn(herd_kind, p, rng.randf_range(0.82, 1.08), group_id, "chunk:%s:herd:%d" % [key, i])
+		moms.append(_spawn(herd_kind, p, rng.randf_range(0.82, 1.08), group_id, "chunk:%s:herd:%d" % [key, i]))
 	# Chunks spanning distinct habitats may support a second, smaller local group.
 	# Its species and center are selected from the secondary habitat pool, so a
 	# single chunk can transition from forest animals to open-ground animals.
@@ -216,7 +217,7 @@ func populate_stream_chunk(coord: Vector2i, chunk_seed: int) -> void:
 	if rng.randf() < 0.20:
 		var predator := "fox" if zone_id != 4 or rng.randf() < 0.5 else "wolf"
 		var predator_pos: Vector3 = candidates[rng.randi_range(0, candidates.size() - 1)]
-		_spawn(predator, predator_pos, rng.randf_range(0.9, 1.08), group_id + 1, "chunk:%s:predator:0" % key)
+		moms.append(_spawn(predator, predator_pos, rng.randf_range(0.9, 1.08), group_id + 1, "chunk:%s:predator:0" % key))
 	# Rare ground birds appear on forest edges as a separate encounter from
 	# the ambient airborne flock; deterministic IDs keep them stable when chunks reload.
 	if not forest_candidates.is_empty() and rng.randf() < 0.075:
@@ -225,7 +226,52 @@ func populate_stream_chunk(coord: Vector2i, chunk_seed: int) -> void:
 		for bird_i in range(bird_group):
 			var bird_pos := bird_center if bird_i == 0 else _near(bird_center, 5.0)
 			_spawn("capercaillie", bird_pos, rng.randf_range(0.88, 1.06), group_id + 3, "chunk:%s:groundbird:%d" % [key, bird_i])
+	_chunk_young(key, chunk_seed, moms)
 	rng.seed = previous_seed
+
+## Выводки: весной и летом у части самок на новом участке есть детёныши (не более YOUNG_CAP в мире).
+## Свой генератор (от seed участка): раскладка остальных зверей не меняется. Детёныш — обычный зверь
+## меньшего размера, ходит за матерью, к зиме вырастает.
+const YOUNG_CAP := 12
+const YOUNG_KINDS := {"roe": [0.5, 0.45], "deer": [0.45, 0.5], "boar": [0.55, 0.42], "bear": [0.25, 0.42], "wolf": [0.3, 0.5], "fox": [0.35, 0.5]}   # [шанс выводка у самки, масштаб]
+func young_count() -> int:
+	var n := 0
+	for a in list:
+		if a.young:
+			n += 1
+	return n
+
+func _chunk_young(key: String, chunk_seed: int, moms: Array) -> void:
+	var w = main.weather
+	if w == null:
+		return
+	var si: int = w.season_index()
+	var yr := RandomNumberGenerator.new()
+	yr.seed = chunk_seed ^ 0x77A1C0DE
+	var born_h: float = float(main.t_hours) + float(main.day_count) * 24.0
+	var idx := 0
+	for m in moms:
+		var kd := String(m.kind)
+		var roll := yr.randf()
+		var big := yr.randf()
+		if not YOUNG_KINDS.has(kd) or si < 2 or young_count() >= YOUNG_CAP:
+			continue
+		if roll > float(YOUNG_KINDS[kd][0]):
+			continue
+		var cubs := 1 + (1 if big < 0.4 and kd in ["boar", "wolf", "fox", "bear"] else 0)
+		if kd == "boar":
+			cubs += 1
+		for ci in cubs:
+			if young_count() >= YOUNG_CAP:
+				break
+			var a_off := yr.randf() * TAU
+			var pos: Vector3 = m.position + Vector3(cos(a_off), 0, sin(a_off)) * yr.randf_range(1.5, 3.5)
+			var y: Node3D = _spawn(kd, pos, m.scale_k * float(YOUNG_KINDS[kd][1]), m.group, "chunk:%s:young:%d" % [key, idx])
+			idx += 1
+			y.make_young(m, born_h)
+			if m.male:
+				m.male = false   # мать — самка (у оленей и кабанов самцы с рогами и клыками)
+				m._build(m.winter_skin)
 
 func _restore_pending_chunk_animals(chunk_key: String) -> void:
 	var prefix := "chunk:%s:" % chunk_key
@@ -242,7 +288,15 @@ func _restore_pending_chunk_animals(chunk_key: String) -> void:
 			continue
 		var SV = preload("res://scripts/save.gd")
 		var p: Vector3 = SV.dec(position_data)
-		_spawn(kind, p, float(saved.get("scale", 1.0)), int(saved.get("group", -1)), id)
+		var rest: Node3D = _spawn(kind, p, float(saved.get("scale", 1.0)), int(saved.get("group", -1)), id)
+		if bool(saved.get("young", false)):
+			var mom: Node3D = null
+			var mid := String(saved.get("mother", ""))
+			for o in list:
+				if o.world_id == mid:
+					mom = o
+					break
+			rest.make_young(mom, float(saved.get("born", 0.0)))
 
 func _spot(cond: Callable, start: Vector3, min_d: float) -> Vector3:
 	var half: float = main.SIZE * 0.5 - 20.0
@@ -620,6 +674,36 @@ var _clock := 0.0   # реальное время менеджера: звери
 const ANIM_NEAR_R := 40.0   # ближе — лапы/корпус анимируются каждый кадр, дальше — 60 Гц (по времени)
 const ANIM_FAR_DT := 0.0167
 const ANIM_BUDGET_US := 2500   # потолок времени на анимацию дальних зверей за кадр (ближние — всегда)
+## Число зверей с покадровой анимацией (ближайшие N, настройка качества); остальные в радиусе 40 м — 30 Гц.
+## Замер (tests/perf_budget_test.gd): 100 зверей в 40 м без лимита — 2,6 мс/кадр, это главный разгон CPU.
+var anim_full_n := 12
+const ANIM_SLOW_DT := 0.0333   # ранги N..2N — 30 Гц
+const ANIM_SLOWER_DT := 0.05   # дальше 2N — 20 Гц (на таком удалении лапы в кадре — пара пикселей)
+var _full_ids := {}
+var _rank_t := 0.0
+var _rank_buf: Array = []
+func _rank_anim(delta: float, hp: Vector3) -> void:
+	_rank_t -= delta
+	if _rank_t > 0.0:
+		return
+	_rank_t = 0.15
+	_rank_buf.clear()
+	for a in list:
+		if a.visible and not a.far and not a.dead:
+			var dx: float = a.position.x - hp.x
+			var dz: float = a.position.z - hp.z
+			var d2 := dx * dx + dz * dz
+			if d2 < ANIM_NEAR_R * ANIM_NEAR_R:
+				_rank_buf.append([d2, a])
+	if _rank_buf.size() > anim_full_n:
+		_rank_buf.sort_custom(func(p, q): return p[0] < q[0])
+	_full_ids.clear()
+	for i in _rank_buf.size():
+		var a = _rank_buf[i][1]
+		var full := i < anim_full_n
+		if full:
+			_full_ids[a.get_instance_id()] = true
+		a._anim_iv = 0.0 if full else (ANIM_SLOW_DT if i < anim_full_n * 2 else ANIM_SLOWER_DT)
 func _tick_animals(delta: float, hp: Vector3) -> void:
 	_clock += delta
 	# часы отрисовки раньше тиков: снимки тика получают точное время кадра (а не прошлого кадра)
@@ -673,7 +757,7 @@ func _tick_animals(delta: float, hp: Vector3) -> void:
 			var mid_r := MID_R - 3.0 if a._sim_tick_interval == MID_DT else MID_R
 			a._sim_tick_interval = 0.85 if a.far else (NEAR_DT if d2 < mid_r * mid_r else MID_DT)
 			a._sim_hint = MID_DT if d2 > (MID_R - 8.0) * (MID_R - 8.0) else NEAR_DT   # заранее растим задержку отрисовки у границы зон
-			a._anim_iv = 0.0 if d2 < ANIM_NEAR_R * ANIM_NEAR_R else ANIM_FAR_DT
+			a._anim_iv = (0.0 if (_full_ids.has(a.get_instance_id()) or _full_ids.is_empty()) else ANIM_SLOW_DT) if d2 < ANIM_NEAR_R * ANIM_NEAR_R else ANIM_FAR_DT
 			if was_far and not a.far:
 				a._acc = rng.randf_range(0.0, a._sim_tick_interval)
 			var show_r: float = 40.0 if a.kind in ["hare", "squirrel", "beaver"] else SHOW_R
@@ -688,6 +772,7 @@ func _tick_animals(delta: float, hp: Vector3) -> void:
 			a._acc = fmod(a._acc, a._sim_tick_interval)
 			a.tick(tdt)
 	# отрисовка зверей между тиками симуляции: интерполяция снимков + покадровая анимация
+	_rank_anim(delta, hp)
 	var anim_t0 := Time.get_ticks_usec()
 	for a in list:
 		if a.ext_anim and a.visible and not a.far and not a.dead:
@@ -938,7 +1023,12 @@ func to_save() -> Dictionary:
 	var out: Array = []
 	for a in list:
 		var e := {"id": a.world_id, "kind": a.kind, "p": SV.enc(a.position), "h": float(a.heading), "scale": float(a.scale_k), "group": int(a.group)}
-		if a.hp_left != int(a.TOUGH.get(a.kind, 1)):
+		if a.young:
+			e["young"] = true
+			e["born"] = float(a.born_at)
+			if a.mother != null and is_instance_valid(a.mother):
+				e["mother"] = a.mother.world_id
+		if a.hp_left != int(a.TOUGH.get(a.kind, 1)) and not a.young:
 			e["hp"] = int(a.hp_left)   # ранен — после загрузки не воскресает здоровым
 		if a.dead:
 			e["dead"] = true

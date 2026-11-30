@@ -247,10 +247,18 @@ func step(dh: float) -> void:
 	mist = lerpf(mist, t_mist, k)
 	kind = _kind_name()
 
+var precip_k := 1.0   # плотность осадков (настройка качества: 0.5 / 1.0)
+var _vis_t := 0.0
 func update_visual(cam_target: Vector3) -> void:
 	var pos := cam_target + Vector3(0, 16.0, 0)
 	rain.global_position = pos
 	flakes.global_position = pos
+	# материал и параметры частиц меняются медленно: 10 Гц вместо каждого кадра (каждая запись — загрузка uniform в GPU)
+	_vis_t -= get_process_delta_time()
+	if _vis_t > 0.0:
+		atmo.update(cam_target)
+		return
+	_vis_t = 0.1
 	var cold := temp < 0.5
 	var amt := clampf(precip * 1.15, 0.0, 1.0)
 	# ночью струи едва видны, днём — серебристые
@@ -259,8 +267,8 @@ func update_visual(cam_target: Vector3) -> void:
 	rm.albedo_color = Color(0.8 * lv, 0.85 * lv, 0.9 * lv, 0.3 + amt * 0.2)
 	rain.emitting = amt > 0.05 and not cold
 	flakes.emitting = amt > 0.05 and cold
-	rain.amount_ratio = amt
-	flakes.amount_ratio = amt
+	rain.amount_ratio = amt * precip_k
+	flakes.amount_ratio = amt * precip_k
 	var drift := Vector3(cos(wind_angle), 0.0, sin(wind_angle))
 	var pm: ParticleProcessMaterial = flakes.process_material
 	pm.gravity = drift * wind * (1.2 + gust * 0.8) + Vector3(0, -1.3, 0)

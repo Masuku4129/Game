@@ -105,14 +105,20 @@ func _gui_input(e: InputEvent) -> void:
 			accept_event()
 			return
 
+var _crit_t := 0.0
 func _process(dt: float) -> void:
 	if _pop_t > 0.0:
 		_pop_t -= dt
 		if _pop_t <= 0.0:
 			_pop_i = -1
 		queue_redraw()
-	elif _any_critical():
-		queue_redraw()
+	else:
+		# пульсация критических кружков — 10 Гц достаточно; перерисовка каждый кадр жгла CPU/GPU зря
+		_crit_t -= dt
+		if _crit_t <= 0.0:
+			_crit_t = 0.1
+			if _any_critical():
+				queue_redraw()
 
 func _any_critical() -> bool:
 	for v in vals:

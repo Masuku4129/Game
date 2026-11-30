@@ -11,6 +11,10 @@ var out_dir := "/tmp/nat/after"
 
 func _initialize() -> void:
 	OS.set_environment("SAVE_AUTO", "new")
+	# фиксированный seed: снимки и замеры «до/после» сравнимы
+	var sf := FileAccess.open("user://pending_world_seed.txt", FileAccess.WRITE)
+	sf.store_string(OS.get_environment("NAT_SEED") if OS.get_environment("NAT_SEED") != "" else "1012970336")
+	sf.close()
 	call_deferred("_run")
 
 func _frames(n: int) -> void:
@@ -21,7 +25,14 @@ func _shot(name: String) -> void:
 	await _frames(6)
 	var img := root.get_viewport().get_texture().get_image()
 	img.save_png("%s/%s.png" % [out_dir, name])
-	print("SHOT ", name)
+	# средняя яркость кадра (без полос интерфейса по краям): проверка «чёрного» леса
+	var lum := 0.0
+	var cnt := 0
+	for y in range(100, img.get_height() - 100, 8):
+		for x in range(260, img.get_width() - 260, 8):
+			lum += img.get_pixel(x, y).get_luminance()
+			cnt += 1
+	print("SHOT ", name, " lum=", snappedf(lum / maxf(cnt, 1), 0.001))
 
 func _put_hero(p: Vector3, yaw: float, dist: float, pitch: float = 40.0) -> void:
 	p.y = maxf(main.ground_at(p.x, p.z), main.height(p.x, p.z))
@@ -116,6 +127,36 @@ func _render_stats(tag: String) -> void:
 	await _frames(8)
 	var rs := RenderingServer
 	print("RENDER ", tag, " draws=", rs.get_rendering_info(RenderingServer.RENDERING_INFO_TOTAL_DRAW_CALLS_IN_FRAME), " prims=", rs.get_rendering_info(RenderingServer.RENDERING_INFO_TOTAL_PRIMITIVES_IN_FRAME), " objs=", rs.get_rendering_info(RenderingServer.RENDERING_INFO_TOTAL_OBJECTS_IN_FRAME))
+
+func _m_view() -> void:
+	var p0: Vector3 = main.hero.position
+	# фиксированное время: яркость сравнима между запусками (день 4 осень 12:00 / день 42 лето)
+	var summer := OS.get_environment("NAT_SUMMER") == "1"
+	if OS.get_environment("NAT_NOSHADOW") == "1":
+		main.sun.shadow_enabled = false
+	_set_weather(42 if summer else 4, 12.0, 0.0, 0.1, 20.0 if summer else 10.0)
+	_put_hero(p0, 0.6, 9.0)
+	if OS.get_environment("NAT_FLAT") != "":
+		for pn in ["col_dark", "col_mid", "col_light"]:
+			for k in ["spruce", "fir", "pine", "cedar", "larch"]:
+				main.pv.mats[k].set_shader_parameter(pn, Color(0.5, 0.5, 0.5))
+		for k in main.pv.season_mats:
+			for m: ShaderMaterial in main.pv.season_mats[k]:
+				if m.shader.resource_path.ends_with("foliage.gdshader"):
+					for pn in ["col_dark", "col_mid", "col_light"]:
+						m.set_shader_parameter(pn, Color(0.5, 0.5, 0.5))
+	if OS.get_environment("NAT_AMB") != "":
+		main.env.ambient_light_energy = float(OS.get_environment("NAT_AMB"))
+	await _shot("ground_a")
+	if OS.get_environment("NAT_AMB") != "":
+		print("AMB ", main.env.ambient_light_energy, " ", main.env.ambient_light_color, " exp ", main.env.tonemap_exposure, " sun ", main.sun.light_energy, " ", main.sun.rotation_degrees)
+	_put_hero(p0 + Vector3(60, 0, 30), 2.2, 11.0)
+	await _shot("ground_b")
+	_put_hero(p0 + Vector3(-50, 0, 40), 4.0, 11.0, 25.0)
+	await _shot("ground_c")
+	_put_hero(p0, 0.6, 38.0, 28.0)
+	_settle(12.0)
+	await _shot("overview_a")
 
 func _m_shots() -> void:
 	var p0: Vector3 = main.hero.position

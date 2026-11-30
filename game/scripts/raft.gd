@@ -45,13 +45,23 @@ const FOAM_SHADER := """
 shader_type spatial;
 render_mode unshaded, depth_draw_never, cull_disabled, blend_mix;
 uniform float amt = 0.3;
+uniform float push = 0.0;
+// пена только вдоль бортов: мягкая кромка вокруг прямоугольного корпуса, не диск
 void fragment() {
-	vec2 p = UV * 2.0 - 1.0;
-	float d = length(vec2(p.x * 0.95, p.y * 0.8));
-	float ring = smoothstep(0.62, 0.8, d) * (1.0 - smoothstep(0.9, 1.0, d));
-	float w = 0.55 + 0.45 * sin(TIME * 1.8 + d * 16.0 + atan(p.y, p.x) * 3.0);
+	vec2 p = (UV - 0.5) * vec2(3.6, 4.2);
+	vec2 q = abs(p) - vec2(0.97, 1.27);
+	float d = length(max(q, 0.0)) + min(max(q.x, q.y), 0.0);
+	float edge = smoothstep(0.34, 0.03, d) * smoothstep(-0.06, 0.04, d);
+	float w = 0.5 + 0.5 * sin(TIME * 1.6 + p.x * 5.0 + p.y * 4.0);
+	float w2 = 0.5 + 0.5 * sin(TIME * 2.3 - p.y * 7.0 + p.x * 3.0);
+	float a = edge * (0.35 + 0.65 * w * w2);
+	// рябь от шеста: расходящиеся кольца у борта
+	float rd = length(p - vec2(1.05, -0.1));
+	float ph = fract(TIME * 1.1 - rd * 1.6);
+	float ring = smoothstep(0.0, 0.15, ph) * (1.0 - smoothstep(0.15, 0.6, ph)) * smoothstep(0.9, 0.2, rd) * smoothstep(0.1, 0.25, rd);
+	a = max(a * amt, ring * push * 0.35);
 	ALBEDO = vec3(0.86, 0.94, 0.96);
-	ALPHA = ring * w * amt;
+	ALPHA = a;
 }
 """
 
@@ -488,7 +498,8 @@ func _process(delta: float) -> void:
 		push = 0.5 + 0.5 * sin(_t * 5.4)
 	_pole.visible = boarded
 	_pole.rotation.x = lerpf(_pole.rotation.x, -0.35 - push * 0.55, minf(1.0, 8.0 * delta))
-	_foam_mat.set_shader_parameter("amt", 0.28 + speed01 * 0.4)
+	_foam_mat.set_shader_parameter("amt", 0.4 + speed01 * 0.4)
+	_foam_mat.set_shader_parameter("push", push)
 	_foam.global_position = Vector3(pos.x, pos.y + 0.04, pos.z)
 	_foam.global_rotation = Vector3(0.0, yaw, 0.0)
 	_foam.visible = not frozen()

@@ -47,6 +47,9 @@ var home_r := 60.0
 var male := false
 var scale_k := 1.0
 var winter_skin := false
+var young := false          # детёныш (выводок): мельче, пятнистый, ходит за матерью, не нападает
+var mother: Node3D = null
+var born_at := 0.0
 
 var state := "wander"
 var state_t := 0.0
@@ -136,6 +139,39 @@ func _build(winter: bool) -> void:
 		parts = AM.build(self, kind, scale_k, male, winter)
 	_cached_obstacle_radius = clampf(float(parts.get("L", 0.5)) * 0.18, 0.18, 0.75)
 	winter_skin = winter
+	if kind == "deer":
+		# рога у оленя только у взрослого самца и не зимой (сбрасывает к зиме)
+		var horns := not young and male and not winter
+		for hn in find_children("*Horns*", "", true, false):
+			(hn as Node3D).visible = horns
+	if young:
+		_paint_young()
+
+## Детёныш: окраска выводка (пятна оленят, полосы поросят) поверх общей модели вида.
+func _paint_young() -> void:
+	var ym: Material = AM.young_mat(kind, SK.has(kind))
+	if ym == null:
+		return
+	for mi in find_children("*", "MeshInstance3D", true, false):
+		(mi as MeshInstance3D).material_override = ym
+
+## Выводок: делается из обычного зверя до/после постройки; кормящая мать — ближайшая «мать» в стаде.
+func make_young(m: Node3D, born_h: float) -> void:
+	young = true
+	mother = m
+	male = false
+	born_at = born_h
+	hp_left = 1
+	if not dead:
+		_build(winter_skin)
+
+## Выросший детёныш (к зиме): взрослый размер и обычная окраска.
+func mature() -> void:
+	young = false
+	mother = null
+	scale_k = clampf(scale_k * 1.8, 0.8, 1.05)
+	hp_left = int(TOUGH.get(kind, 1))
+	_build(winter_skin)
 
 ## Активен ли вид сейчас (по времени суток).
 func is_active() -> bool:
@@ -197,7 +233,23 @@ func _new_wander_far() -> void:
 		return
 	target = position
 
+## Детёныш держится рядом с матерью (цель — точка в 1,5–5 м от неё); без матери — INF.
+func _mother_target() -> Vector3:
+	if not young or mother == null or not is_instance_valid(mother) or mother.dead:
+		return Vector3.INF
+	if mother.position.distance_to(position) > 90.0:
+		return Vector3.INF
+	var a2 := rng.randf() * TAU
+	var r2 := rng.randf_range(1.5, 5.0)
+	var c := mother.position + Vector3(cos(a2), 0, sin(a2)) * r2
+	c.y = main.height(c.x, c.z)
+	return c
+
 func _new_wander() -> void:
+	var mt := _mother_target()
+	if mt != Vector3.INF and main.height(mt.x, mt.z) > main.water_level(mt.x, mt.z) - 0.2 and not main.blocked(mt.x, mt.z, 0.5):
+		target = mt
+		return
 	if far:
 		_new_wander_far()
 		return
@@ -391,10 +443,13 @@ func think() -> void:
 	# смена шубки: заяц белеет, белка сереет
 	# (зимняя шерсть есть и у лося, рыси, косули, волка: гуще и светлее; в ряд все не перестраиваются —
 	# 25 % за тик, чтобы смена сезона не давала скачка кадра)
-	if kind in ["hare", "squirrel", "moose", "lynx", "roe", "wolf"] and not far:
+	if kind in ["hare", "squirrel", "moose", "lynx", "roe", "wolf", "deer"] and not far:
 		var wint: bool = w.season_index() == 1 or float(w.snow) > 0.4
 		if wint != winter_skin and (kind in ["hare", "squirrel"] or rng.randf() < 0.25):
 			_build(wint)
+	# выводок взрослеет к зиме
+	if young and w.season_index() == 1 and not far:
+		mature()
 	# спячка медведя: зимой его нет
 	if kind == "bear" and w.season_index() == 1:
 		_drop_fish()
@@ -425,7 +480,7 @@ func think() -> void:
 				_hunt_choice(dh, sense, hero_alive)
 				if state == "stalk" or state == "chase" or state == "ambush":
 					return
-			if CHARGE.has(kind) and hero_alive and dh < float(CHARGE[kind]):
+			if CHARGE.has(kind) and not young and hero_alive and dh < float(CHARGE[kind]):
 				_lock_attack_lane(hero)
 				state = "charge"
 				state_t = 6.0
@@ -475,12 +530,12 @@ func think() -> void:
 		"to_drink", "drink":
 			if _danger(dh, sense, hero_alive, false):
 				return
-			if CHARGE.has(kind) and hero_alive and dh < float(CHARGE[kind]):
+			if CHARGE.has(kind) and not young and hero_alive and dh < float(CHARGE[kind]):
 				_lock_attack_lane(hero)
 				state = "charge"
 				state_t = 6.0
 		"to_fish", "fish", "fish_bank", "eat":
-			if hero_alive and dh < float(CHARGE.get(kind, 0.0)):
+			if hero_alive and not young and dh < float(CHARGE.get(kind, 0.0)):
 				_drop_fish()
 				_lock_attack_lane(hero)
 				state = "charge"
@@ -582,6 +637,8 @@ func _go_drink(p: Vector3, slot: int) -> void:
 	state_t = 60.0
 
 func _hunt_choice(dh: float, sense: float, hero_alive: bool) -> void:
+	if young:
+		return
 	var w = main.weather
 	var hungry_night: bool = not float(main.day_factor) > 0.5 or w.season_index() == 1
 	if HUNTS.has(kind):

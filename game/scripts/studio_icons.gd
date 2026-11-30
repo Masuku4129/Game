@@ -190,7 +190,7 @@ func _aabb(n: Node) -> AABB:
 
 ## Длинные тонкие вещи (копьё, лук, удочка): утолщаем поперёк оси, чтобы значок читался,
 ## кадр кренится так, чтобы вещь шла по диагонали, затем обрезка по рамке (_fit_tight).
-const THIN := ["branch", "axe", "spear", "shovel", "bow", "arrow", "rifle", "handle", "ladle", "fishing_rod", "torch"]
+const THIN := ["bog_pole", "branch", "axe", "spear", "shovel", "bow", "arrow", "rifle", "handle", "ladle", "fishing_rod", "torch"]
 const TIGHT_ONLY := ["b_snare"]
 
 func _prepare_thin(id: String) -> void:

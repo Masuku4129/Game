@@ -11,6 +11,7 @@ extends Control
 const UI = preload("res://scripts/ui_palette.gd")
 const INV = preload("res://scripts/inventory.gd")
 const RINGS = preload("res://scripts/hud_rings.gd")
+const ICONS = preload("res://scripts/icons.gd")
 const INK := UI.TEXT
 const PAPER := UI.PANEL
 
@@ -97,6 +98,13 @@ class RoundBtn extends Button:
 			draw_string_outline(f, Vector2(c.x - 110, size.y - 4), caption, HORIZONTAL_ALIGNMENT_CENTER, 220, fs, 6, Color(0.18, 0.11, 0.06, 0.9))
 			draw_string(f, Vector2(c.x - 110, size.y - 4), caption, HORIZONTAL_ALIGNMENT_CENTER, 220, fs, Color(1, 0.95, 0.85))
 
+const ACT_L := -330.0   # «Действие» (текстовая кнопка): x [-330,-60], y [-230,-90] от правого нижнего угла
+const ACT_T := -230.0
+const ACT_W := 270.0
+const ACT_H := 140.0
+const USE_L := -500.0   # круглая кнопка орудия: x [-500,-350] — зазор 20 до «Действия»
+const BELT_L := -978.0  # пояс: 4 кнопки, правый край -520 — левее круглой кнопки орудия
+
 func _anchor_br(c: Control, l: float, t: float, w: float, h: float) -> void:
 	c.anchor_left = 1.0
 	c.anchor_right = 1.0
@@ -109,6 +117,7 @@ func _anchor_br(c: Control, l: float, t: float, w: float, h: float) -> void:
 
 func _ready() -> void:
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
+	process_mode = Node.PROCESS_MODE_ALWAYS   # modal_open() следит и за паузой
 	rings = RINGS.new()
 	rings.position = Vector2(18, 16)
 	rings.layout_changed.connect(queue_redraw)
@@ -132,14 +141,18 @@ func setup(m: Node3D) -> void:
 	# основная кнопка «Действие» в стиле листа
 	if main.act_btn != null:
 		INV.style_button(main.act_btn, 34)
-	use_btn = _round("", "", -440.0, -270.0, 150.0)
+		# раскладка справа внизу без перекрытий: «Действие» у края, левее — круглая кнопка орудия,
+		# выше — «Метнуть»/«Воткнуть», пояс — левее всего (ui_hud_test: actions_layout)
+		_anchor_br(main.act_btn, ACT_L, ACT_T, ACT_W, ACT_H)
+		main.act_btn.clip_text = true   # длинная подпись не раздвигает кнопку
+	use_btn = _round("", "", USE_L, -270.0, 150.0)
 	use_btn.pressed.connect(func() -> void: main.hero.tools.use())
 	throw_btn = _round("spear", "Метнуть", -400.0, -470.0, 120.0)
 	# --- combat: «Метнуть» / «Стрелять» — прицел (combat.gd) ---
 	throw_btn.pressed.connect(_aim_pressed)
 	stick_btn = _round("spear", "Воткнуть", -560.0, -470.0, 120.0)
 	stick_btn.pressed.connect(func() -> void: main.hero.tools.stick())
-	var x := -898.0
+	var x := BELT_L
 	# --- combat: «рука» и пояс: нож, топор, лук ---
 	hand_btn = _round("", "Убрать", x, -150.0, 104.0)
 	hand_btn.hot = true
@@ -176,6 +189,10 @@ func _aim_pressed() -> void:
 # --- /combat ---
 
 ## Подпись кнопки «Действие» («Собрать: камень…») не обрезается: шрифт меньше, затем перенос.
+func _fit_act_force() -> void:
+	_act_txt = "<force>"
+	_fit_act()
+
 var _act_txt := ""
 var _act_w := 0.0
 func _fit_act() -> void:
@@ -185,11 +202,44 @@ func _fit_act() -> void:
 	_act_txt = b.text
 	_act_w = b.size.x
 	b.grow_horizontal = Control.GROW_DIRECTION_BEGIN
-	UI.fit_button(b, 34, 22, maxf(b.size.x - 48.0, 40.0))
+	# значок действия слева от подписи (плот, жердь, удочка, сбор…)
+	b.icon = ICONS.tex(ICONS.action_id(b.text)) if ICONS.action_id(b.text) != "" else null
+	b.expand_icon = true
+	b.add_theme_constant_override("icon_max_width", 44)
+	UI.fit_button(b, 34, 22, maxf(b.size.x - (96.0 if b.icon != null else 48.0), 40.0))
+
+## Кружки состояний скрыты, пока открыт другой экран: рюкзак/ремесло, режим стройки, изба изнутри,
+## настройки (пауза), справочник. Проверяется каждый кадр, в том числе на паузе (process_mode ALWAYS).
+func modal_open() -> bool:
+	if main == null:
+		return false
+	var inv = main.get("inventory")
+	if inv != null and (inv.is_open() or (main.hero != null and main.hero.pack_stage != "")):
+		return true
+	var camp = main.get("camp")
+	if camp != null:
+		if camp.build != null and camp.build.active:
+			return true
+		if camp.cabin_ctl != null and camp.cabin_ctl.inside:
+			return true
+	var st = main.get("settings")
+	if st != null and st.is_open():
+		return true
+	var gd = main.get("guide")
+	if gd != null and gd.is_open():
+		return true
+	return get_tree().paused
 
 var _ui_t := 0.0
 func _process(delta: float) -> void:
 	if main == null or main.hero == null or main.hero.tools == null:
+		return
+	if rings != null:
+		var hide_rings := modal_open()
+		if rings.visible == hide_rings:
+			rings.visible = not hide_rings
+			queue_redraw()
+	if get_tree().paused:
 		return
 	_fit_act()
 	_ui_t -= delta
@@ -203,7 +253,8 @@ func _process(delta: float) -> void:
 	use_btn.visible = ul != ""
 	if ul != "":
 		use_btn.caption = ul
-		use_btn.icon_id = t.held if t.held != "" else "fiber"
+		var aid: String = ICONS.action_id(ul)
+		use_btn.icon_id = aid if aid != "" and t.held == "" else (t.held if t.held != "" else "fiber")
 		use_btn.queue_redraw()
 	# --- combat: «Метнуть» для копья, «Стрелять» для лука ---
 	var bow: bool = t.held == "bow"
