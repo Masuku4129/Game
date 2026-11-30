@@ -62,8 +62,9 @@ func _ogg(n: String, loop: bool = false) -> AudioStream:
 func _ready() -> void:
 	rng.seed = 99
 	_make_buses()  # core: шина шагов
-	for n in ["forest", "night", "wind", "rain", "swim"]:
+	for n in ["forest", "night", "rain", "swim"]:
 		loops[n] = _player(_ogg(n, true))
+	loops["wind"] = _player(_wind())   # синтез: стационарный шум без «прилива»; порывы — огибающая громкости (_wind_step)
 	river3d = AudioStreamPlayer3D.new()
 	river3d.stream = _ogg("river", true)
 	river3d.unit_size = 10.0
@@ -444,6 +445,109 @@ func _patter() -> AudioStreamWAV:
 		v[i] = x * 0.5 + hp * 0.25
 	return _loop_wav(v, rate, 0.9)
 
+## Ветер: стационарный шум (без амплитудной модуляции — она слышалась «приливом»), тембр чуть плывёт.
+## Огибающую (порывы, тишина между ними) задаёт _wind_step. Равномощное сшивание петли, нормировка по скользящему RMS.
+func _wind() -> AudioStreamWAV:
+	var rate := 16000
+	var xf := int(rate * 0.5)
+	var m := int(5.0 * rate)
+	var n := m + xf
+	var r := RandomNumberGenerator.new()
+	r.seed = 77
+	var v := PackedFloat32Array()
+	v.resize(n)
+	var a := 0.0
+	var b := 0.0
+	var c := 0.0
+	var ms := 0.01
+	for i in n:
+		var t := float(i) / rate
+		var k := 0.05 + 0.02 * sin(t * 1.7 + 0.6) + 0.015 * sin(t * 2.9 + 2.0)   # граница тембра ≈ 100–200 Гц
+		var nz := r.randf_range(-1.0, 1.0)
+		a += (nz - a) * k
+		b += (a - b) * k
+		c += (b - c) * 0.35   # убирает «шипение», оставляет гул
+		var x := b * 0.8 + (a - b) * 0.5 + c * 0.0
+		ms += (x * x - ms) * 0.0004
+		v[i] = x / sqrt(ms + 1e-6) * 0.22
+	var bytes := PackedByteArray()
+	bytes.resize(m * 2)
+	for i in m:
+		var x := v[i]
+		if i < xf:
+			var q := float(i) / xf
+			x = v[i] * sqrt(q) + v[m + i] * sqrt(1.0 - q)
+		bytes.encode_s16(i * 2, int(clampf(x, -1.0, 1.0) * 30000.0))
+	var w := _wav(bytes, rate)
+	w.loop_mode = AudioStreamWAV.LOOP_FORWARD
+	w.loop_begin = 0
+	w.loop_end = m
+	return w
+
+# --- порывы ветра: фаза 0 пауза, 1 нарастание, 2 удержание, 3 спад; все длительности случайные (периода нет) ---
+var _wrng := RandomNumberGenerator.new()
+var _wg_phase := 0
+var _wg_t := 4.0
+var _wg_dur := 0.0
+var _wg_amp := 0.0
+var _wg_hold := 0.0
+var _wg_down := 0.0
+var _wg_cur := 0.0     # текущая форма порыва 0..1
+var _wind_ridge := 0.0
+var _wind_ridge_t := 0.0
+
+## Шаг огибающей порывов. Чем сильнее ветер, тем короче паузы; в штиль паузы длинные, а уровень (wind_level) ≈ 0.
+func _wind_step(dt: float, wind: float) -> void:
+	var w01 := clampf((wind - 0.2) / 1.0, 0.0, 1.0)
+	_wg_t -= dt
+	match _wg_phase:
+		0:
+			_wg_cur = maxf(0.0, _wg_cur - dt * 0.6)
+			if _wg_t <= 0.0:
+				_wg_phase = 1
+				_wg_amp = _wrng.randf_range(0.55, 1.0)
+				_wg_dur = _wrng.randf_range(0.7, 2.2)
+				_wg_hold = _wrng.randf_range(0.2, 2.2) * (0.6 + w01)
+				_wg_down = _wrng.randf_range(1.5, 4.5)
+				_wg_t = _wg_dur
+		1:
+			_wg_cur = _wg_amp * smoothstep(0.0, 1.0, 1.0 - _wg_t / _wg_dur)
+			if _wg_t <= 0.0:
+				_wg_phase = 2
+				_wg_t = _wg_hold
+		2:
+			if _wg_t <= 0.0:
+				_wg_phase = 3
+				_wg_t = _wg_down
+		3:
+			_wg_cur = _wg_amp * smoothstep(0.0, 1.0, _wg_t / _wg_down)
+			if _wg_t <= 0.0:
+				_wg_phase = 0
+				_wg_cur = 0.0
+				_wg_t = _wrng.randf_range(2.5, 9.0) * (1.6 - w01)
+
+## Громкость ветра: тихая «подложка» только при сильном ветре и порывы; в штиль ≈ 0.
+static func wind_level(wind: float, gust: float, expo: float) -> float:
+	var bed := 0.02 * smoothstep(0.15, 0.8, wind) + 0.10 * smoothstep(1.2, 2.2, wind)
+	var ga := 0.34 * smoothstep(0.25, 1.1, wind)
+	return (bed + gust * ga) * expo
+
+## Укрытие: лес и изба глушат, открытое место и гребень (выше окрестностей) громче.
+func _wind_expo(fk: float, ins: float) -> float:
+	return (1.0 - 0.6 * fk) * (1.0 + 0.4 * _wind_ridge) * (1.0 - ins * 0.7)
+
+## Гребень: высота героя над средней высотой точек в 25 м — раз в секунду, 4 выборки.
+func _wind_scan(hp: Vector3, delta: float) -> void:
+	_wind_ridge_t -= delta
+	if _wind_ridge_t > 0.0:
+		return
+	_wind_ridge_t = 1.0
+	var acc := 0.0
+	for k in 4:
+		var a := TAU * k / 4.0
+		acc += main.height(hp.x + cos(a) * 25.0, hp.z + sin(a) * 25.0)
+	_wind_ridge = clampf((hp.y - acc * 0.25) / 6.0, 0.0, 1.0)
+
 ## Шорох листвы: полосовой шум с медленными порывами.
 func _rustle() -> AudioStreamWAV:
 	var rate := 22050
@@ -698,14 +802,14 @@ func set_bus_linear(n: StringName, v: float) -> void:
 func landed(impact: float) -> void:
 	_play(land_s, linear_to_db(clampf(impact / 6.0, 0.2, 1.0)) - 4.0, rng.randf_range(0.9, 1.05))
 
-func _vol(name_s: String, lin_v: float, delta: float) -> void:
+func _vol(name_s: String, lin_v: float, delta: float, k: float = 1.2) -> void:
 	if not loops.has(name_s):
 		if lin_v < 0.02:
 			return
 		loops[name_s] = _player(get_s(name_s))   # ленивый запуск: синтез только когда нужен
 	var p: AudioStreamPlayer = loops[name_s]
 	var target := linear_to_db(maxf(lin_v, 0.0001))
-	p.volume_db = lerpf(p.volume_db, target, minf(1.0, delta * 1.2))
+	p.volume_db = lerpf(p.volume_db, target, minf(1.0, delta * k))
 
 const AN_HOOF := ["roe", "muskdeer", "deer", "boar"]
 const AN_HEAVY := ["bear", "moose", "tiger"]
@@ -856,11 +960,14 @@ func _process(delta: float) -> void:
 	_muffle_goal = 1.0 if _under_water else (0.55 if _in_cabin else 0.0)
 	_apply_muffle(delta)
 	var ins := 1.0 if _in_cabin else 0.0
+	var fk0 := smoothstep(0.25, 0.75, main.forest_density(hp.x, hp.z))
 	# зимой лес почти молчит: остаётся ветер
 	_vol("forest", day * (1.0 - precip * 0.7) * (1.0 - winter * 0.8) * 0.55 * (1.0 - ins * 0.5), delta)
 	var warm := clampf((float(w.temp) - 4.0) / 8.0, 0.0, 1.0)
 	_vol("night", (1.0 - day) * warm * (1.0 - precip * 0.6) * 0.6 * (1.0 - ins * 0.5), delta)
-	_vol("wind", (0.08 + float(w.wind) * 0.45 + winter * 0.15) * (1.0 - ins * 0.45), delta)
+	_wind_scan(hp, delta)
+	_wind_step(delta, float(w.wind))
+	_vol("wind", wind_level(float(w.wind), _wg_cur, _wind_expo(fk0, ins)), delta, 6.0)
 	_vol("rain", precip * 0.85 * (1.0 - ins * 0.5), delta)
 	# сверчки: тёплой ночью и в сумерки, не в дождь
 	var dusk := 1.0 - absf(day - 0.5) * 2.0
@@ -868,7 +975,7 @@ func _process(delta: float) -> void:
 	# дождь по крыше избы
 	_vol("roofrain", precip * ins * 0.6, delta)
 	# листва: в дождь стучит по листьям, на ветру шумит; в лесу громче, без листвы тише
-	var fk := smoothstep(0.25, 0.75, main.forest_density(hp.x, hp.z))
+	var fk := fk0   # perf: та же точка и тот же кадр — второй forest_density() был дублем
 	var leafy := 1.0 - float(w.leaf_drop) * 0.7
 	var warm_rain := precip if float(w.temp) >= 0.5 else 0.0
 	_vol("patter", warm_rain * (0.25 + fk * 0.55) * leafy * (1.0 - ins * 0.9), delta)

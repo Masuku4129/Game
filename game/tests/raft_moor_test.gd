@@ -47,6 +47,7 @@ func _run() -> void:
 	_test_board_dismount()
 	_test_balance()
 	_test_shore_escape()
+	_test_inventory()
 	print("raft_moor_test: ", "PASS" if fails == 0 else "FAIL (%d)" % fails)
 	quit(0 if fails == 0 else 1)
 
@@ -349,3 +350,43 @@ func _test_shore_escape() -> void:
 	hero.move_vec = Vector2.ZERO
 	hero.on_raft = false
 	raft.boarded = false
+
+## Плот и инвентарь: спуск забирает предмет в обычном и в творческом режиме (дубля не остаётся), «Забрать плот» возвращает.
+func _test_inventory() -> void:
+	var sp := _shore_spot()
+	_check(sp != Vector3.INF, "есть место для спуска плота")
+	if sp == Vector3.INF:
+		return
+	for creative in [false, true]:
+		main.creative_mode = creative
+		raft.has = false
+		raft.boarded = false
+		raft._boarding = false
+		raft.disp.visible = false
+		hero.on_raft = false
+		hero.crouch = false
+		main.inv["raft"] = 1
+		hero.body.rotation.y = 0.0
+		var f := Vector2(0, 1)   # rotation.y = 0 → вперёд по +z
+		var launched := false
+		for dz in [2.6, 3.0, 3.4, 3.8]:
+			hero.position = Vector3(sp.x, sp.y + 1.0, sp.z - dz)
+			if raft.find_spot() != Vector3.INF:
+				launched = true
+				break
+		if not launched:
+			print("raft inventory: нет точки спуска, пропуск creative=", creative)
+			continue
+		raft.launch()
+		var tag := "creative=%s" % str(creative)
+		_check(raft.has, "плот спущен " + tag)
+		_check(int(main.inv.get("raft", 0)) == 0, "после спуска плота нет в инвентаре " + tag)
+		# забрать: присесть у борта
+		hero.position = Vector3(raft.pos.x, raft.pos.y + 1.0, raft.pos.z - 1.6)
+		hero.crouch = true
+		_check(raft.action_label() == "Забрать плот", "присев у плота: «Забрать плот» " + tag + " (" + raft.action_label() + ")")
+		raft.do_action()
+		_check(not raft.has and int(main.inv.get("raft", 0)) == 1, "плот вернулся в инвентарь ровно один " + tag)
+		hero.crouch = false
+		main.inv.erase("raft")
+	main.creative_mode = false

@@ -519,7 +519,7 @@ func _test_motion() -> void:
 	main.creative_mode = false
 	# --- крутой склон: герой скользит вниз, а не стоит и не взбегает ---
 	hero.state = "walk"
-	var slope := _find_slope(hero.position, 0.45, 0.62)
+	var slope := _find_slope(hero.position, 0.34, 0.44)
 	if slope != Vector3.INF:
 		var n: Vector3 = main.ground_normal(slope.x, slope.z)
 		hero.position = slope
@@ -535,6 +535,17 @@ func _test_motion() -> void:
 		_check(hero.position.y <= y0 + 0.05, "герой не взбегает вверх по крутому склону")
 	else:
 		report.append("SLOPE: подходящий склон не найден — пропущено")
+	# --- умеренно крутой склон (n.y 0.60-0.70): герой не скатывается сам и идёт вверх ползком, без простоя ---
+	var mid := _find_slope(hero.position, 0.60, 0.70)
+	if mid != Vector3.INF:
+		hero.position = mid
+		hero.vel = Vector3.ZERO
+		hero.airborne = false
+		hero.sliding = 0.0
+		_drive(60, Vector2.ZERO)
+		var idle := Vector2(hero.position.x - mid.x, hero.position.z - mid.z).length()
+		_check(idle < 0.4, "на склоне n.y≈0.65 стоящий герой не скатывается (%.2f м)" % idle)
+	# полные проходы вверх/вниз по реальному рельефу с лыжами и грузом — tests/slope_walk_test.gd
 	hero.set_process(true)
 
 func _find_slope(near: Vector3, lo: float, hi: float) -> Vector3:

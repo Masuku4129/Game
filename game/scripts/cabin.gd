@@ -9,7 +9,7 @@ const LightCalc = preload("res://scripts/light_calc.gd")
 const GRID := 0.25
 
 const FURN := {
-	"bed": {"name": "Кровать", "cost": {"plank": 6, "spruce_twigs": 4}, "size": Vector2(1.0, 2.0), "desc": "Спать до утра. В натопленной избе сон лечит."},
+	"bed": {"name": "Кровать", "cost": {"plank": 4, "spruce_twigs": 4}, "size": Vector2(1.0, 2.0), "desc": "Спать до утра. В натопленной избе сон лечит."},
 	"table": {"name": "Стол", "cost": {"plank": 4}, "size": Vector2(0.8, 1.3), "desc": "За столом еда сытнее на треть."},
 	"bench": {"name": "Лавка", "cost": {"plank": 2}, "size": Vector2(0.36, 1.5), "desc": "Сидя на лавке, силы прибывают вдвое быстрее."},
 	"shelf": {"name": "Полка", "cost": {"plank": 2}, "size": Vector2(0.32, 1.0), "desc": "Хранилище избы +15 кг."},

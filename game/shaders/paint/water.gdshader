@@ -44,6 +44,10 @@ float dam_level(vec2 p) {
 	return o * lat;
 }
 bool in_zone(vec2 p) {
+	// без плотин (почти всегда) зоны нет: меандр реки (3 sin + 3 cos на пиксель) не считаем. Результат тот же.
+	if (dams_t[0].z + dams_t[1].z + dams_t[2].z + dams_t[3].z < 0.5) {
+		return false;
+	}
 	bool r = false;
 	if (river_d(p) < half_w) {
 		for (int i = 0; i < 4; i++) {
@@ -114,9 +118,14 @@ void fragment() {
 	float glint = smoothstep(0.82, 0.95, r1 * 0.6 + r2 * 0.5);
 	vec2 hd = wp.xz - hero_pos.xz;
 	float dh = length(hd);
-	float ring = sin(dh * 9.0 - TIME * (4.0 + swim_move * 4.0)) * exp(-dh * 0.9) * swim * (1.0 - ice);
-	float foam = smoothstep(0.55, 0.0, dh) * swim * (0.4 + swim_move * 0.6) * (0.6 + 0.4 * vn(wp.xz * 8.0 + TIME * 2.0));
-	glint = max(glint, smoothstep(0.25, 0.7, ring));
+	// круги и пена от плывущего героя — только когда он плывёт (swim = 0 даёт ring = foam = 0, как и раньше)
+	float ring = 0.0;
+	float foam = 0.0;
+	if (swim > 0.0) {
+		ring = sin(dh * 9.0 - TIME * (4.0 + swim_move * 4.0)) * exp(-dh * 0.9) * swim * (1.0 - ice);
+		foam = smoothstep(0.55, 0.0, dh) * swim * (0.4 + swim_move * 0.6) * (0.6 + 0.4 * vn(wp.xz * 8.0 + TIME * 2.0));
+		glint = max(glint, smoothstep(0.25, 0.7, ring));
+	}
 	float nk = 1.0 - night * 0.8;
 	ring *= nk;
 	foam *= 1.0 - night * 0.85;
@@ -131,7 +140,9 @@ void fragment() {
 	c += vec3(0.85, 0.95, 0.9) * glint * 0.08 * (1.0 - rain * 0.5);
 	c += vec3(0.75, 0.82, 0.85) * (rr.z * 0.09 + rr.w * 0.22);
 	c = mix(c, vec3(0.8, 0.86, 0.84), foam * 0.6);
-	c = mix(c, vec3(0.5, 0.64, 0.74) * (0.9 + 0.2 * vn(wp.xz * 0.6)), ice);   // лёд: голубоватый, с пятнами толщины
+	if (ice > 0.0) {
+		c = mix(c, vec3(0.5, 0.64, 0.74) * (0.9 + 0.2 * vn(wp.xz * 0.6)), ice);   // лёд: голубоватый, с пятнами толщины
+	}
 	ALBEDO = c;
 	ALPHA = mix(clamp(0.3 + k * 0.62 + glint * 0.08 + rr.z * 0.1 + rr.w * 0.25, 0.0, 0.9), 0.97, ice);
 	NORMAL = normalize(vec3((r1 - 0.5) * 0.25 + hd.x / max(dh, 0.01) * ring * 0.3 + rr.x * 0.5, 1.0, (r2 - 0.5) * 0.25 + hd.y / max(dh, 0.01) * ring * 0.3 + rr.y * 0.5) * mat3(INV_VIEW_MATRIX));

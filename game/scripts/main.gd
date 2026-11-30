@@ -627,11 +627,12 @@ func zone(x: float, z: float) -> int:
 	var jx := x + n_detail.get_noise_2d(x * 0.7, z * 0.7) * 9.0
 	var jz := z + n_detail.get_noise_2d(z * 0.7 + 50.0, x * 0.7) * 9.0
 	var v := n_zone.get_noise_2d(jx, jz)
-	var y := height(x, z)
 	if v < -0.86:
 		return 1
 	# болото — отдельная местность в низине, а не полоса по любому берегу
-	if v < -0.5 and y < WATER_Y + 4.5:
+	# perf: height() (≈15 вызовов шума) считается только там, где она решает исход (v < -0.5);
+	# раньше — на каждый вызов zone()/swamp_depth_at() у каждого зондирования зверей
+	if v < -0.5 and height(x, z) < WATER_Y + 4.5:
 		return 2
 	if v > 0.2 and v < 0.3:
 		return 4
@@ -733,6 +734,8 @@ func _make_environment() -> void:
 	sky.sky_material = sky_mat
 	# небо меняется медленно: радиансу не нужно перерисовываться каждый кадр
 	sky.radiance_size = Sky.RADIANCE_SIZE_64
+	# быстрый фильтр (как выбирал AUTOMATIC при TIME в шейдере), но карта пересчитывается только при смене параметров неба (4 Гц), а не каждый кадр
+	sky.process_mode = Sky.PROCESS_MODE_REALTIME
 	env = Environment.new()
 	# трава вокруг героя (клетки 3×3 по 32 м) вырастает между 20 и 32 м
 	pv.mats["tuft"].set_shader_parameter("grass_r", 34.0)
@@ -785,6 +788,10 @@ func _make_environment() -> void:
 
 ## Время суток и года: солнце, луна, цвета неба, рассеянный свет, дымка, туман в низинах,
 ## цветокоррекция по сезону и погоде, свет факела у героя.
+var _stars_on := false
+var _star_clock := 0.0
+var _star_acc := 0.0
+
 func _update_sky() -> void:
 	var e := sin((t_hours / 24.0) * TAU - PI * 0.5)
 	var d := smoothstep(-0.05, 0.25, e)
@@ -829,7 +836,9 @@ func _update_sky() -> void:
 	sky_mat.set_shader_parameter("moon_dir", moon.global_transform.basis.z)
 	sky_mat.set_shader_parameter("moon_phase", moon_ph)
 	sky_mat.set_shader_parameter("moon_k", (1.0 - d) * (1.0 - cl * 0.8) * (1.0 - fogv * 0.7) * (0.35 + 0.65 * moon_k) * (1.0 - 0.5 * wet_air))
-	sky_mat.set_shader_parameter("star_k", (1.0 - smoothstep(0.0, 0.7, d)) * (1.0 - cl * 0.95) * (1.0 - fogv) * (1.0 - wet_air) * (1.0 - 0.75 * moon_k))
+	var star_k: float = (1.0 - smoothstep(0.0, 0.7, d)) * (1.0 - cl * 0.95) * (1.0 - fogv) * (1.0 - wet_air) * (1.0 - 0.75 * moon_k)
+	sky_mat.set_shader_parameter("star_k", star_k)
+	_stars_on = star_k > 0.001
 	var day_top := Color(0.31, 0.41, 0.53).lerp(Color(0.42, 0.48, 0.56), winter * 0.5)
 	var day_hor := Color(0.58, 0.62, 0.64)
 	var night_top := Color(0.012, 0.022, 0.055)
@@ -1306,6 +1315,13 @@ func _process(delta: float) -> void:
 	if t_hours >= 24.0:
 		t_hours -= 24.0
 		day_count += 1
+	# мерцание звёзд: 15 Гц и только пока звёзды видны (иначе радиансная карта неба пересчитывалась бы каждый кадр)
+	if _stars_on:
+		_star_clock += delta
+		_star_acc += delta
+		if _star_acc >= 0.066:
+			_star_acc = 0.0
+			sky_mat.set_shader_parameter("star_t", _star_clock)
 	_sky_timer -= delta
 	if _sky_timer <= 0.0:
 		_sky_timer = 0.25
@@ -1701,9 +1717,16 @@ func _variants(kind: String) -> Array:
 
 const TREE_KINDS := ["spruce", "pine", "birch", "larch", "aspen", "fir", "cedar", "rowan"]
 const NEAR_R := 60.0
+const TREE_CHUNK_M := 24.0   # размер куска MultiMesh деревьев (м): см. расстановку
+const CHUNK_TRIS_MIN := 12000    # нижний порог «n экземпляров × треугольники» для дробления не-деревьев
+const CARD_CULL_MARGIN := 2.0   # запас AABB куска MultiMesh (м): качание крон, карточки листвы (их размер добавляет вершинный шейдер)
+const NEAR_CHUNK_M := 24.0   # то же для детальных деревьев вокруг камеры
 var tree_grid := {}
 var near_mesh := {}
-var near_mmi := {}
+var near_mmi := {}           # все MultiMesh пула детальных деревьев (для чужих проверок «не трогать»)
+var _near_pool: Array = []
+var _near_slot := {}         # кусок Vector3i(номер вида, клетка x, клетка z) -> MultiMeshInstance3D
+var _near_key_ids := {}
 var _near_at := Vector3(1e9, 0, 0)
 var _near_t := 0.0
 var _near_update_interval := 0.2
@@ -1751,6 +1774,8 @@ func _update_near(force: bool = false) -> void:
 				if rec.size() < 4:
 					continue
 				var t: Transform3D = rec[2]
+				if t.origin.y < -100.0:
+					continue   # срубленное дерево спрятано под землёй: в кусок его не берём (раздувало бы его AABB на 500 м вниз)
 				if (t.origin.x - c.x) * (t.origin.x - c.x) + (t.origin.z - c.z) * (t.origin.z - c.z) > r2:
 					continue
 				var key: String = rec[3]
@@ -1760,26 +1785,66 @@ func _update_near(force: bool = false) -> void:
 	for m in veg.fade_list + pv.fade_list:
 		m.set_shader_parameter("near_c", c)
 		m.set_shader_parameter("near_r", NEAR_R)
-	for key in near_mmi.keys():
-		if not by_key.has(key):
-			near_mmi[key].visible = false
+	# Детальные деревья — куски по NEAR_CHUNK_M м: одна MultiMesh на весь круг радиусом 60 м всегда пересекала пирамиду
+	# камеры, и рисовались все ~250 деревьев вокруг (половина — позади и сбоку), плюс те же деревья ещё раз в карте теней.
+	var want := {}   # кусок Vector3i(номер вида, клетка x, клетка z) -> [ключ вида, [трансформы]]
 	for key in by_key.keys():
-		if not near_mmi.has(key):
-			var mmi := MultiMeshInstance3D.new()
-			var mm := MultiMesh.new()
-			mm.transform_format = MultiMesh.TRANSFORM_3D
-			mm.use_custom_data = true
-			mm.mesh = near_mesh[key]
-			mmi.multimesh = mm
-			add_child(mmi)
-			near_mmi[key] = mmi
-		var mi: MultiMeshInstance3D = near_mmi[key]
-		var xs: Array = by_key[key]
-		mi.multimesh.instance_count = xs.size()
-		for i in xs.size():
-			mi.multimesh.set_instance_transform(i, xs[i])
-			mi.multimesh.set_instance_custom_data(i, Color(0.0, 1.0, 0.0, 0.0))
-		mi.visible = true
+		if not _near_key_ids.has(key):
+			_near_key_ids[key] = _near_key_ids.size()
+		var kid: int = _near_key_ids[key]
+		for t: Transform3D in by_key[key]:
+			var nm := Vector3i(kid, floori(t.origin.x / NEAR_CHUNK_M), floori(t.origin.z / NEAR_CHUNK_M))
+			if not want.has(nm):
+				want[nm] = [key, []]
+			(want[nm][1] as Array).append(t)
+	var used := {}
+	var todo: Array = []
+	for nm in want.keys():
+		if _near_slot.has(nm):
+			used[_near_slot[nm]] = true
+		else:
+			todo.append(nm)
+	for nm in _near_slot.keys():
+		if not want.has(nm):
+			_near_slot.erase(nm)
+	var free: Array = []
+	for n: MultiMeshInstance3D in _near_pool:
+		if not used.has(n):
+			free.append(n)
+	for nm in todo:
+		var node: MultiMeshInstance3D = free.pop_back() if not free.is_empty() else null
+		if node == null:
+			node = MultiMeshInstance3D.new()
+			var mm0 := MultiMesh.new()
+			mm0.transform_format = MultiMesh.TRANSFORM_3D
+			mm0.use_custom_data = true
+			node.multimesh = mm0
+			node.extra_cull_margin = CARD_CULL_MARGIN
+			add_child(node)
+			_near_pool.append(node)
+			near_mmi["pool%d" % _near_pool.size()] = node
+		_near_slot[nm] = node
+		used[node] = true
+	for nm in want.keys():
+		var node2: MultiMeshInstance3D = _near_slot[nm]
+		var mm: MultiMesh = node2.multimesh
+		var key2: String = want[nm][0]
+		if mm.mesh != near_mesh[key2]:
+			mm.mesh = near_mesh[key2]
+		var xs: Array = want[nm][1]
+		# кусок не изменился с прошлого обновления (камера прошла несколько метров, состав деревьев тот же) — буфер не переписываем
+		var sig: int = xs.hash() ^ key2.hash()
+		if int(node2.get_meta("sig", 0)) != sig or mm.instance_count != xs.size():
+			if mm.instance_count != xs.size():
+				mm.instance_count = xs.size()
+			for i in xs.size():
+				mm.set_instance_transform(i, xs[i])
+				mm.set_instance_custom_data(i, Color(0.0, 1.0, 0.0, 0.0))
+			node2.set_meta("sig", sig)
+		node2.visible = true
+	for n: MultiMeshInstance3D in _near_pool:
+		if not used.has(n):
+			n.visible = false
 
 const PICK := ["berry", "mushroom", "twig", "pebble"]
 const PICK_NAME := {"berry": "ягоды", "mushroom": "гриб", "amanita": "мухомор", "twig": "хворост", "pebble": "камень", "flint": "кремень"}
@@ -2320,48 +2385,70 @@ func _scatter_all(progress_label: Label = null) -> void:
 					if r[0] == "stump":
 						_add_seat(Vector3(x, height(x, z) + 0.7 * s, z), rng.randf() * TAU)
 				for vi in vars.size():
-					var xs: Array = per_var[vi]
-					if xs.is_empty():
+					var all_xs: Array = per_var[vi]
+					if all_xs.is_empty():
 						continue
-					var mm := MultiMesh.new()
-					mm.transform_format = MultiMesh.TRANSFORM_3D
 					var is_tree: bool = cache_lod.has(r[0])
-					mm.mesh = cache_lod[r[0]][vi][0] if is_tree else vars[vi][0]
-					mm.instance_count = xs.size()
-					for i in xs.size():
-						mm.set_instance_transform(i, xs[i])
-					var mmi := MultiMeshInstance3D.new()
-					mmi.multimesh = mm
-					mmi.visibility_range_end = r[3] * (1.0 if is_tree else veg_range_k)
-					if not is_tree:
-						mmi.set_meta("vr0", float(r[3]))   # исходная дальность: настройки качества пересчитывают её
-					mmi.visibility_range_end_margin = 14.0
-					mmi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
-					mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON if r[4] else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-					add_child(mmi)
-					_tools_records(mm, xs, String(r[0]), vars[vi])
-					# Кадр уступаем только когда бюджет времени исчерпан: один кадр на каждую группу
-					# давал тысячи кадров загрузки; деревья регистрируются ниже без пропусков.
-					if Time.get_ticks_usec() - _scatter_slice_t0 > SCATTER_SLICE_USEC:
-						if progress_label != null and is_instance_valid(progress_label):
-							progress_label.text = "TAIGA\\nВосстановление леса… %d%%" % int(100.0 * float(cz * cells + cx) / float(cells * cells))
-						await get_tree().process_frame
-						_scatter_slice_t0 = Time.get_ticks_usec()
+					# Узкие куски MultiMesh: камера отсекает MultiMesh целиком по его AABB. Куски по клетке 64 м почти всегда
+					# задевали пирамиду камеры, и рисовались деревья позади и сбоку (замер: 1,9 млн из 2,5 млн треугольников деревьев
+					# были вне кадра). Деревья и тяжёлые группы кустов режутся на куски по 16 м.
+					var csz: float = _scatter_chunk_m(is_tree, vars[vi][0], all_xs.size())
+					var chunks: Array = _chunk_indices(all_xs, csz)
+					# id деревьев выдаются в прежнем порядке (по экземплярам вида), чтобы сохранения «срубленных» не сбились
+					var tree_ids_all := []
 					if is_tree:
-						var key: String = r[0] + str(vi)
-						near_mesh[key] = vars[vi][0]
+						for t0: Transform3D in all_xs:
+							tree_ids_all.append(_next_tree_id(t0.origin, String(r[0])))
+					for ch: Array in chunks:
+						var xs: Array = []
+						for ii in ch:
+							xs.append(all_xs[ii])
+						var mm := MultiMesh.new()
+						mm.transform_format = MultiMesh.TRANSFORM_3D
+						mm.mesh = cache_lod[r[0]][vi][0] if is_tree else vars[vi][0]
+						mm.instance_count = xs.size()
 						for i in xs.size():
-							var o: Vector3 = xs[i].origin
-							var gk := Vector2i(floori(o.x / 16.0), floori(o.z / 16.0))
-							if not tree_grid.has(gk):
-								tree_grid[gk] = []
-							tree_grid[gk].append([mm, i, xs[i], key, _next_tree_id(o, String(r[0]))])
-					if pick_kind != "":
-						var pk := pick_kind
-						if pk == "mushroom" and vi < 2:
-							pk = "amanita"
-						for i in xs.size():
-							_add_pick(xs[i].origin, pk, mm, i)
+							mm.set_instance_transform(i, xs[i])
+						var mmi := MultiMeshInstance3D.new()
+						mmi.multimesh = mm
+						if csz > 0.0:
+							# карточки листвы — одна точка в сетке, а размер добавляет вершинный шейдер: AABB занижен на размер карточки
+							mmi.extra_cull_margin = CARD_CULL_MARGIN if is_tree else 2.0
+						mmi.visibility_range_end = r[3] * (1.0 if is_tree else veg_range_k)
+						if not is_tree:
+							mmi.set_meta("vr0", float(r[3]))   # исходная дальность: настройки качества пересчитывают её
+						mmi.visibility_range_end_margin = 14.0
+						mmi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
+						mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON if r[4] else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+						add_child(mmi)
+						_tools_records(mm, xs, String(r[0]), vars[vi])
+						# Кадр уступаем только когда бюджет времени исчерпан: один кадр на каждую группу
+						# давал тысячи кадров загрузки; деревья регистрируются ниже без пропусков.
+						if Time.get_ticks_usec() - _scatter_slice_t0 > SCATTER_SLICE_USEC:
+							if progress_label != null and is_instance_valid(progress_label):
+								progress_label.text = "TAIGA\\nВосстановление леса… %d%%" % int(100.0 * float(cz * cells + cx) / float(cells * cells))
+							await get_tree().process_frame
+							_scatter_slice_t0 = Time.get_ticks_usec()
+						if is_tree:
+							var key: String = r[0] + str(vi)
+							near_mesh[key] = vars[vi][0]
+							for i in xs.size():
+								var o: Vector3 = xs[i].origin
+								var gk := Vector2i(floori(o.x / 16.0), floori(o.z / 16.0))
+								if not tree_grid.has(gk):
+									tree_grid[gk] = []
+								tree_grid[gk].append([mm, i, xs[i], key, tree_ids_all[ch[i]]])
+						if pick_kind != "":
+							var pk := pick_kind
+							if pk == "mushroom" and vi < 2:
+								pk = "amanita"
+							for i in xs.size():
+								var po0: Vector3 = xs[i].origin
+								var pki0 := pk
+								# среди камней на скалистом месте и у каждого четвёртого попадается кремень
+								if pk == "pebble" and (cliff_k(po0.x, po0.z) > 0.15 or posmod(int(po0.x * 7.3) + int(po0.z * 3.1), 4) == 0):
+									pki0 = "flint"
+								_add_pick(po0, pki0, mm, i)
 
 	# Fail-safe: if biome/zone filters leave the starting area empty, place a small visible grove around spawn.
 	# This only activates when the whole map scatter produced fewer than 12 tree placements.
@@ -2403,6 +2490,46 @@ func _scatter_all(progress_label: Label = null) -> void:
 			add_child(mmi)
 			print("SCATTER_START_GROVE variant=", vi, " instances=", mm.instance_count)
 	print("SCATTER_TREE_TOTAL=", tree_count, " fallback_grove=", tree_count < 12, " gen_ver=", gen_ver, " scatter_ms=", Time.get_ticks_msec() - _scatter_t0)
+
+## Размер куска MultiMesh (м) для расстановки: деревья и тяжёлые группы кустов и мелочи — 16 м, остальное — как раньше (клетка 64 м).
+var _mesh_tris_cache := {}
+func _mesh_tris(m: Mesh) -> int:
+	if m == null:
+		return 0
+	if _mesh_tris_cache.has(m):
+		return _mesh_tris_cache[m]
+	var t := 0
+	for si in m.get_surface_count():
+		t += m.surface_get_array_index_len(si) / 3 if m.surface_get_array_index_len(si) > 0 else m.surface_get_array_len(si) / 3
+	_mesh_tris_cache[m] = t
+	return t
+
+func _scatter_chunk_m(is_tree: bool, m: Mesh, n: int = 0) -> float:
+	if OS.get_environment("TAIGA_NO_CHUNKS") != "":
+		return 0.0   # переключатель для замеров «до/после» (tests/gfx_probe.gd): прежние куски по клетке 64 м
+	if is_tree:
+		return TREE_CHUNK_M
+	# не деревья: режем лишь группы, где за пределами кадра легко пропадает много треугольников (n экземпляров × треугольники >= порога).
+	# Каждый MultiMesh стоит ~4 КБ памяти, поэтому лёгкие и редкие группы остаются целыми (замер: порог 12000 даёт +2 тыс. MultiMesh и
+	# снимает основную долю лишних треугольников кустов, папоротников и мелочи)
+	return 16.0 if n * _mesh_tris(m) >= CHUNK_TRIS_MIN else 0.0
+
+## Индексы экземпляров, сгруппированные по клеткам size метров (0 — одна группа). Порядок внутри группы сохраняется.
+## Группы — обычные Array (ссылочные): PackedInt32Array внутри словаря при append копируется и остаётся пустым.
+func _chunk_indices(xs: Array, size: float) -> Array:
+	if size <= 0.0 or xs.size() <= 1:
+		var all := []
+		for i in xs.size():
+			all.append(i)
+		return [all]
+	var groups := {}
+	for i in xs.size():
+		var o: Vector3 = (xs[i] as Transform3D).origin
+		var gk := Vector2i(floori(o.x / size), floori(o.z / size))
+		if not groups.has(gk):
+			groups[gk] = []
+		groups[gk].append(i)
+	return groups.values()
 
 func _split_cell(xs: Array, x0: float, z0: float, fine: bool) -> Array:
 	if not fine:

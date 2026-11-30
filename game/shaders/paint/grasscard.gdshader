@@ -54,14 +54,17 @@ void vertex() {
 }
 
 void fragment() {
-	if (vis_discard(vis, FRAGCOORD.xy)) {
+	// ранний отброс по альфе штрихов (порог 0,5 = ALPHA_SCISSOR_THRESHOLD); выборка до любого discard
+	vec4 s = texture(strokes_tex, UV);
+	if (s.a < 0.5 || vis_discard(vis, FRAGCOORD.xy)) {
 		discard;
 	}
-	vec4 s = texture(strokes_tex, UV);
 	vec3 c = mix(lin(col_root), lin(col_tip), smoothstep(0.0, 1.0, hgt) * (0.7 + s.g * 0.5)) * (0.85 + COLOR.r * 0.3);
 	c = mix(c, lin(vec3(0.78, 0.66, 0.38)) * (0.6 + hgt * 0.5), dry);
-	c = mix(c, lin(vec3(0.05, 0.045, 0.04)), vburn.x * (1.0 - smoothstep(0.1, 0.5, vburn.y)));
-	c = mix(c, lin(vec3(0.7, 0.26, 0.5)), vburn.x * smoothstep(0.55, 0.95, vburn.y) * step(0.6, vburn.z) * 0.8);
+	if (vburn.x > 0.0) {
+		c = mix(c, lin(vec3(0.05, 0.045, 0.04)), vburn.x * (1.0 - smoothstep(0.1, 0.5, vburn.y)));
+		c = mix(c, lin(vec3(0.7, 0.26, 0.5)), vburn.x * smoothstep(0.55, 0.95, vburn.y) * step(0.6, vburn.z) * 0.8);
+	}
 	ALBEDO = cartoon(c);
 	ALPHA = s.a;
 	ALPHA_SCISSOR_THRESHOLD = 0.5;

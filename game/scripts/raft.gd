@@ -49,6 +49,7 @@ render_mode unshaded, depth_draw_never, cull_disabled, blend_mix;
 // Один плоский меш под плотом (локальные оси корпуса): мягкая пена у бортов, медленные круги от корпуса,
 // V-образный кильватер за ходом и круги от шеста. Все края — гауссианы и сглаженный спад к границе меша.
 uniform float amt = 0.4;       // общая сила (растёт со скоростью)
+uniform float night = 0.0;     // 1 - день: ночью пена тусклая (unshaded не должна светиться белой рамкой)
 uniform float spd = 0.0;       // скорость 0..1
 uniform float push = 0.0;      // гребок шестом 0..1
 uniform float pole_ph = 0.0;   // фаза гребков 0..1
@@ -74,10 +75,12 @@ void fragment() {
 	float n1 = 0.5 + 0.5 * sin(p.x * 3.3 + TIME * 0.9 + sin(p.y * 2.4 + TIME * 0.7) * 1.6);
 	float n2 = 0.5 + 0.5 * sin(p.y * 4.1 - TIME * 1.3 + sin(p.x * 3.7 - TIME * 0.5) * 1.4);
 	float nn = 0.35 + 0.65 * n1 * (0.6 + 0.4 * n2);
-	// пена у бортов: мягкий вал снаружи, чуть дышит
+	// ватерлиния: широкая мягкая подсветка воды у бортов + узкая рваная пена (без чёткой рамки вокруг корпуса)
 	float breath = 0.85 + 0.15 * sin(TIME * 1.4);
-	float edge = g(max(d, 0.0), 0.17 * breath) * smoothstep(-0.12, 0.05, d);
-	float a = edge * nn * 0.8;
+	float wide = g(max(d, 0.0), 0.34 * breath) * smoothstep(-0.2, 0.0, d);
+	float lap = smoothstep(0.38, 0.85, nn + 0.25 * sin(p.x * 7.0 + p.y * 5.0 + TIME * 1.7));
+	float narrow = g(max(d, 0.0), 0.10 * breath) * smoothstep(-0.1, 0.02, d) * lap;
+	float a = wide * 0.16 + narrow * 0.4;
 	// расходящиеся от корпуса круги (три, со сдвигом по фазе)
 	float dr = sd_box(p, vec2(0.7, 1.0), 0.65);   // круглее корпуса: круги не повторяют углы
 	float ang = atan(p.y, p.x);
@@ -88,7 +91,7 @@ void fragment() {
 		float brk = 0.3 + 0.7 * smoothstep(0.1, 0.9, 0.5 + 0.5 * sin(ang * 3.0 + float(k) * 2.1 + TIME * 0.5 + sin(ang * 5.0 - TIME * 0.4) * 1.2));
 		rings += g(dr - rr, 0.06 + 0.05 * ph) * pow(1.0 - ph, 1.8) * smoothstep(0.0, 0.1, ph) * brk;
 	}
-	a = max(a, rings * 0.42);
+	a = max(a, rings * 0.3);
 	// кильватер: V-образные усы от носа и пенная полоса за кормой
 	vec2 bk = -normalize(vdir);
 	vec2 sd = vec2(-bk.y, bk.x);
@@ -114,8 +117,9 @@ void fragment() {
 	a = max(a, pr * push * 0.55);
 	// спад к границе меша — без видимых краёв квадрата
 	float fade = smoothstep(4.0, 2.6, length(p));
-	ALBEDO = mix(vec3(0.8, 0.9, 0.95), vec3(0.95, 0.98, 1.0), a);
-	ALPHA = clamp(a, 0.0, 0.5) * fade;
+	float nk = 1.0 - night * 0.85;
+	ALBEDO = mix(vec3(0.8, 0.9, 0.95), vec3(0.95, 0.98, 1.0), a) * nk;
+	ALPHA = clamp(a, 0.0, 0.42) * fade * (1.0 - night * 0.55);
 }
 """
 
@@ -324,7 +328,7 @@ func action_label() -> String:
 	if hero.on_raft:
 		return "Сойти с плота"
 	if has and _near_hero():
-		return "Взойти на плот"
+		return "Забрать плот" if bool(hero.crouch) and not _boarding else "Взойти на плот"
 	if int(main.inv.get("raft", 0)) > 0 and hero.swimb < 0.3 and hero.depth < 0.4 and not hero.airborne:
 		_spot_t -= get_process_delta_time()
 		if _spot_t <= 0.0:
@@ -342,19 +346,40 @@ func do_action() -> void:
 		board()
 	elif lbl == "Спустить плот":
 		launch()
+	elif lbl == "Забрать плот":
+		pick_up()
+
+## Забрать плот в короб (присев у борта): плот исчезает из мира, предмет «плот» возвращается в инвентарь
+## (и в обычном, и в творческом режиме — плот один, как реальный объект).
+func pick_up() -> void:
+	if not has or boarded or _boarding:
+		return
+	if not main.inventory.add_item("raft", 1):
+		main._say("В коробе нет места для плота")
+		return
+	has = false
+	moored = false
+	_peg = Vector3.INF
+	vel = Vector2.ZERO
+	disp.visible = false
+	if main.hero.tools != null:
+		main.hero.tools.sync()
+	main._say("Плот забран в короб")
+	if main.sfx != null:
+		main.sfx.play_at("splash", pos, -6.0, 1.1)
 
 func launch() -> void:
 	var sp := find_spot()
 	if sp == Vector3.INF:
 		main._say("Здесь плот не спустить: нужна вода глубже колена")
 		return
-	if not main.creative_mode:
-		if main.inventory != null:
-			main.inventory.remove_item("raft", 1)
-		else:
-			main.inv["raft"] = int(main.inv.get("raft", 1)) - 1
-		if main.hero.tools != null:
-			main.hero.tools.sync()
+	# плот становится объектом мира и уходит из инвентаря в любом режиме (в творческом — тоже, иначе остаётся дубль)
+	if main.inventory != null:
+		main.inventory.remove_item("raft", 1)
+	else:
+		main.inv["raft"] = int(main.inv.get("raft", 1)) - 1
+	if main.hero.tools != null:
+		main.hero.tools.sync()
 	if has and boarded:
 		return
 	has = true
@@ -364,7 +389,7 @@ func launch() -> void:
 	_boarding = false
 	disp.visible = true
 	var tied := try_moor()
-	main._say("Плот на воде" + (", привязан к колышку на берегу" if tied else "") + ". Подойдите и нажмите «Взойти на плот» (сам отвяжется); править — шестом (жердь).")
+	main._say("Плот на воде" + (", привязан к колышку на берегу" if tied else "") + ". Подойдите и нажмите «Взойти на плот» (сам отвяжется); править — шестом (жердь). Присесть у борта и нажать «Забрать плот» — вернуть в короб.")
 	main.msg_t = 6.0
 	if main.sfx != null:
 		main.sfx.play_at("splash", sp, 0.0, 0.8)
@@ -626,13 +651,42 @@ func hero_tick(delta: float) -> void:
 	hero.soaked = maxf(float(hero.soaked), 0.0)
 
 func _deck_y() -> float:
-	var load: float = main.survival.load_k if main.survival != null else 0.0
-	return pos.y + 0.17 - load * 0.06 + _bob()
+	return pos.y + 0.17 - _draught() + _heave
 
-func _bob() -> float:
+## Осадка: немного сидит в воде всегда, глубже — с героем на борту и под грузом (survival.load_k).
+func _draught() -> float:
+	var load: float = main.survival.load_k if main.survival != null else 0.0
+	return 0.03 + (0.035 + load * 0.06 if boarded else 0.0)
+
+## Лёгкая бегущая волна (две синусоиды по положению и времени): плот качается по разности высот у носа, кормы и бортов,
+## а не «дышит» на месте. Вода в water.gdshader плоская (только рябь в пикселях), так что подъёма поверхности под плотом нет.
+func _wave_h(x: float, z: float) -> float:
+	return 0.5 * (sin(x * 0.9 + z * 0.5 + _t * 1.3) + 0.6 * sin(-x * 0.4 + z * 1.1 + _t * 1.9 + 1.7))
+
+func _rough() -> float:
 	var w = main.weather
-	var amp := 0.012 + (float(w.wind) * 0.012 if w != null else 0.0) + speed01 * 0.01
-	return sin(_t * 1.7) * amp
+	return 0.03 + (float(w.wind) * 0.025 if w != null else 0.0) + speed01 * 0.015
+
+var _heave := 0.0
+var _pitch := 0.0
+var _roll := 0.0
+
+func _update_wave() -> void:
+	var f := Vector2(sin(yaw), cos(yaw))
+	var rt := Vector2(f.y, -f.x)
+	var c := Vector2(pos.x, pos.z)
+	var bow := c + f * 1.2
+	var stern := c - f * 1.2
+	var rgt := c + rt * 0.9
+	var lft := c - rt * 0.9
+	var hb := _wave_h(bow.x, bow.y)
+	var hs := _wave_h(stern.x, stern.y)
+	var hr := _wave_h(rgt.x, rgt.y)
+	var hl := _wave_h(lft.x, lft.y)
+	var r := _rough()
+	_heave = (hb + hs + hr + hl) * 0.25 * r
+	_pitch = -atan((hb - hs) * r / 2.4)
+	_roll = atan((hr - hl) * r / 1.8)
 
 # ---------- вид ----------
 
@@ -676,10 +730,9 @@ func _process(delta: float) -> void:
 		pos.y = main.water_level(pos.x, pos.z)
 		speed01 = clampf(vel.length() / MAX_SPEED, 0.0, 1.0)
 		_auto_board(delta)
-	var w = main.weather
-	var rough := 0.012 + (float(w.wind) * 0.01 if w != null else 0.0)
-	disp.position = Vector3(pos.x, pos.y + 0.02 + _bob() * 0.6 - (main.survival.load_k * 0.05 if boarded and main.survival != null else 0.0), pos.z)
-	disp.rotation = Vector3(sin(_t * 1.3 + 1.0) * rough * 2.0, yaw, sin(_t * 1.1) * rough * 2.2)
+	_update_wave()
+	disp.position = Vector3(pos.x, pos.y + 0.02 - _draught() + _heave, pos.z)
+	disp.rotation = Vector3(_pitch, yaw, _roll)
 	# шест: упирается в дно по ходу гребка
 	var push := 0.0
 	if boarded and main.hero.move_vec.length() > 0.12 and not frozen():
@@ -688,6 +741,7 @@ func _process(delta: float) -> void:
 	_pole.rotation.x = lerpf(_pole.rotation.x, -0.35 - push * 0.55, minf(1.0, 8.0 * delta))
 	_foam_mat.set_shader_parameter("amt", 0.4 + speed01 * 0.4)
 	_foam_mat.set_shader_parameter("spd", speed01)
+	_foam_mat.set_shader_parameter("night", clampf(1.0 - float(main.get("day_factor") if main.get("day_factor") != null else 1.0), 0.0, 1.0))
 	_foam_mat.set_shader_parameter("push", push)
 	_foam_mat.set_shader_parameter("pole_ph", fposmod(_t * 5.4 / TAU, 1.0))
 	if vel.length() > 0.05:

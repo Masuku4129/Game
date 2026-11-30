@@ -382,8 +382,10 @@ func _den(p: Vector3, r: float, h: float) -> void:
 	main._add_solid([0, Vector3(p.x, y - h * 0.25, p.z), Vector3.ZERO, r * 0.95, h * 0.75])
 
 ## Ближний хищник, опасный для зверя a.
+## perf: таблица хищников — константа (раньше словарь из массивов создавался на каждый вызов, т.е. на каждое решение зверя)
+const BASE_PREDS := {"hare": ["fox", "wolf", "tiger"], "squirrel": ["fox"], "roe": ["wolf", "tiger", "bear"], "deer": ["wolf", "tiger", "bear"], "beaver": ["wolf", "fox"], "fox": ["wolf", "tiger"], "boar": ["tiger"]}
 func nearest_predator(a: Node3D, r: float) -> Node3D:
-	var preds: Array = {"hare": ["fox", "wolf", "tiger"], "squirrel": ["fox"], "roe": ["wolf", "tiger", "bear"], "deer": ["wolf", "tiger", "bear"], "beaver": ["wolf", "fox"], "fox": ["wolf", "tiger"], "boar": ["tiger"]}.get(a.kind, []) + TAIGA_PREDS.get(a.kind, [])
+	var preds: Array = BASE_PREDS.get(a.kind, []) + TAIGA_PREDS.get(a.kind, [])
 	if preds.is_empty():
 		return null
 	var best: Node3D = null

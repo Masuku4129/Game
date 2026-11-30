@@ -156,5 +156,77 @@ func _run() -> void:
 	# огонь: ближайший горящий (пусто, если костров нет)
 	var fr: Array = sfx._nearest_fire(hp)
 	_check(fr.is_empty() or fr[0] is Vector3, "поиск огня")
+	# ветер: порывы с паузами, штиль ≈ тишина, нет периодической модуляции 6-15 с, поток стационарен
+	_wind_checks(sfx)
 	print("audio_test: ", "OK" if fails == 0 else "FAILS=%d" % fails, " stats=", sfx.stats)
 	quit(1 if fails > 0 else 0)
+
+## Огибающая ветра за 900 с игрового времени (шаг 0.1 с) при заданной силе ветра.
+func _wind_env(sfx: Node, wind: float, seed_v: int) -> PackedFloat32Array:
+	sfx._wrng.seed = seed_v
+	sfx._wg_phase = 0
+	sfx._wg_t = 3.0
+	sfx._wg_cur = 0.0
+	var out := PackedFloat32Array()
+	for i in 9000:
+		sfx._wind_step(0.1, wind)
+		out.append(sfx.wind_level(wind, sfx._wg_cur, 1.0))
+	return out
+
+func _wind_checks(sfx: Node) -> void:
+	var calm := _wind_env(sfx, 0.05, 1)
+	var mx := 0.0
+	for x in calm:
+		mx = maxf(mx, x)
+	_check(mx < 0.005, "ветер: в штиль почти тишина (%.4f)" % mx)
+	var gust := _wind_env(sfx, 0.9, 2)
+	var gmax := 0.0
+	var quiet := 0
+	for x in gust:
+		gmax = maxf(gmax, x)
+	for x in gust:
+		if x < gmax * 0.3:
+			quiet += 1
+	_check(gmax > 0.08, "ветер 0.9: есть порывы (макс %.3f)" % gmax)
+	var qf := float(quiet) / gust.size()
+	_check(qf > 0.15 and qf < 0.9, "ветер 0.9: между порывами тишина (доля %.2f)" % qf)
+	# нет периодичности: автокорреляция огибающей на лагах 6-15 с
+	var mean := 0.0
+	for x in gust:
+		mean += x
+	mean /= gust.size()
+	var var0 := 0.0
+	for x in gust:
+		var0 += (x - mean) * (x - mean)
+	var worst := 0.0
+	for lag in range(60, 151, 3):
+		var c := 0.0
+		for i in range(0, gust.size() - lag):
+			c += (gust[i] - mean) * (gust[i + lag] - mean)
+		worst = maxf(worst, c / var0)
+	_check(worst < 0.6, "ветер: нет периодической модуляции 6-15 с (автокорр. %.2f)" % worst)
+	# укрытие: лес и изба тише, гребень громче; сильнее ветер - громче
+	var open_l: float = sfx.wind_level(0.9, 1.0, sfx._wind_expo(0.0, 0.0))
+	_check(sfx.wind_level(0.9, 1.0, sfx._wind_expo(1.0, 0.0)) < open_l * 0.5, "ветер: в лесу тише")
+	_check(sfx.wind_level(0.9, 1.0, sfx._wind_expo(0.0, 1.0)) < open_l * 0.4, "ветер: в избе тише")
+	_check(sfx.wind_level(1.8, 1.0, 1.0) > sfx.wind_level(0.5, 1.0, 1.0), "ветер: сильнее ветер громче")
+	# сам поток: скользящий RMS (0.4 с) почти постоянен (нет «прилива»)
+	var wv: AudioStreamWAV = sfx.loops["wind"].stream
+	var rate := wv.mix_rate
+	var win := int(rate * 0.4)
+	var rms: Array = []
+	var cnt := wv.data.size() / 2
+	var i0 := 0
+	while i0 + win <= cnt:
+		var sq := 0.0
+		for j in range(i0, i0 + win, 4):
+			var q := float(wv.data.decode_s16(j * 2)) / 32768.0
+			sq += q * q
+		rms.append(sqrt(sq / (win / 4.0)))
+		i0 += win
+	var rmax := 0.0
+	var rmin := 9.0
+	for q: float in rms:
+		rmax = maxf(rmax, q)
+		rmin = minf(rmin, q)
+	_check(rmin > 0.02 and rmax / rmin < 1.5, "ветер: поток стационарен (RMS %.3f..%.3f)" % [rmin, rmax])

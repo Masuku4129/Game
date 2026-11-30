@@ -14,6 +14,9 @@ uniform vec3 moon_dir = vec3(0.0, -1.0, 0.0);
 uniform float moon_phase = 0.5;   // 0 новолуние, 0,5 полнолуние
 uniform float moon_k = 0.0;       // яркость диска: фаза, облака; 0 — не видна
 uniform float star_k = 0.0;       // яркость звёзд: ночь, облака, луна
+// Время мерцания звёзд приходит от main.gd (15 Гц, только пока звёзды видны). Встроенный TIME нельзя: движок считает небо
+// «зависящим от времени» и каждый кадр заново рендерит и фильтрует радиансную карту (6 граней + MIP-цепочка), даже днём.
+uniform float star_t = 0.0;
 
 float h13(vec3 p) {
 	p = fract(p * 0.1031);
@@ -34,24 +37,30 @@ void sky() {
 	}
 	float up = smoothstep(-0.02, 0.06, y);
 	if (sun_k > 0.001) {
-		float a = degrees(acos(clamp(dot(d, sun_dir), -1.0, 1.0)));
-		float glow = pow(max(1.0 - a / sun_angle_max, 0.0), 12.5);
-		float disc = smoothstep(2.4, 1.7, a);
-		col += sun_color * (glow * 0.9 + disc * 4.0) * sun_k * up;
+		float cs = dot(d, sun_dir);
+		// ореол и диск отличны от нуля только внутри sun_angle_max градусов от солнца: вне круга acos и pow не нужны
+		if (cs > cos(radians(min(sun_angle_max, 89.0)))) {
+			float a = degrees(acos(clamp(cs, -1.0, 1.0)));
+			float glow = pow(max(1.0 - a / sun_angle_max, 0.0), 12.5);
+			float disc = smoothstep(2.4, 1.7, a);
+			col += sun_color * (glow * 0.9 + disc * 4.0) * sun_k * up;
+		}
 	}
 	if (star_k > 0.001 && y > 0.0) {
 		vec3 p = d * 170.0;
 		vec3 id = floor(p);
-		vec3 f = fract(p);
 		float hv = h13(id);
-		float present = step(0.968, hv);
-		vec3 jit = vec3(h13(id + 11.1), h13(id + 23.7), h13(id + 5.3)) * 0.6 + 0.2;
-		float r = length(f - jit);
-		float sz = mix(0.16, 0.36, h13(id + 91.0));
-		float tw = 0.78 + 0.22 * sin(TIME * (1.5 + hv * 4.0) + hv * 40.0);
-		float s = present * smoothstep(sz, 0.0, r) * tw * mix(0.35, 1.0, h13(id + 3.0));
-		// звёзды гаснут к горизонту (дымка)
-		col += vec3(0.85, 0.9, 1.0) * s * star_k * smoothstep(0.02, 0.35, y) * 3.0;
+		// звезда есть лишь в ~3 % ячеек: остальные 97 % пикселей не считают положение, размер и мерцание
+		if (hv >= 0.968) {
+			vec3 f = fract(p);
+			vec3 jit = vec3(h13(id + 11.1), h13(id + 23.7), h13(id + 5.3)) * 0.6 + 0.2;
+			float r = length(f - jit);
+			float sz = mix(0.16, 0.36, h13(id + 91.0));
+			float tw = 0.78 + 0.22 * sin(star_t * (1.5 + hv * 4.0) + hv * 40.0);
+			float s = smoothstep(sz, 0.0, r) * tw * mix(0.35, 1.0, h13(id + 3.0));
+			// звёзды гаснут к горизонту (дымка)
+			col += vec3(0.85, 0.9, 1.0) * s * star_k * smoothstep(0.02, 0.35, y) * 3.0;
+		}
 	}
 	if (moon_k > 0.001) {
 		float cosa = dot(d, moon_dir);

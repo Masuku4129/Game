@@ -34,12 +34,17 @@ void fragment() {
 	float above = wp.y - gy;
 	// слой виден там, где земля под ним: мягко у самой земли, гуще в глубоких низинах
 	float a = smoothstep(0.0, 1.4, above) * (1.0 - smoothstep(5.0, 9.0, above));
-	vec2 p = wp.xz + drift * (1.0 + layer * 0.35);
-	float n = vn(p * 0.045) * 0.6 + vn(p * 0.11 + 13.0) * 0.3 + vn(p * 0.31 - 7.0) * 0.1;
-	float patches = smoothstep(0.62 - mist * 0.5, 0.95 - mist * 0.2, n);
 	float edge = 1.0 - smoothstep(radius * 0.6, radius, distance(wp.xz, center.xz));
 	// вблизи камеры слой тоньше, чтобы туман не закрывал героя молочной плёнкой
 	float near = smoothstep(3.0, 14.0, distance(wp, CAMERA_POSITION_WORLD));
+	float k = a * edge * near * mist * 0.42;
+	// там, где слоя нет (над высокой землёй, за радиусом, вплотную к камере), альфа была бы 0: три шума на пиксель не нужны
+	if (k <= 0.0) {
+		discard;
+	}
+	vec2 p = wp.xz + drift * (1.0 + layer * 0.35);
+	float n = vn(p * 0.045) * 0.6 + vn(p * 0.11 + 13.0) * 0.3 + vn(p * 0.31 - 7.0) * 0.1;
+	float patches = smoothstep(0.62 - mist * 0.5, 0.95 - mist * 0.2, n);
 	ALBEDO = col * (0.92 + n * 0.12);
-	ALPHA = clamp(a * patches * edge * near * mist * 0.42, 0.0, 0.6);
+	ALPHA = clamp(k * patches, 0.0, 0.6);
 }

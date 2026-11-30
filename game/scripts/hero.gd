@@ -386,6 +386,38 @@ func refresh_clothing() -> void:
 			_lpart(boot_layer, _loft([[-0.48, 0.067, 0.073, 0.0], [-0.4, 0.073, 0.082, -0.005], [-0.25, 0.08, 0.09, -0.01], [-0.2, 0.085, 0.09, -0.01]], 16), hide)
 			_lpart(boot_layer, _tor(0.072, 0.092), fur_light, Vector3(0, -0.23, -0.008), Vector3.ZERO, Vector3(1.0, 0.65, 1.0))
 			_wear_nodes.append(boot_layer)
+## Нормаль, при которой подъём в полную силу (44°) и при которой он гаснет (≈68°); между — плавное замедление.
+const SLIDE_NY := 0.55       # круче (n.y меньше) — теряем сцепление и тянет вниз
+const GRIP_FULL_NY := 0.72
+const GRIP_ZERO_NY := 0.36
+
+## Множитель скорости подъёма по нормали n.y: 1 до 44°, ~0.7 на 60°, 0 на ~71°.
+static func climb_grip(ny: float) -> float:
+	if ny >= GRIP_FULL_NY:
+		return 1.0
+	if ny >= 0.5:
+		return lerpf(0.7, 1.0, (ny - 0.5) / (GRIP_FULL_NY - 0.5))
+	return clampf((ny - GRIP_ZERO_NY) / (0.5 - GRIP_ZERO_NY), 0.0, 1.0) * 0.7
+
+## Шаг вдоль склона вместо упора: убираем составляющую шага «в гору» относительно крутого участка впереди.
+## Vector3.INF — касательной нет (отвесная стена, лезть или стоять).
+func _slide_step(p: Vector3, step: Vector3) -> Vector3:
+	var q := p + step
+	var nq: Vector3 = main.ground_normal(q.x, q.z)
+	if nq.y >= 0.55:
+		return Vector3.INF
+	var hn := Vector3(nq.x, 0.0, nq.z)
+	if hn.length() < 0.001:
+		return Vector3.INF
+	hn = hn.normalized()
+	var comp := step.dot(hn)
+	if comp >= 0.0:
+		return Vector3.INF
+	var ts := step - hn * comp
+	if ts.length() < step.length() * 0.15:
+		return Vector3.INF
+	return ts if _can_walk(p + ts) else Vector3.INF
+
 func _can_walk(p: Vector3) -> bool:
 	var half: float = main.SIZE * 0.5 - 8.0
 	if absf(p.x) > half or absf(p.z) > half:
@@ -732,9 +764,11 @@ func _process_main(delta: float) -> void:
 		down = down.normalized()
 	var d := Vector3.ZERO
 	var target := Vector3.ZERO
+	var uphill_in := 0.0   # 0..1: насколько джойстик тянет вверх по склону (нужно лыжам: «ёлочка» держит, а не скатывает)
 	if mag > 0.12:
 		d = Vector3(move_vec.x, 0, move_vec.y).normalized().rotated(Vector3.UP, cam_yaw)
 		var along := d.dot(down)
+		uphill_in = clampf(-along, 0.0, 1.0) * clampf(mag, 0.0, 1.0)
 		var f := 1.0
 		if along < 0.0:
 			f = clampf(1.0 + along * slope * 0.7, 0.5, 1.0)
@@ -747,6 +781,9 @@ func _process_main(delta: float) -> void:
 				f = lerpf(f, minf(1.0 + along * slope * 0.9, 1.7), sc)
 			else:
 				f = lerpf(f, clampf(1.0 + along * slope * 1.1, 0.3, 1.0), 0.5 + 0.5 * sc)
+		# подъём круче ~44° плавно замедляется (не стенка): 44° → 30° ещё ползём, к ~68° подъём гаснет и уводит вдоль склона
+		if along < 0.0 and n.y < 0.72:
+			f *= lerpf(1.0, climb_grip(n.y), clampf(-along, 0.0, 1.0))
 		var stam: float = main.stamina
 		running = mag > 0.92 and stam > 0.08 and (tools == null or tools.can_run()) and not crouch and not _in_cabin()
 		# Масса содержимого короба влияет на походку: пустой и перегруженный
@@ -778,17 +815,21 @@ func _process_main(delta: float) -> void:
 		running = false
 	# крутой склон: человека тянет вниз, он теряет управление и катится
 	# Скользкая крутая поверхность: интенсивность зависит от уклона, а не обнуляется каждый кадр.
-	var s := 0.0 if airborne or depth > 0.6 else clampf((0.72 - n.y) / 0.42, 0.0, 1.0)
+	var s := 0.0 if airborne or depth > 0.6 else clampf((SLIDE_NY - n.y) / (SLIDE_NY - 0.30), 0.0, 1.0)
 	sliding = lerpf(sliding, s, minf(1.0, 5.0 * delta))
 	# Тяжёлый короб снижает не только скорость, но и отзывчивость разгона/торможения.
 	# на крутом склоне трение падает быстро: от ~50° герой уже не удерживается и скользит вниз
-	var accel := 11.0 * (1.0 - minf(sliding * 2.2, 0.92)) * (1.0 - carried_load * 0.22)
+	# пока подъём ещё держит (n.y > 0.36) и джойстик тянет вверх, сцепление есть: не теряем управление и не откатываемся
+	var grip_hold := uphill_in * clampf((n.y - GRIP_ZERO_NY) / 0.1, 0.0, 1.0)
+	var sliding_eff := sliding * (1.0 - 0.85 * grip_hold)
+	var accel := 11.0 * (1.0 - minf(sliding_eff * 2.2, 0.92)) * (1.0 - carried_load * 0.22)
 	if on_ice:
 		accel *= 0.45  # лёд скользкий: разгон и торможение вдвое длиннее
 	if on_skis():
 		# скольжение: на снегу разгон и торможение длиннее, на склоне доски сами едут
 		var skc := ski_cover()
-		accel *= lerpf(1.0, 0.55, skc) * (1.0 - clampf((slope - 0.2) * 1.6, 0.0, 0.8) * skc)
+		# «ёлочка» в горку держит сцепление: ход вверх не душим разгоном, как на спуске
+		accel *= lerpf(1.0, 0.55, skc) * (1.0 - clampf((slope - 0.2) * 1.6, 0.0, 0.8) * skc * (1.0 - uphill_in * 0.85))
 	if airborne:
 		accel = 0.5
 		target = vel
@@ -797,7 +838,7 @@ func _process_main(delta: float) -> void:
 	vel = vel.move_toward(target, accel * delta)
 	vel.y = 0.0
 	if on_skis() and not airborne and depth < 0.5 and ski_cover() > 0.3 and slope > 0.18:
-		vel += down * minf(slope - 0.15, 0.6) * 5.0 * ski_cover() * delta   # доски сами едут под уклон
+		vel += down * minf(slope - 0.15, 0.6) * 5.0 * ski_cover() * delta * (1.0 - uphill_in * 0.85)   # доски сами едут под уклон; в горку «ёлочкой» держат
 	# Герой внутри препятствия (вещь поставили на него, постройка выросла рядом): плавно выталкиваем
 	# наружу, пока не освободится, — иначе все шаги внутрь блокировки запрещены и он стоит намертво.
 	if not airborne and main.blocked(position.x, position.z, 0.32, position.y):
@@ -811,6 +852,11 @@ func _process_main(delta: float) -> void:
 	if step.length() > 0.00001:
 		if _can_walk(p + step):
 			p += step
+		elif _slide_step(p, step) != Vector3.INF:
+			# крутой склон/скала впереди: скользим вдоль склона по касательной, а не упираемся
+			var ts := _slide_step(p, step)
+			p += ts
+			vel = ts / maxf(delta, 0.0001) * 0.9
 		elif _can_walk(p + Vector3(step.x, 0, 0)):
 			p.x += step.x
 			vel.z = 0.0
@@ -844,8 +890,8 @@ func _process_main(delta: float) -> void:
 	position.x = p.x
 	position.z = p.z
 	# На крутом склоне сила тяжести постепенно тянет вниз; не телепортируем героя через препятствия.
-	if sliding > 0.05 and depth < 0.5 and not airborne:
-		vel += down * (2.6 + 9.2 * sliding) * delta
+	if sliding_eff > 0.05 and depth < 0.5 and not airborne:
+		vel += down * (2.6 + 9.2 * sliding_eff) * delta
 		# Wet/icy slopes retain momentum downhill; soft ground damps the skid.
 		var skid_surface := clampf((main.weather.ice * 0.7 + main.weather.wet * 0.3) - swamp_depth * 0.45, 0.0, 1.0)
 		vel *= 1.0 - skid_surface * sliding * delta * 0.65
@@ -895,7 +941,7 @@ func _process_main(delta: float) -> void:
 		position.y = ty
 		vy = 0.0
 		airborne = false
-	elif not airborne and position.y - ty < 0.8 and depth <= 1.25:
+	elif not airborne and position.y - ty < maxf(0.8, sp * delta * 3.0 + 0.4) and depth <= 1.25:   # прилипание к земле на спуске: быстрый спуск по крутому не превращается в «полёт»
 		position.y = ty
 		vy = 0.0
 	elif depth > 1.25 and not airborne:

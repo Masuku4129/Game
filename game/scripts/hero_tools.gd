@@ -1022,7 +1022,7 @@ func process(delta: float) -> void:
 				var v2: Vector3 = act_data["vel"]
 				# вылет — из точки, по которой считана дуга прицела (стрела срывается с тетивы вперёд)
 				w.shoot_arrow(Transform3D(w._spear_basis(v2), launch_point("bow")), v2)
-				_spend("arrow")
+				_spend("arrow", true)
 				var cb := _combat()
 				if cb != null:
 					cb.twang(ax.origin)
@@ -1087,7 +1087,9 @@ func process(delta: float) -> void:
 		act_data = {}
 	_refresh()
 
-func _spend(id: String) -> void:
+func _spend(id: String, creative_free: bool = false) -> void:
+	if creative_free and bool(hero.main.get("creative_mode")):
+		return   # творческий режим: стрелы и верёвка не расходуются (предмет, поставленный в мир, — расходуется)
 	hero.main.inv[id] = int(hero.main.inv.get(id, 0)) - 1
 	if int(hero.main.inv[id]) <= 0:
 		hero.main.inv.erase(id)
@@ -1200,7 +1202,7 @@ func _tie_now() -> void:
 			list.append({"r": r, "bark": bark, "L": L})
 	if list.is_empty():
 		return
-	_spend("rope")
+	_spend("rope", true)
 	bundle = BUNDLE.new()
 	bundle.main = hero.main
 	w.add_child(bundle)

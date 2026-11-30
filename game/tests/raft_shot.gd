@@ -98,3 +98,27 @@ func _scene_raft() -> void:
 			await _shot("%s_river_%d" % [tt[0], k])
 	main.joy.value = Vector2.ZERO
 	main.raft.dismount()
+
+## Ночь у берега: с пеной и без неё (проверка, что белое свечение вокруг плота — это пена, а не вода).
+func _scene_raftnight() -> void:
+	main.weather.temp = 12.0
+	main.weather.ice = 0.0
+	var sh := _shore()
+	var sp: Vector3 = sh["shore"]
+	var dir: Vector2 = sh["dir"]
+	main.inv["raft"] = 1
+	main.hero.position = sp
+	main.hero.body.rotation.y = atan2(dir.x, dir.y)
+	await _frames(4)
+	main.raft.launch()
+	main.raft.vel = Vector2.ZERO
+	main.raft.board()
+	var yaw := atan2(dir.x, dir.y)
+	main.t_hours = 23.0
+	_put(main.hero.position, yaw, 6.0)
+	await _frames(20)
+	await _shot("n_foam")
+	main.raft._foam.visible = false
+	main.raft.set_process(false)
+	await _frames(6)
+	await _shot("n_nofoam")

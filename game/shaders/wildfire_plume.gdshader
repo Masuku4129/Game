@@ -23,11 +23,18 @@ float noise(vec2 p) {
 }
 
 void fragment() {
+	// ближе 40 м сплошной лист невидим (альфа и свечение умножаются на smoothstep(40, 110, vdist) = 0)
+	if (vdist <= 40.0) {
+		discard;
+	}
 	float h = 1.0 - UV.y;                     // 0 у земли, 1 наверху
 	float wob = (noise(vec2(h * 4.0 - TIME * 0.35, TIME * 0.05)) - 0.5) * 0.5 * h;
 	float x = (UV.x - 0.5) * 2.0 + wob;
 	float width = mix(0.35, 1.0, smoothstep(0.0, 0.8, h));
 	float body = 1.0 - smoothstep(width * 0.55, width, abs(x));
+	if (body <= 0.0) {
+		discard;   // вне столба и альфа, и свечение (оно умножено на body) равны нулю
+	}
 	float a = body * smoothstep(0.0, 0.06, h) * (1.0 - smoothstep(0.5, 1.0, h));
 	a *= 0.42 + 0.2 * noise(vec2(x * 3.0, h * 6.0 - TIME * 0.4));
 	a *= smoothstep(40.0, 110.0, vdist);      // вблизи сплошной лист не нужен: там работают частицы

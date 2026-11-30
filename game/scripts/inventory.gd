@@ -622,7 +622,7 @@ func _use() -> void:
 	# сначала списываем вещь: съеденное не остаётся в коробе и не пропадает без эффекта
 	var id := sel
 	var stale: float = main.preserve.freshness(id) if main.get("preserve") != null else -1.0   # порча: до списания штуки
-	if not remove_item(id, 1):
+	if not bool(main.get("creative_mode")) and not remove_item(id, 1):   # творческий режим: еда и лекарства не тратятся
 		main._say("Эту вещь сейчас нельзя использовать")
 		return
 	var e: Array = d.get("eat", [0.0, 0.0, 0.0])

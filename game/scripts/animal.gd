@@ -897,6 +897,10 @@ func frame_animate(delta: float) -> void:
 		_anim_acc = 0.0
 		_animate(d)
 
+## perf: таблицы сопротивления вынесены в константы (раньше словарь из 14 записей создавался в каждом тике зверя)
+const BOG_RESIST := {"squirrel": 3.2, "hare": 2.8, "capercaillie": 2.4, "fox": 1.9, "lynx": 1.8, "muskdeer": 1.5, "roe": 1.35, "deer": 1.15, "moose": 0.72, "bear": 0.85, "boar": 1.1, "wolf": 1.2, "wolverine": 1.0, "beaver": 0.45}
+const SNOW_RESIST := {"squirrel": 2.8, "hare": 0.65, "capercaillie": 1.5, "fox": 1.65, "lynx": 1.45, "muskdeer": 1.3, "roe": 1.7, "deer": 1.35, "moose": 0.42, "bear": 0.95, "boar": 1.55, "wolf": 1.25, "wolverine": 0.85, "beaver": 1.3}
+
 func _tick_sim(delta: float) -> void:
 	if dead:
 		if float(main.t_hours) + float(main.day_count) * 24.0 > respawn_at:
@@ -1141,21 +1145,23 @@ func _tick_sim(delta: float) -> void:
 	# в глубокую трясину, крупные копытные и медведи проходят, но тяжело.
 	var bog_depth: float = float(main.swamp_depth_at(position.x, position.z)) if main.has_method("swamp_depth_at") else 0.0
 	if bog_depth > 0.08:
-		var bog_resistance := float({"squirrel": 3.2, "hare": 2.8, "capercaillie": 2.4, "fox": 1.9, "lynx": 1.8, "muskdeer": 1.5, "roe": 1.35, "deer": 1.15, "moose": 0.72, "bear": 0.85, "boar": 1.1, "wolf": 1.2, "wolverine": 1.0, "beaver": 0.45}.get(kind, 1.2))
+		var bog_resistance := float(BOG_RESIST.get(kind, 1.2))
 		want *= 1.0 / (1.0 + bog_depth * bog_resistance)
 	# Snow depth creates species-specific movement resistance: small animals sink
 	# deeply, while broad-footed moose and hares retain better mobility.
 	if main.weather != null:
 		var snow_depth: float = float(main.weather.snow)
 		if snow_depth > 0.05 and swim_k < 0.5:
-			var snow_resistance := float({"squirrel": 2.8, "hare": 0.65, "capercaillie": 1.5, "fox": 1.65, "lynx": 1.45, "muskdeer": 1.3, "roe": 1.7, "deer": 1.35, "moose": 0.42, "bear": 0.95, "boar": 1.55, "wolf": 1.25, "wolverine": 0.85, "beaver": 1.3}.get(kind, 1.2))
+			var snow_resistance := float(SNOW_RESIST.get(kind, 1.2))
 			want *= 1.0 / (1.0 + snow_depth * snow_resistance * 0.55)
 		# Wet ground increases traction cost on slopes; a dry rocky slope is not
 		# penalized by this term, and swimming remains handled above.
 		var ground_wet: float = float(main.weather.wet)
-		var slope_k: float = 1.0 - main.normal_at(position.x, position.z).y
-		if ground_wet > 0.25 and slope_k > 0.12 and swim_k < 0.5:
-			want *= 1.0 - clampf(ground_wet * slope_k * 0.38, 0.0, 0.22)
+		# perf: normal_at() = 4 вызова height(); нужен только при мокрой земле и не в воде
+		if ground_wet > 0.25 and swim_k < 0.5:
+			var slope_k: float = 1.0 - main.normal_at(position.x, position.z).y
+			if slope_k > 0.12:
+				want *= 1.0 - clampf(ground_wet * slope_k * 0.38, 0.0, 0.22)
 	# поворот к цели и разгон
 	var to := goal - position
 	to.y = 0
@@ -1275,11 +1281,14 @@ func _tick_sim(delta: float) -> void:
 			var np2 := position + move_dir * step_len
 			# Плавный поворот мог оставить зверя на заблокированной промежуточной траектории.
 			# В таком случае используем уже проверенный свободный курс, иначе считаем столкновение.
-			if not _can_move_segment(position, np2, flying):
+			# perf: результат проверки переиспользуется (раньше та же проба с теми же аргументами шла дважды)
+			var step_ok := _can_move_segment(position, np2, flying)
+			if not step_ok:
 				heading = chosen
 				move_dir = Vector3(sin(heading), 0.0, cos(heading))
 				np2 = position + move_dir * step_len
-			if _can_move_segment(position, np2, flying):
+				step_ok = _can_move_segment(position, np2, flying)
+			if step_ok:
 				position.x = np2.x
 				position.z = np2.z
 				_bump = maxi(0, _bump - 1)
@@ -1395,20 +1404,38 @@ var _rc_next_depth := 0.0
 var _rc_next_bog := 0.0
 var _rc_next_g0 := 0.0
 
+## Постоянные пробы по виду (раньше пересчитывались в каждой из десятков проб за тик: массивы-литералы
+## `kind in [...]`, словарь BOG_LIMIT, повторные swimmer()).
+var _cs_kind := ""
+var _cs_swim := true
+var _cs_water_limit := 0.38
+var _cs_step_limit := 0.68
+var _cs_drop_limit := 0.78
+var _cs_bog_limit := 0.65
+func _cs_refresh() -> void:
+	_cs_kind = kind
+	_cs_swim = swimmer()
+	_cs_water_limit = 0.16 if kind in ["squirrel", "hare", "capercaillie"] else (0.28 if kind in ["fox", "lynx", "muskdeer", "wolverine"] else 0.38)
+	_cs_step_limit = 0.58 if kind in ["hare", "squirrel", "fox"] else (0.78 if kind in ["roe", "deer", "muskdeer", "lynx"] else 0.68)
+	_cs_drop_limit = _cs_step_limit * (1.35 if kind in ["hare", "squirrel", "fox"] else 1.15)
+	_cs_bog_limit = float(BOG_LIMIT.get(kind, 0.65))
+
 func _can_step(p: Vector3, flying: bool = false, from_pos: Vector3 = Vector3.INF) -> bool:
+	if _cs_kind != kind:
+		_cs_refresh()
 	var reference := position if from_pos == Vector3.INF else from_pos
-	if main.blocked(p.x, p.z, _obstacle_radius()):
+	if main.blocked(p.x, p.z, _cached_obstacle_radius):
 		return false
 	var base_y: float = main.grid_height(p.x, p.z)
 	var cached := _rc_pos == reference
 	# Неплавающие виды обходят глубокую воду, включая подпруженные бобрами участки.
 	# Если зверь уже оказался в воде, разрешаем только шаги без увеличения глубины,
 	# чтобы восстановление маршрута могло вывести его обратно на сушу.
-	var water_depth := maxf(0.0, main.water_level(p.x, p.z) - base_y)
+	var wl_here: float = main.water_level(p.x, p.z)
+	var water_depth := maxf(0.0, wl_here - base_y)
 	var current_depth := _rc_depth if cached else maxf(0.0, main.water_level(reference.x, reference.z) - main.grid_height(reference.x, reference.z))
-	if not swimmer():
-		var water_limit := 0.16 if kind in ["squirrel", "hare", "capercaillie"] else (0.28 if kind in ["fox", "lynx", "muskdeer", "wolverine"] else 0.38)
-		if water_depth > water_limit and water_depth > current_depth + 0.025:
+	if not _cs_swim:
+		if water_depth > _cs_water_limit and water_depth > current_depth + 0.025:
 			return false
 	# Избегаем непроходимых окон трясины, если зверь ещё на твёрдой почве.
 	# Если уже оказался внутри — разрешаем шаги наружу, чтобы не создать soft-lock.
@@ -1416,15 +1443,13 @@ func _can_step(p: Vector3, flying: bool = false, from_pos: Vector3 = Vector3.INF
 		_has_swamp = 1 if main.has_method("swamp_depth_at") else 0
 	var bog_here: float = main.swamp_depth_at(p.x, p.z) if _has_swamp == 1 else 0.0
 	var bog_current: float = _rc_bog if cached else (main.swamp_depth_at(reference.x, reference.z) if _has_swamp == 1 else 0.0)
-	var bog_limit := float(BOG_LIMIT.get(kind, 0.65))
 	# Не позволяем войти в непроходимую трясину или углубиться в неё;
 	# уже увязшее животное может двигаться только к более мелкому месту.
-	if bog_here > bog_limit and bog_here > bog_current + 0.02:
+	if bog_here > _cs_bog_limit and bog_here > bog_current + 0.02:
 		return false
 	var solid_y: float = main.solid_top(p.x, p.z)
 	# Высота поверхности валуна над землёй не является высотой ступени:
 	# при движении по склону камня сравниваем соседние точки опоры ниже.
-	var step_limit := 0.58 if kind in ["hare", "squirrel", "fox"] else (0.78 if kind in ["roe", "deer", "muskdeer", "lynx"] else 0.68)
 	var gy: float = maxf(base_y, solid_y)
 	# Сравниваем высоту с предыдущей точкой маршрута, а не с исходной
 	# позицией зверя: длинный probe должен проходить по плавному склону.
@@ -1433,16 +1458,15 @@ func _can_step(p: Vector3, flying: bool = false, from_pos: Vector3 = Vector3.INF
 	_rc_next_depth = water_depth
 	_rc_next_bog = bog_here
 	_rc_next_g0 = gy
-	if gy < main.WATER_Y - 0.3 and not swimmer() and not flying:
+	if gy < main.WATER_Y - 0.3 and not _cs_swim and not flying:
 		return false
-	if swimmer() and kind != "beaver" and not flying and swim_k < 0.2 and not cross and not (state in ["flee", "chase", "charge"]):
-		if main.water_level(p.x, p.z) - gy > 0.6:
+	if _cs_swim and kind != "beaver" and not flying and swim_k < 0.2 and not cross and not (state in ["flee", "chase", "charge"]):
+		if wl_here - gy > 0.6:
 			return false
 	if (not flying):
-		var drop_limit := step_limit * (1.35 if kind in ["hare", "squirrel", "fox"] else 1.15)
-		if (g0 - gy) > drop_limit and g0 > main.WATER_Y:
+		if (g0 - gy) > _cs_drop_limit and g0 > main.WATER_Y:
 			return false
-	if (gy - g0) > step_limit and gy > main.WATER_Y and not flying:
+	if (gy - g0) > _cs_step_limit and gy > main.WATER_Y and not flying:
 		return false
 	return true
 

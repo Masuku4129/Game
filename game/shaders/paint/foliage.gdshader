@@ -56,12 +56,21 @@ void fragment() {
 	float canopy_noise = vnoise(wp.xz * 1.15 + wp.y * 0.55) * 0.88 + vnoise(wp.xz * 3.1) * 0.12;
 	// Large painted patches instead of noisy, muddy surface breakup.
 	c *= mix(0.88, 1.10, canopy_noise);
-	c = mix(c, autumn_col(col_autumn, g, tree_r), clamp(autumn * autumn_k * (0.8 + tree_r * 0.45), 0.0, 1.0) * COLOR.g);
-	c = mix(c, lin(col_light) * 1.08 + vec3(0.012, 0.02, 0.0), spring * 0.38 * autumn_k * (1.0 - g * 0.4));
+	// сезонные подмешивания — только когда их множитель не нулевой (uniform-ветви: результат тот же)
+	if (autumn * autumn_k > 0.0) {
+		c = mix(c, autumn_col(col_autumn, g, tree_r), clamp(autumn * autumn_k * (0.8 + tree_r * 0.45), 0.0, 1.0) * COLOR.g);
+	}
+	if (spring * autumn_k > 0.0) {
+		c = mix(c, lin(col_light) * 1.08 + vec3(0.012, 0.02, 0.0), spring * 0.38 * autumn_k * (1.0 - g * 0.4));
+	}
 	// цветут лишь отдельные деревья и лишь небольшими пятнами (раньше половина кроны белела всю весну)
-	c = mix(c, lin(col_bloom) * (0.75 + g * 0.3), bloom_k * blossom * step(0.62, tree_r) * smoothstep(0.62, 0.85, s + tree_r * 0.3));
+	if (bloom_k * blossom > 0.0) {
+		c = mix(c, lin(col_bloom) * (0.75 + g * 0.3), bloom_k * blossom * step(0.62, tree_r) * smoothstep(0.62, 0.85, s + tree_r * 0.3));
+	}
 	c *= 1.0 - wet * 0.15;
-	c = mix(c, vec3(0.9, 0.93, 0.97), smoothstep(0.42, 0.74, wn.y + s * 0.2) * snow);
+	if (snow > 0.0) {
+		c = mix(c, vec3(0.9, 0.93, 0.97), smoothstep(0.42, 0.74, wn.y + s * 0.2) * snow);
+	}
 	ALBEDO = cartoon(c);
 	ROUGHNESS = 0.92;
 	SPECULAR = 0.0;

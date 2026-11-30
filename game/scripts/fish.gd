@@ -185,6 +185,8 @@ func catch_at(p: Vector3, base: float) -> bool:
 		return true
 	return false
 
+const SCHOOL_DT := 0.05
+var _sch_acc := 1.0
 func _process(delta: float) -> void:
 	if main == null or main.hero == null or main.rig == null:
 		return
@@ -192,16 +194,24 @@ func _process(delta: float) -> void:
 	var hp: Vector3 = main.rig.position
 	var ice := _ice()
 	var winter: bool = main.weather != null and main.weather.season_index() == 1
+	# perf: косяки двигаются медленно (покачивание < 0,3 м/с) — трансформы 20 Гц накопленным шагом
+	# вместо 60+ Гц; прыжок рыбы (_jumps) по-прежнему каждый кадр
+	_sch_acc += delta
+	if _sch_acc < SCHOOL_DT:
+		_jumps(delta, ice, winter, hp)
+		return
+	var delta_s := _sch_acc
+	_sch_acc = 0.0
 	var half: float = main.SIZE * 0.5 - 25.0
 	var zero := Transform3D(Basis().scaled(Vector3.ONE * 0.0001), Vector3(0, -500, 0))
 	for si in schools.size():
 		var s: Dictionary = schools[si]
 		# косяк медленно ходит вдоль русла и поперёк, держась глубины 0,5–2 м
 		var ph: float = s["ph"]
-		var x: float = clampf(float(s["x"]) + sin(_t * 0.05 + ph) * 0.25 * delta, -half, half)
+		var x: float = clampf(float(s["x"]) + sin(_t * 0.05 + ph) * 0.25 * delta_s, -half, half)
 		s["x"] = x
-		s["scare"] = maxf(0.0, float(s["scare"]) - delta)
-		s["regen"] = float(s["regen"]) + delta
+		s["scare"] = maxf(0.0, float(s["scare"]) - delta_s)
+		s["regen"] = float(s["regen"]) + delta_s
 		if float(s["regen"]) > 60.0:
 			s["regen"] = 0.0
 			s["hid"] = maxi(0, int(s["hid"]) - 1)
@@ -218,9 +228,9 @@ func _process(delta: float) -> void:
 		var wl: float = main.water_level(c.x, c.z)
 		var dep: float = wl - main.height(c.x, c.z)
 		if dep < 0.55:
-			s["l"] = float(s["l"]) * (1.0 - delta * 0.3)
+			s["l"] = float(s["l"]) * (1.0 - delta_s * 0.3)
 		elif dep > 2.0:
-			s["l"] = float(s["l"]) * (1.0 + delta * 0.1)
+			s["l"] = float(s["l"]) * (1.0 + delta_s * 0.1)
 		var fy := wl - (0.55 if ice > 0.3 else 0.2)
 		var sc_k := 1.0 + float(s["scare"]) * 0.5
 		var hid: int = s["hid"]

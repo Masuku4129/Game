@@ -31,7 +31,7 @@ var safe_test := Vector4(-1, -1, -1, -1)    # тесты: вырез экран�
 # --- combat: рука, присед ---
 var hand_btn: RoundBtn
 var crouch_btn: RoundBtn
-var ski_btn: RoundBtn     # «Надеть лыжи» / «Снять лыжи»: над кнопкой «Рюкзак», не пересекается с остальными
+var ski_btn: RoundBtn     # «Надеть лыжи» / «Снять лыжи»: в правой колонке над «Стройкой» (-560..-410) и «Рюкзаком»; не пересекается с остальными
 # --- /combat ---
 
 ## Кнопка короба: нарисованный берестяной короб с лямками и подписью.
@@ -172,7 +172,7 @@ func setup(m: Node3D) -> void:
 	crouch_btn.offset_top = -150.0
 	crouch_btn.offset_bottom = -16.0
 	crouch_btn.pressed.connect(func() -> void: main.hero.toggle_crouch())
-	ski_btn = _round("skis", "Надеть лыжи", -236.0, -590.0, 120.0)
+	ski_btn = _round("skis", "Надеть лыжи", -236.0, -740.0, 120.0)
 	ski_btn.pressed.connect(func() -> void:
 		main.hero.toggle_skis()
 		_ui_t = 0.0)

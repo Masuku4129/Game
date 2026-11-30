@@ -88,7 +88,7 @@ func _actions_layout() -> void:
 	var gs := GDScript.new()
 	gs.source_code = "extends Node3D\nvar act_btn: Button\nvar hero\nvar combat\nvar inventory\n"
 	gs.reload()
-	for sz: Vector2 in [Vector2(1920, 864), Vector2(2316, 1080)]:
+	for sz: Vector2 in [Vector2(1920, 864), Vector2(2316, 1080), Vector2(2340, 1080)]:
 		var host := Control.new()
 		host.size = sz
 		root.add_child(host)
@@ -113,7 +113,18 @@ func _actions_layout() -> void:
 		hud.setup(fm)
 		hud.set_anchors_preset(Control.PRESET_FULL_RECT)
 		await process_frame
-		var named := {"Действие": ab, "Орудие": hud.use_btn, "Метнуть": hud.throw_btn, "Воткнуть": hud.stick_btn,
+		var build := Control.new()   # «Стройка» (camp_ui) — та же раскладка, что у настоящей кнопки
+		build.anchor_left = 1.0
+		build.anchor_right = 1.0
+		build.anchor_top = 1.0
+		build.anchor_bottom = 1.0
+		var br: Rect2 = load("res://scripts/camp_ui.gd").BUILD_BTN_RECT
+		build.offset_left = br.position.x
+		build.offset_right = br.end.x
+		build.offset_top = br.position.y
+		build.offset_bottom = br.end.y
+		hud.add_child(build)
+		var named := {"Стройка": build, "Лыжи": hud.ski_btn, "Действие": ab, "Орудие": hud.use_btn, "Метнуть": hud.throw_btn, "Воткнуть": hud.stick_btn,
 			"Рука": hud.hand_btn, "Присесть": hud.crouch_btn, "Рюкзак": hud.bag_btn}
 		for id: String in hud.belt_btns:
 			named["Пояс " + id] = hud.belt_btns[id]
@@ -122,6 +133,8 @@ func _actions_layout() -> void:
 		for n: String in names:
 			var c: Control = named[n]
 			c.visible = true
+		# безопасная зона: вырез 40 px по бокам, 24 сверху, 16 снизу — кнопки не должны в него заходить
+		var safe := Rect2(Vector2(40, 24), sz - Vector2(80, 40))
 		await process_frame
 		var tag := "%dx%d" % [int(sz.x), int(sz.y)]
 		if OS.get_environment("HUD_DEBUG") != "":
@@ -129,6 +142,8 @@ func _actions_layout() -> void:
 				print(n, " ", (named[n] as Control).get_global_rect())
 		for i in names.size():
 			var a: Control = named[names[i]]
+			if names[i] != "Присесть":   # слева внизу, у джойстика — своя зона
+				_check(safe.encloses(a.get_global_rect()), "кнопка в вырезе экрана %s %s %s" % [names[i], tag, str(a.get_global_rect())])
 			_check(screen.encloses(a.get_global_rect()), "кнопка вне экрана %s %s %s" % [names[i], tag, str(a.get_global_rect())])
 			for j in range(i + 1, names.size()):
 				var b: Control = named[names[j]]

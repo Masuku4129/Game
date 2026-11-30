@@ -13,6 +13,7 @@ const BAD_C := UI.DANGER
 
 var camp
 var main: Node3D
+const BUILD_BTN_RECT := Rect2(-236, -560, 150, 150)   # «Стройка»: справа над «Рюкзаком» (hud.gd, ui_hud_test)
 var camp_btn: RoundButton
 var ctx_box := VBoxContainer.new()
 var ctx_btns: Array = []
@@ -302,7 +303,7 @@ func _ready() -> void:
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
 	# кнопка лагеря над «Рюкзаком»
 	camp_btn = RoundButton.new()
-	_anchor(camp_btn, 1, 1, Rect2(-236, -560, 150, 150))
+	_anchor(camp_btn, 1, 1, BUILD_BTN_RECT)
 	camp_btn.pressed.connect(_camp_pressed)
 	add_child(camp_btn)
 	# столбик действий над кнопками инструментов (Метнуть/Воткнуть/пояс), чтобы не перекрывать их

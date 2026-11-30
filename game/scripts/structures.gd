@@ -28,9 +28,9 @@ const DEFS := {
 	# --- хозяйство: work — часов работы после постановки (достраивается, пока герой «работает» рядом),
 	# repair — чем чинят, decay — износ за игровой час ---
 	"drying_rack": {"name": "Вешало", "cost": {"branch": 4, "fiber": 2}, "work": 1.0, "decay": 0.003, "repair": {"fiber": 1, "branch": 1}, "desc": "Козлы с перекладиной: вялит мясо и рыбу, сушит шкуры. В дождь сохнет вдвое дольше."},
-	"smokehouse": {"name": "Коптильня", "cost": {"branch": 6, "bark": 4, "clay": 2, "plank": 3}, "work": 3.0, "decay": 0.002, "repair": {"bark": 2, "branch": 1}, "desc": "Будка над топкой: коптит мясо и рыбу, держит дым. Топить дровами."},
+	"smokehouse": {"name": "Коптильня", "cost": {"branch": 3, "bark": 4, "clay": 2, "plank": 2}, "work": 3.0, "decay": 0.002, "repair": {"bark": 2, "branch": 1}, "desc": "Будка над топкой: коптит мясо и рыбу, держит дым. Топить дровами."},
 	"clay_oven": {"name": "Глиняная печь", "cost": {"clay": 8, "pebble": 8, "firewood": 2}, "work": 3.0, "decay": 0.0006, "repair": {"clay": 2}, "desc": "Очаг-купол: жарит и варит, греет в 4 м, не боится дождя, жжёт дрова вдвое экономнее."},
-	"cellar": {"name": "Погреб", "cost": {"plank": 4, "branch": 4, "moss": 4, "pebble": 4}, "work": 4.0, "decay": 0.0006, "repair": {"moss": 2}, "cap": 80.0, "desc": "Земляной люк под дёрном. Хранилище 80 кг; звери не разоряют."},
+	"cellar": {"name": "Погреб", "cost": {"plank": 3, "branch": 2, "moss": 4, "pebble": 4}, "work": 4.0, "decay": 0.0006, "repair": {"moss": 2}, "cap": 80.0, "desc": "Земляной люк под дёрном. Хранилище 80 кг; звери не разоряют."},
 	"fence": {"name": "Изгородь", "cost": {"branch": 6, "fiber": 3}, "work": 0.5, "decay": 0.0015, "repair": {"branch": 1, "fiber": 1}, "desc": "Жердевое звено 3 м: огораживает лагерь, в проход не пролезть."},
 	"well": {"name": "Колодец", "cost": {"log": 4, "plank": 2, "pebble": 12, "rope": 1}, "work": 4.0, "decay": 0.0008, "repair": {"plank": 1}, "desc": "Сруб с журавлём. Копают только у воды: утоляет жажду и наполняет кувшины."},
 	"snare": {"name": "Силок", "cost": {"fiber": 3, "branch": 1, "twig": 2}, "decay": 0.01, "repair": {"fiber": 2}, "desc": "Петля на тропе: пока вас нет, ловит зайца, глухаря, белку. Наживите по дичи, присыпьте лапником, ставьте в подходящем лесу. Проверять раз в день."},
@@ -99,14 +99,31 @@ func has_shovel() -> bool:
 
 ## Сколько можно потратить на стройку и готовку (без надетого и лежащего в руке).
 func count(id: String) -> int:
-	if main.inventory != null:
-		return main.inventory.available(id)
-	return int(main.inv.get(id, 0))
+	var base: int = main.inventory.available(id) if main.inventory != null else int(main.inv.get(id, 0))
+	if id == "log":
+		base += _near_logs().size()   # бревно весит 25 кг и в короб не помещается: засчитываем лежащие рядом
+	return base
+
+## Брёвна, лежащие на земле рядом с героем (до 6 м): ими платят за колодец, верстак и т. п.
+func _near_logs() -> Array:
+	if main == null or main.tools_world == null or main.hero == null:
+		return []
+	return main.tools_world.logs_near(main.hero.position, 6.0)
 
 ## Забрать n штук из короба. false — столько нет, ничего не списано.
 func take(id: String, n: int) -> bool:
 	if n <= 0:
 		return true
+	if main != null and bool(main.get("creative_mode")):
+		return true   # творческий режим: ничего не расходуется (наживка, дрова, сырьё на сушку и т. д.)
+	if id == "log":
+		var left := n
+		for it: Dictionary in _near_logs():
+			if left <= 0:
+				break
+			if main.tools_world.take_item(it):
+				left -= 1
+		return left <= 0
 	if main.inventory != null:
 		return main.inventory.remove_item(id, n)
 	if int(main.inv.get(id, 0)) < n:
