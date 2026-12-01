@@ -1520,6 +1520,10 @@ func _update_stats(dt: float) -> void:
 	var hh := int(t_hours)
 	var mm := int((t_hours - hh) * 60.0)
 	var temp := int(round(tc))
+	if camp != null and camp.get("cabin_ctl") != null and camp.cabin_ctl.inside:
+		temp = int(round(camp.room_tick(tc, dt)))   # в избе показываем температуру помещения
+	elif camp != null:
+		camp.room_reset()
 	var info := ""
 	if bleed > 0.02:
 		info += "Кровотечение! "
@@ -2046,7 +2050,11 @@ func water_space() -> int:
 	return vol - int(inv.get("water", 0))
 
 func melt_ready() -> bool:
-	if feet == null or camp == null or float(feet.snow_depth(hero.position.x, hero.position.z)) < 0.04:
+	if feet == null or camp == null:
+		return false
+	var in_cabin: bool = camp.get("cabin_ctl") != null and camp.cabin_ctl.inside
+	# в избе снег берут с порога: нужен снег на улице
+	if (in_cabin and float(weather.snow) < 0.12) or (not in_cabin and float(feet.snow_depth(hero.position.x, hero.position.z)) < 0.04):
 		return false
 	return bool(camp.station_near("fire")) and water_space() > 0
 

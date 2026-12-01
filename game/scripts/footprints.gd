@@ -15,7 +15,7 @@ const CELLS := 128              # клеток сетки заплатки по 
 const SNAP := 5.0               # шаг сдвига заплатки, м
 const LIFE := 200.0             # «часов засыпания» до полного исчезновения следа
 const DEPTH_MAX := 1.25         # глубина, соответствующая байту 255
-const BEHIND := 0.45            # след героя появляется позади него, а не под ногами
+const BEHIND := 0.14            # след героя появляется позади него, а не под ногами
 const FOOT_OFF := 0.12          # стопы — на столько в стороны от оси пути
 const TRENCH := 0.5             # глубже — сплошная траншея вместо отдельных ям
 const SHALLOW := 0.14           # мельче — отпечаток стопы, глубже — овальная яма
@@ -277,14 +277,14 @@ func _track_hero() -> void:
 		_step_acc = 0.0
 		_seg_last = Vector2(1e9, 0)
 		return
-	if dl < 0.06:
+	if dl < 0.02:
 		return
 	# направление пути, сглаженное по пройденному расстоянию (не по повороту тела)
 	_dir = _dir.lerp(mv / dl, clampf(dl / 0.6, 0.0, 1.0)).normalized()
 	_hp_last = hp
 	_step_acc += dl
 	var sp: float = Vector2(hero.vel.x, hero.vel.z).length()
-	var stride := clampf(0.55 + sp * 0.1, 0.6, 1.0)
+	var stride := clampf(0.5 + sp * 0.08, 0.55, 0.9)
 	if _step_acc >= stride:
 		_step_acc = fmod(_step_acc, stride)
 		_side = -_side
@@ -704,7 +704,7 @@ func _process(delta: float) -> void:
 	while not queue.is_empty():
 		var q: Array = queue[0]
 		var behind := Vector2(hp.x - float(q[1]), hp.z - float(q[2])).length()
-		if behind < BEHIND and _now - float(q[0]) < 1.0:
+		if behind < BEHIND and _now - float(q[0]) < 0.35:
 			break
 		queue.pop_front()
 		_hero_print(q)
@@ -729,7 +729,7 @@ func _process(delta: float) -> void:
 	path_k = smoothstep(0.25, 0.6, wear_at(hp.x, hp.z))
 	_up_t -= delta
 	if dirty and _up_t <= 0.0:
-		_up_t = 0.2  # perf: было 0,12 с
+		_up_t = 0.06  # след виден сразу, без пачек раз в 0,2 с
 		dirty = false
 		ttex.update(timg)
 

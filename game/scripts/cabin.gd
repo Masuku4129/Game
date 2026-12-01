@@ -595,6 +595,8 @@ func actions() -> Array:
 		out.append(["Выйти", leave])
 	if _near_stove():
 		out.append(["Печь", func(): camp.ui.open_stove(s)])
+		if main.melt_ready():
+			out.append(["Топить снег", main.melt_snow])
 	var f := _near_piece(0.7)
 	if not f.is_empty():
 		match String(f["kind"]):

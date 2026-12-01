@@ -1073,8 +1073,60 @@ func _update_cabin_roof_snow(s: Dictionary, dt: float) -> void:
 const FUEL := {"firewood": 1.5, "twig": 0.4, "bark": 0.2, "branch": 0.8}
 const FUEL_MAX := 6.0
 
+const SHED_MAX := 12
+const LOG_FUEL := 4.0   # одно бревно из дровника — на 4 ч печи (из бревна выходит 4 полена по 1,5 ч, часть уходит в щепу)
+
+## Температура в избе: без печи слегка теплее улицы, с печью — около +20 °C; меняется плавно.
+var room_t := 0.0
+var _room_init := false
+func room_target(outside: float) -> float:
+	var base := outside * 0.7 + 2.0
+	var s: Dictionary = cabin_ctl.cur if cabin_ctl != null and cabin_ctl.inside else {}
+	if not s.is_empty() and bool(s.get("stove_lit", false)):
+		return maxf(base, 20.0 + clampf(outside, -30.0, 10.0) * 0.15)
+	return base
+func room_tick(outside: float, dt: float) -> float:
+	var tg := room_target(outside)
+	if not _room_init:
+		room_t = outside
+		_room_init = true
+	room_t = lerpf(room_t, tg, 1.0 - exp(-dt / 25.0))
+	return room_t
+func room_reset() -> void:
+	_room_init = false
+
+## Сложить бревно из короба/с земли в дровник у избы.
+func shed_put(s: Dictionary) -> void:
+	if int(s.get("shed", 0)) >= SHED_MAX:
+		main._say("Дровник полон (%d брёвен)" % SHED_MAX)
+		return
+	if count("log") <= 0:
+		main._say("Нет бревна: положите его рядом или возьмите на плечо")
+		return
+	take("log", 1)
+	s["shed"] = int(s.get("shed", 0)) + 1
+	main._say("В дровнике брёвен: %d" % int(s["shed"]))
+
+func shed_take(s: Dictionary) -> void:
+	if int(s.get("shed", 0)) <= 0:
+		return
+	if main.inventory != null:
+		if not main.inventory.can_add("firewood", 4):
+			main._say("Короб полон")
+			return
+		main.inventory.add_item("firewood", 4)
+	s["shed"] = int(s["shed"]) - 1
+	main._say("Из дровника: дрова")
+
 func add_fuel(s: Dictionary) -> void:
 	var key := _fk(s)
+	# изба: бревна берутся из дровника снаружи сами, в руках нужна только растопка
+	if s["type"] == "cabin" and int(s.get("shed", 0)) > 0 and float(s[key]) < FUEL_MAX - 1.0:
+		s["shed"] = int(s["shed"]) - 1
+		s[key] = minf(FUEL_MAX, float(s[key]) + LOG_FUEL)
+		main._say("В печь из дровника: бревно (осталось %d)" % int(s["shed"]))
+		_refresh(s)
+		return
 	for id: String in ["firewood", "branch", "twig", "bark"]:
 		if count(id) > 0 and float(s[key]) < FUEL_MAX - 0.1:
 			take(id, 1)
@@ -1568,6 +1620,11 @@ func actions() -> Array:
 					out.append(["Затопить", light.bind(s)])
 					if float(s["fuel"]) < FUEL_MAX - 0.5:
 						out.append(["Положить дрова", add_fuel.bind(s)])
+			"cabin":
+				if String(s.get("stage", "")) == "done":
+					out.append(["Дровник: сложить бревно (%d/%d)" % [int(s.get("shed", 0)), SHED_MAX], shed_put.bind(s)])
+					if int(s.get("shed", 0)) > 0:
+						out.append(["Дровник: взять дрова", shed_take.bind(s)])
 			"drying_rack":
 				out.append(["Вешало", func(): ui.open_rack(s)])
 			"cellar":
@@ -2047,7 +2104,7 @@ func _run_test() -> void:
 # ======================================================================
 # --- core: сохранение (save.gd, раздел «camp»): постройки, хранилища, огонь и готовка,
 # стройка и изба (стадия, внесённое, мебель, печь, сушило), прочность ---
-const _SKEEP := ["store", "dur", "fuel", "lit", "cook", "stage", "have", "prog", "furn", "stove_fuel", "stove_lit", "rack", "roof_snow", "snow_piles", "bprog", "set", "caught", "t_set", "prey", "bait", "bait_t", "since", "masked", "caught_t", "ages"]
+const _SKEEP := ["store", "dur", "fuel", "lit", "cook", "stage", "have", "prog", "furn", "stove_fuel", "stove_lit", "shed", "rack", "roof_snow", "snow_piles", "bprog", "set", "caught", "t_set", "prey", "bait", "bait_t", "since", "masked", "caught_t", "ages"]
 
 func to_save() -> Dictionary:
 	var SV = preload("res://scripts/save.gd")
