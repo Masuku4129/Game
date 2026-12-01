@@ -856,7 +856,9 @@ func open_stove(s: Dictionary) -> void:
 		for r: Array in camp.fire_recipes():
 			var n: int = camp.count(String(r[1]))
 			rows.append(["В печь: %s → %s   (есть %d)" % [IT.name_of(String(r[1])), IT.name_of(String(r[0])), n], n > 0 and ck.is_empty() and lit, func(): camp.start_cook(s, r[0], r[1])])
-		return {"title": "Печь", "info": ("топится, дров на %.1f ч" % float(s["stove_fuel"])) if lit else "холодная", "rows": rows})
+		var shed_n := int(s.get("shed", 0))
+		var shed_txt := (", в дровнике %d бр. ещё на %d ч" % [shed_n, int(shed_n * camp.LOG_FUEL)]) if shed_n > 0 else ""
+		return {"title": "Печь", "info": (("топится, дров на %.1f ч" % float(s["stove_fuel"])) if lit else "холодная") + shed_txt, "rows": rows})
 
 ## Стройка избы: внести припасы, начать стройку.
 func open_site(s: Dictionary) -> void:
