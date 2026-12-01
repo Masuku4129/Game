@@ -84,6 +84,7 @@ var ail  # health.gd: болезни и лечение (простуда, обм
 var raft  # raft.gd: плот
 var fishing  # fishing.gd: удочка и подлёдный лов
 var preserve  # preserve.gd: порча мяса и рыбы
+var garden  # garden.gd: огород (грядки, посев, урожай)
 # --- tools: инструменты, валка, брёвна, копья (world_tools.gd) ---
 var tools_world
 var res_spots := {}      # клетка 8 м → [[позиция, вид]] — кусты, ягодники (нож, руки)
@@ -855,7 +856,7 @@ func _update_sky() -> void:
 	sky_mat.set_shader_parameter("sun_angle_max", lerpf(25.0, 8.0, cl))
 	# дымка: тёплая к закату, сизая днём, тёмно-синяя ночью; в дождь и туман светлее и серее
 	var haze := hor.lerp(top, 0.25).darkened(0.05)
-	haze = haze.lerp(Color(0.62, 0.65, 0.67) * (0.15 + d * 0.85), maxf(fogv, wet_air) * 0.5)
+	haze = haze.lerp(Color(0.62, 0.65, 0.67) * (0.15 + d * 0.85), maxf(maxf(fogv, wet_air), mist * 0.6) * 0.5)
 	env.fog_light_color = haze
 	# закатное солнце «зажигает» дымку: золотой воздух в лесу, длинные светлые полосы между стволами
 	env.fog_sun_scatter = (0.18 + lowsun * 0.55) * d * (1.0 - cl) + dusk * 0.3
@@ -896,6 +897,10 @@ func _update_sky() -> void:
 		# туман в низинах: высотная дымка над рекой и в лощинах (утром и после дождя)
 		env.fog_height = WATER_Y + 1.6 + mist * 1.6
 		env.fog_height_density = mist * 0.22
+		# туман мягко растворяет дальний лес (только днём и в сумерки: ночью цвет дымки тёмный, она не светится)
+		env.fog_depth_end -= mist * 16.0
+		# лучи сквозь туман: дымка у солнца светлеет (дешёвый градиент вокруг направления солнца, без volumetric)
+		env.fog_sun_scatter += mist * 0.3 * d * (1.0 - cl)
 		# дым лесного пожара: воздух мутнеет и буреет
 		var smk: float = weather.smoke
 		if smk > 0.01:
@@ -1254,12 +1259,31 @@ func _shots() -> void:
 var _dbgf := 0
 var _visual_uniform_t := 0.0 # perf: обновляем пакет uniforms 10 раз/с
 var _wind_phase := 0.0
+var _atmo_t := 0.0
+var _g_dew := -1.0
+var _g_frost := -1.0
+## Роса и иней в шейдеры (global uniform dew_k / frost_k): 2 раза в секунду и только при заметном изменении.
+func push_atmo_globals() -> void:
+	if weather == null:
+		return
+	var dw: float = weather.dew_k
+	var fr: float = weather.frost_k
+	if absf(dw - _g_dew) > 0.004 or (dw == 0.0 and _g_dew != 0.0):
+		_g_dew = dw
+		RenderingServer.global_shader_parameter_set("dew_k", dw)
+	if absf(fr - _g_frost) > 0.004 or (fr == 0.0 and _g_frost != 0.0):
+		_g_frost = fr
+		RenderingServer.global_shader_parameter_set("frost_k", fr)
 func _process(delta: float) -> void:
 	_dbgf += 1
 	if weather != null:
 		# фаза покачивания = интеграл скорости ветра; кратна TAU*100, чтобы не было шва при обороте
 		_wind_phase = fposmod(_wind_phase + delta * (0.8 + float(weather.wind)), TAU * 100.0)
 		RenderingServer.global_shader_parameter_set("wind_phase", _wind_phase)
+		_atmo_t -= delta
+		if _atmo_t <= 0.0:
+			_atmo_t = 0.5
+			push_atmo_globals()
 	if hero == null or joy == null:
 		return
 	if OS.get_environment("SHOTS") != "":
@@ -2868,6 +2892,9 @@ func _core_setup(_ui: CanvasLayer) -> void:
 	preserve = preload("res://scripts/preserve.gd").new()
 	preserve.main = self
 	add_child(preserve)
+	garden = preload("res://scripts/garden.gd").new()
+	garden.main = self
+	add_child(garden)
 	saver = preload("res://scripts/save.gd").new()
 	saver.main = self
 	add_child(saver)
@@ -2876,6 +2903,7 @@ func _core_setup(_ui: CanvasLayer) -> void:
 	saver.register("feet", feet, 30)
 	saver.register("tools", tools_world, 40)
 	saver.register("camp", camp, 50)
+	saver.register("garden", garden, 55)   # garden.gd: посевы на грядках (после построек)
 	saver.register("locations", locations, 60)
 	saver.register("animals", animals, 80)
 	saver.register("wild", weather.fire, 85)   # wildfire.gd: пожар, гарь, молнии, события дня

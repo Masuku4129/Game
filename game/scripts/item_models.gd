@@ -477,6 +477,76 @@ func _build(id: String) -> void:
 			g.logp(Vector3(0.8, 0.03, 0.02), Vector3(0.9, 0.03, -0.06), 0.014, 0.01, GEO.C_LOG, "bark")
 			for k in 4:
 				g.lashing(Vector3(-0.62 + k * 0.05, 0.03, 0.0), Vector3.RIGHT, 0.03)
+		# ---------- огород: семена, овощи, сушёное ----------
+		"seed_radish", "seed_turnip", "seed_onion", "seed_carrot", "seed_cabbage", "seed_pea":
+			# холщовый мешочек, перевязанный лыком, рядом несколько семян
+			var sc: Color = {"seed_radish": Color(0.74, 0.2, 0.22), "seed_turnip": Color(0.62, 0.45, 0.62), "seed_onion": Color(0.8, 0.62, 0.3), "seed_carrot": Color(0.9, 0.5, 0.15), "seed_cabbage": Color(0.45, 0.65, 0.4), "seed_pea": Color(0.5, 0.7, 0.3)}[id]
+			g.lathe("paint", Vector3.ZERO, [Vector2(0.0, 0.0), Vector2(0.05, 0.005), Vector2(0.065, 0.04), Vector2(0.045, 0.085), Vector2(0.02, 0.105), Vector2(0.0, 0.105)], Color(0.78, 0.72, 0.58), 12)
+			g.lashing(Vector3(0, 0.09, 0), Vector3.UP, 0.026)
+			g.lathe("paint", Vector3(0, 0.1, 0), [Vector2(0.03, 0.0), Vector2(0.04, 0.02), Vector2(0.02, 0.035), Vector2(0.0, 0.035)], sc, 8)
+			for k in 7:
+				var a11 := k * 2.3
+				g.stone_like("paint", Vector3(0.11 + cos(a11) * 0.035, 0.008, sin(a11) * 0.035), Vector3(0.008, 0.006, 0.008), Basis(), sc)
+		"radish":
+			for k in 2:
+				var ox := k * 0.09 - 0.045
+				g.lathe("paint", Vector3(ox, 0.0, k * 0.03), [Vector2(0.0, 0.0), Vector2(0.03, 0.03), Vector2(0.038, 0.06), Vector2(0.022, 0.09), Vector2(0.0, 0.095)], Color(0.8, 0.14, 0.2), 10)
+				g.logp(Vector3(ox, 0.0, k * 0.03 - 0.08), Vector3(ox, 0.005, k * 0.03), 0.004, 0.012, Color(0.9, 0.85, 0.85), "paint", false, 5, 0.0)
+				for j in 3:
+					g.tri("paint", Vector3(ox, 0.09, k * 0.03), Vector3(ox + 0.07 * (j - 1), 0.12, k * 0.03 + 0.07), Vector3(ox + 0.03, 0.1, k * 0.03 + 0.1), Color(0.3, 0.52, 0.22))
+		"turnip":
+			g.lathe("paint", Vector3.ZERO, [Vector2(0.0, 0.0), Vector2(0.05, 0.03), Vector2(0.075, 0.07), Vector2(0.055, 0.1), Vector2(0.0, 0.11)], Color(0.86, 0.82, 0.86), 12)
+			g.lathe("paint", Vector3(0, 0.07, 0), [Vector2(0.075, 0.0), Vector2(0.07, 0.025), Vector2(0.05, 0.045), Vector2(0.0, 0.055)], Color(0.55, 0.32, 0.52), 12)
+			for j in 4:
+				var a12 := j * 1.6
+				g.tri("paint", Vector3(0, 0.12, 0), Vector3(cos(a12) * 0.09, 0.17, sin(a12) * 0.09), Vector3(cos(a12 + 0.5) * 0.06, 0.15, sin(a12 + 0.5) * 0.06), Color(0.34, 0.5, 0.25))
+			g.logp(Vector3(0.0, 0.0, 0.0), Vector3(0.0, -0.01, -0.07), 0.01, 0.003, Color(0.85, 0.8, 0.7), "paint", false, 5, 0.0)
+		"carrot":
+			g.logp(Vector3(-0.1, 0.025, 0.0), Vector3(0.1, 0.03, 0.0), 0.003, 0.03, Color(0.92, 0.5, 0.1), "paint", true, 9, 0.0)
+			for j in 4:
+				g.tri("paint", Vector3(0.1, 0.03, 0.0), Vector3(0.2, 0.06 + j * 0.01, (j - 1.5) * 0.04), Vector3(0.18, 0.04, (j - 1.5) * 0.04 + 0.02), Color(0.3, 0.56, 0.25))
+		"onion":
+			g.lathe("paint", Vector3.ZERO, [Vector2(0.0, 0.0), Vector2(0.04, 0.02), Vector2(0.06, 0.05), Vector2(0.04, 0.085), Vector2(0.008, 0.11), Vector2(0.0, 0.11)], Color(0.82, 0.6, 0.26), 12)
+			g.logp(Vector3(0.0, 0.1, 0.0), Vector3(0.015, 0.16, 0.01), 0.007, 0.002, Color(0.6, 0.55, 0.3), "paint", false, 5, 0.0)
+			for j in 4:
+				g.logp(Vector3(0.0, 0.0, 0.0), Vector3((j - 1.5) * 0.015, -0.005, -0.04), 0.002, 0.002, Color(0.9, 0.85, 0.7), "paint", false, 4, 0.0)
+		"cabbage":
+			g.lathe("paint", Vector3.ZERO, [Vector2(0.0, 0.0), Vector2(0.09, 0.02), Vector2(0.125, 0.085), Vector2(0.1, 0.16), Vector2(0.0, 0.18)], Color(0.55, 0.72, 0.48), 14)
+			for j in 6:
+				var a13 := j * 1.05
+				g.tri("paint", Vector3(cos(a13) * 0.07, 0.03, sin(a13) * 0.07), Vector3(cos(a13) * 0.18, 0.1, sin(a13) * 0.18), Vector3(cos(a13 + 0.6) * 0.14, 0.02, sin(a13 + 0.6) * 0.14), Color(0.4, 0.58, 0.4))
+				g.tri("paint", Vector3(cos(a13) * 0.07, 0.03, sin(a13) * 0.07), Vector3(cos(a13 + 0.6) * 0.14, 0.02, sin(a13 + 0.6) * 0.14), Vector3(cos(a13) * 0.18, 0.1, sin(a13) * 0.18), Color(0.4, 0.58, 0.4))
+		"peas":
+			for k in 3:
+				var zz := (k - 1) * 0.045
+				g.logp(Vector3(-0.1, 0.02, zz), Vector3(0.1, 0.025, zz + 0.01), 0.014, 0.012, Color(0.46, 0.7, 0.26), "paint", true, 6, 0.0)
+				g.logp(Vector3(0.1, 0.025, zz + 0.01), Vector3(0.13, 0.03, zz + 0.02), 0.01, 0.002, Color(0.4, 0.6, 0.22), "paint", false, 4, 0.0)
+		"baked_turnip":
+			g.lathe("paint", Vector3.ZERO, [Vector2(0.0, 0.0), Vector2(0.05, 0.03), Vector2(0.07, 0.07), Vector2(0.05, 0.1), Vector2(0.0, 0.105)], Color(0.72, 0.5, 0.26), 12)
+			g.stone_like("paint", Vector3(0.0, 0.1, 0.0), Vector3(0.025, 0.015, 0.025), Basis(), Color(0.95, 0.88, 0.7))
+			for j in 3:
+				g.stone_like("paint", Vector3(cos(j * 2.1) * 0.05, 0.05, sin(j * 2.1) * 0.05), Vector3(0.016, 0.01, 0.014), Basis(), Color(0.3, 0.2, 0.12))
+		"veg_stew":
+			g.lathe("paint", Vector3.ZERO, [Vector2(0.0, 0.0), Vector2(0.05, 0.0), Vector2(0.1, 0.04), Vector2(0.11, 0.065), Vector2(0.1, 0.065), Vector2(0.085, 0.03), Vector2(0.0, 0.012)], C_CLAY_F, 16)
+			g.lathe("paint", Vector3(0, 0.05, 0), [Vector2(0.0, 0.0), Vector2(0.098, 0.0)], Color(0.72, 0.52, 0.22), 16)
+			for k in 5:
+				var a14 := k * 1.3
+				g.stone_like("paint", Vector3(cos(a14) * 0.05, 0.055, sin(a14) * 0.05), Vector3(0.018, 0.01, 0.015), Basis(), [Color(0.92, 0.5, 0.1), Color(0.88, 0.84, 0.8), Color(0.8, 0.62, 0.3), Color(0.4, 0.58, 0.28), Color(0.92, 0.5, 0.1)][k])
+		"dried_berry":
+			for k in 10:
+				var a15 := k * 2.4
+				var d2 := 0.022 * sqrt(float(k))
+				g.stone_like("paint", Vector3(cos(a15) * d2, 0.008 + (0.006 if k < 3 else 0.0), sin(a15) * d2), Vector3(0.011, 0.006, 0.01), Basis(Vector3.UP, a15), Color(0.34, 0.08, 0.1))
+		"dried_mushroom":
+			g.logp(Vector3(-0.12, 0.03, 0.0), Vector3(0.12, 0.035, 0.0), 0.003, 0.003, C_WOOD_D, "wood", true, 5, 0.0)
+			for k in 4:
+				g.lathe("paint", Vector3(-0.09 + k * 0.06, 0.0, 0.0), [Vector2(0.0, 0.0), Vector2(0.026, 0.0), Vector2(0.024, 0.014), Vector2(0.0, 0.02)], Color(0.55, 0.4, 0.22), 9)
+		"soaked_lingon":
+			g.lathe("paint", Vector3.ZERO, [Vector2(0.0, 0.0), Vector2(0.05, 0.0), Vector2(0.065, 0.05), Vector2(0.055, 0.1), Vector2(0.06, 0.1), Vector2(0.045, 0.098), Vector2(0.045, 0.02), Vector2(0.0, 0.015)], C_CLAY_F, 14)
+			g.lathe("paint", Vector3(0, 0.085, 0), [Vector2(0.0, 0.0), Vector2(0.046, 0.0)], Color(0.55, 0.08, 0.14), 14)
+			for k in 5:
+				var a16 := k * 1.9
+				g.stone_like("paint", Vector3(cos(a16) * 0.025, 0.09, sin(a16) * 0.025), Vector3(0.008, 0.008, 0.008), Basis(), Color(0.75, 0.1, 0.14))
 		_:
 			g.stone_like("paint", Vector3(0, 0.04, 0), Vector3(0.06, 0.04, 0.06), Basis(), Color(0.5, 0.42, 0.3))
 

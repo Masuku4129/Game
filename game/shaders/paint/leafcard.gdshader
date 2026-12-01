@@ -3,6 +3,7 @@ render_mode skip_vertex_transform, cull_disabled;
 // фаза ветра копится на процессоре (интеграл скорости): иначе TIME*(ветер) скачет при каждом изменении ветра
 global uniform float wind_phase;
 #include "res://shaders/paint/paint.gdshaderinc"
+#include "res://shaders/paint/atmo.gdshaderinc"
 #include "res://shaders/fade.gdshaderinc"
 // Мазки листвы: каждая вершина кроны — карточка-мазок, повёрнутая к камере.
 // Нормаль берётся от центра облака, поэтому крона освещается как цельный объём, а край рваный.
@@ -79,6 +80,12 @@ void fragment() {
 	c *= 1.0 - wet * 0.15;
 	if (snow > 0.0) {
 		c = mix(c, vec3(0.9, 0.93, 0.97), smoothstep(0.6, 0.85, wn.y + b.g * 0.2) * snow);
+	}
+	if (frost_k > 0.0) {
+		c = frost_col(c, wn.y * 0.9 + 0.3, b.g, 1.0 - snow * 0.7);
+	}
+	if (dew_k > 0.0) {
+		EMISSION = dew_glint(pow(1.0 - abs(dot(NORMAL, VIEW)), 3.0), wpc.xz * 18.0 + wpc.y * 7.0, smoothstep(0.0, 0.6, wn.y));
 	}
 	ALBEDO = cartoon(c);
 	ALPHA = b.a;

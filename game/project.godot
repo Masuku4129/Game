@@ -47,3 +47,11 @@ sky_light={
 "type": "float",
 "value": 1.0
 }
+dew_k={
+"type": "float",
+"value": 0.0
+}
+frost_k={
+"type": "float",
+"value": 0.0
+}

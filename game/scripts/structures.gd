@@ -33,13 +33,14 @@ const DEFS := {
 	"cellar": {"name": "Погреб", "cost": {"plank": 3, "branch": 2, "moss": 4, "pebble": 4}, "work": 4.0, "decay": 0.0006, "repair": {"moss": 2}, "cap": 80.0, "desc": "Земляной люк под дёрном. Хранилище 80 кг; звери не разоряют."},
 	"fence": {"name": "Изгородь", "cost": {"branch": 6, "fiber": 3}, "work": 0.5, "decay": 0.0015, "repair": {"branch": 1, "fiber": 1}, "desc": "Жердевое звено 3 м: огораживает лагерь, в проход не пролезть."},
 	"well": {"name": "Колодец", "cost": {"log": 4, "plank": 2, "pebble": 12, "rope": 1}, "work": 4.0, "decay": 0.0008, "repair": {"plank": 1}, "desc": "Сруб с журавлём. Копают только у воды: утоляет жажду и наполняет кувшины."},
+	"garden_bed": {"name": "Грядка", "cost": {"branch": 4, "fiber": 2}, "work": 1.0, "decay": 0.0008, "repair": {"branch": 1, "fiber": 1}, "desc": "Участок 2×1 м в рамке из жердей: нужна лопата и ровная сухая земля. Сеют семена с лугов, поливают; овощи лежат в погребе."},
 	"snare": {"name": "Силок", "cost": {"fiber": 3, "branch": 1, "twig": 2}, "decay": 0.01, "repair": {"fiber": 2}, "desc": "Петля на тропе: пока вас нет, ловит зайца, глухаря, белку. Наживите по дичи, присыпьте лапником, ставьте в подходящем лесу. Проверять раз в день."},
 	"deadfall": {"name": "Кулёма", "cost": {"branch": 3, "plank": 1, "fiber": 2, "twig": 2}, "decay": 0.006, "repair": {"fiber": 1, "twig": 1}, "desc": "Бревно-давилка с наживой: берёт зайца и лису, прочнее силка, но без приманки почти не ловит. Звери не крадут добычу сразу."},
 	}
 ## Чертежи: у здания несколько наборов припасов (какой ресурс есть — из того и строим).
 const VARIANTS := {}
 
-const ORDER := ["campfire", "leanto", "tree_shelter", "snow_shelter", "cache", "chop_block", "cabin", "drying_rack", "smokehouse", "clay_oven", "cellar", "fence", "well", "snare", "deadfall"]
+const ORDER := ["campfire", "leanto", "tree_shelter", "snow_shelter", "cache", "chop_block", "cabin", "drying_rack", "smokehouse", "clay_oven", "cellar", "fence", "well", "garden_bed", "snare", "deadfall"]
 ## Типы с огнём: те же поля fuel/lit/cook, что у костра.
 const FIRE_TYPES := ["campfire", "clay_oven", "smokehouse"]
 const SMOKE_MAX := 4   # кусков в коптильне разом
@@ -217,6 +218,8 @@ static func footprint(type: String) -> Array:
 			return [Vector3(-1.2, 0, 0.3), Vector3(-0.4, 0, 0.3), Vector3(0.4, 0, 0.3), Vector3(1.2, 0, 0.3)]
 		"well":
 			return [Vector3(0, 0, 0.95), Vector3(1.0, 0, 0.3)]
+		"garden_bed":
+			return [Vector3(-0.5, 0, 0.62), Vector3(0.5, 0, 0.62)]
 		"snare", "deadfall":
 			return [Vector3(0, 0, 0.5)]
 		"cabin":
@@ -287,7 +290,7 @@ func _rebuild(s: Dictionary) -> void:
 		(s["node"] as Node3D).queue_free()
 	var n: Node3D
 	match String(s["type"]):
-		"campfire", "leanto", "tree_shelter", "snow_shelter", "cache", "chop_block", "drying_rack", "smokehouse", "clay_oven", "cellar", "fence", "well", "snare", "deadfall":
+		"campfire", "leanto", "tree_shelter", "snow_shelter", "cache", "chop_block", "drying_rack", "smokehouse", "clay_oven", "cellar", "fence", "well", "garden_bed", "snare", "deadfall":
 			n = make_node(String(s["type"]))
 		"cabin":
 			n = Node3D.new()
@@ -346,6 +349,8 @@ func make_node(type: String) -> Node3D:
 			return geo.fence()
 		"well":
 			return geo.well()
+		"garden_bed":
+			return geo.garden_bed()
 		"snare":
 			return geo.snare()
 		"deadfall":
@@ -624,6 +629,8 @@ func _step(dh: float, dt: float) -> void:
 	_raid_step(dh)  # core
 	if main.preserve != null:
 		main.preserve.tick(dh)
+	if main.get("garden") != null:
+		main.garden.tick(dh)   # огород: рост по календарю, ≥0,25 ч за расчёт
 	for s: Dictionary in list.duplicate():
 		var type: String = s["type"]
 		if main.preserve != null and not (s["store"] as Dictionary).is_empty():
@@ -772,6 +779,10 @@ func _refresh(s: Dictionary) -> void:
 	else:
 		n.scale = Vector3.ONE
 	match String(s["type"]):
+		"garden_bed":
+			if main.get("garden") != null:
+				main.garden.refresh(s)
+			return
 		"clay_oven", "smokehouse":
 			var lit2: bool = s["lit"]
 			var fl: Node3D = n.get_node_or_null("flames")
@@ -1397,7 +1408,7 @@ func sleep(quality: float) -> void:
 	var hours := 3.0
 	if h >= 19.0 or h < 6.0:
 		hours = fposmod(7.0 - h, 24.0)
-	main.weather.fast_forward(hours)
+	_skip_time(hours)
 	advance(hours)
 	main.stamina = 1.0
 	main.hunger = maxf(0.0, float(main.hunger) - 0.02 * hours)
@@ -1409,6 +1420,13 @@ func sleep(quality: float) -> void:
 	if ui != null:
 		ui.fade_night()
 	main._say("Проспал %d ч%s" % [int(round(hours)), "" if quality > 0.6 else " — сон беспокойный, холодно"])
+
+## Перемотка погоды на hours часов; огород считается по ходу (ночной заморозок во сне не пропускается).
+func _skip_time(hours: float) -> void:
+	if main.get("garden") != null:
+		main.garden.skip(hours)
+	else:
+		main.weather.fast_forward(hours)
 
 func advance(hours: float) -> void:
 	var left := hours
@@ -1461,6 +1479,8 @@ func nearest(max_d: float) -> Dictionary:
 				d = Vector2(maxf(absf(lp.x) - 1.5, 0.0), lp.z).length() - 0.3
 			"drying_rack":
 				d = Vector2(maxf(absf(lp.x) - 1.0, 0.0), lp.z).length() - 0.5
+			"garden_bed":
+				d = Vector2(maxf(absf(lp.x) - 1.0, 0.0), maxf(absf(lp.z) - 0.5, 0.0)).length() - 0.2
 			"snare", "deadfall", "clay_oven", "smokehouse", "well", "cellar":
 				d = Vector2(lp.x, lp.z).length() - 0.9
 			_:
@@ -1502,6 +1522,9 @@ func actions() -> Array:
 				out.append(["Погреб", func(): ui.open_store(s)])
 			"well":
 				out.append(["Напиться из колодца", main.drink])
+			"garden_bed":
+				if main.get("garden") != null:
+					out.append_array(main.garden.actions(s))
 			"snare", "deadfall":
 				if bool(s.get("caught", false)):
 					out.append(["Забрать: " + String(traps.RU.get(String(s.get("prey", "")), "добыча")), traps.take.bind(s)])
@@ -1744,7 +1767,7 @@ func work_hour(s: Dictionary) -> void:
 	if not s.has("bprog"):
 		return
 	var h := 0.5
-	main.weather.fast_forward(h)
+	_skip_time(h)
 	advance(h)
 	if not bool(main.get("creative_mode")):
 		main.stamina = maxf(0.0, float(main.stamina) - 0.06)

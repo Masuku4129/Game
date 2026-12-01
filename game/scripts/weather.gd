@@ -29,6 +29,13 @@ var leaf_drop := 0.0
 var ice := 0.0
 ## туман в низинах и над рекой: на рассвете, после дождя, в туманную погоду
 var mist := 0.0
+## роса 0..1 (утро после ясной тихой ночи без заморозка) и иней 0..1 (заморозок, ясно); считаются из состояния погоды и времени суток (atmo_targets)
+var dew_k := 0.0
+var frost_k := 0.0
+## густота тумана у воды и в низинах 0..1 (то же, что mist: имя для справочника и тестов)
+var fog_k: float:
+	get:
+		return mist
 ## цветение черёмухи (поздняя весна)
 var blossom := 0.0
 var spring := 0.0   # свежая молодая листва: конец весны — начало лета
@@ -258,19 +265,64 @@ func step(dh: float) -> void:
 	flood = smoothstep(2.0, 2.35, s) * (1.0 - smoothstep(2.55, 3.0, s)) * (0.75 + 0.25 * clampf(wet, 0.0, 1.0)) if s >= 2.0 and s < 3.0 else 0.0
 	spring = smoothstep(2.5, 2.95, s) * (1.0 - smoothstep(3.05, 3.5, s)) if s >= 2.0 and s < 3.6 else 0.0
 	blossom = smoothstep(2.6, 2.7, s) * (1.0 - smoothstep(2.78, 2.88, s)) if s < 3.2 else 0.0
-	# туман в низинах: на рассвете в безветрие, после дождя (мокро, но уже не льёт), в туманную погоду
-	var h: float = main.t_hours
-	var dawn := smoothstep(3.0, 5.5, h) * (1.0 - smoothstep(7.5, 10.5, h)) + (smoothstep(19.5, 22.0, h) + 1.0 - smoothstep(1.0, 4.0, h)) * 0.35
-	var calm := clampf(1.3 - wind * 0.8, 0.0, 1.0)
-	var t_mist := clampf(fogv * 0.9 + dawn * (0.45 + wet * 0.4) * calm + wet * (1.0 - precip) * 0.35 * calm + precip * 0.15, 0.0, 1.0)
-	if temp < -6.0:
-		t_mist *= 0.4
-	mist = lerpf(mist, t_mist, k)
+	# туман, роса и иней: цели из состояния погоды и времени суток, к ним плавно (за кадр — доли процента)
+	var tg := atmo_targets(main.t_hours, temp, wet, cloud, wind, precip, snow, ice, fogv, base_temp(y))
+	mist = lerpf(mist, tg.x, k)
+	dew_k = lerpf(dew_k, tg.y, 1.0 - exp(-dh * 2.2))
+	frost_k = lerpf(frost_k, tg.z, 1.0 - exp(-dh * (0.9 if tg.z > frost_k else 1.8)))   # иней растёт медленно, тает быстрее
 	kind = _kind_name()
 	if events != null:
 		events.advance(dh)
 	if fire != null:
 		fire.advance(dh)
+
+## Время суток для тумана: копится ночью, пик на рассвете, к 10–11 ч рассеивается, вечером лёгкая дымка.
+static func fog_tod(h: float) -> float:
+	if h < 5.5:
+		return lerpf(0.4, 1.0, smoothstep(1.0, 5.5, h))
+	if h < 7.5:
+		return 1.0
+	if h < 10.8:
+		return 1.0 - smoothstep(7.5, 10.8, h)
+	if h < 18.5:
+		return 0.0
+	return 0.4 * smoothstep(18.5, 22.0, h)
+
+## Туман, роса, иней: цели (Vector3: fog, dew, frost, каждая 0..1) по часу суток h, температуре, мокрости почвы
+## (дождь вчера), облачности, ветру, осадкам, снегу, льду, туманной погоде и средней суточной температуре base.
+## Физика: радиационный туман — ясная тихая ночь, воздух холоднее воды (вода держит тепло), влажно; ветер перемешивает
+## воздух и разгоняет туман, дождь и гроза его сбивают; солнце рассеивает к 10–11 ч. Роса — та же ночь, но выше нуля;
+## ниже нуля вместо росы выпадает иней, который днём тает, а в крепкий мороз держится.
+static func atmo_targets(h: float, temp: float, wet_v: float, cloud_v: float, wind_v: float, precip_v: float, snow_v: float, ice_v: float, fog_w: float, base: float) -> Vector3:
+	var tod := fog_tod(h)
+	var clear := 1.0 - smoothstep(0.25, 0.85, cloud_v) * 0.7
+	var calm := 1.0 - smoothstep(0.35, 1.2, wind_v)
+	var water_t := clampf(base * 0.5 + 4.0, 0.5, 14.0)
+	var contrast := clampf((water_t - temp) / 9.0, 0.0, 1.0) * (1.0 - ice_v * 0.6)
+	var moist := clampf(0.2 + 0.4 * wet_v + 0.45 * contrast, 0.0, 1.0)
+	var rad := tod * clear * calm * moist * (1.0 - smoothstep(0.1, 0.5, precip_v))
+	var f := fog_w * 0.9 * (1.0 - 0.7 * smoothstep(1.2, 1.8, wind_v)) + rad + wet_v * (1.0 - precip_v) * 0.3 * calm * (0.3 + 0.7 * tod) + precip_v * 0.15
+	f *= lerpf(0.4, 1.0, smoothstep(-12.0, -4.0, temp))
+	# роса
+	var hh := h if h >= 12.0 else h + 24.0
+	var dtod := smoothstep(22.0, 28.0, hh) * (1.0 - smoothstep(32.0, 35.5, hh))
+	var dew := dtod * (1.0 - smoothstep(0.35, 0.85, cloud_v) * 0.75) * (1.0 - smoothstep(0.5, 1.3, wind_v)) * smoothstep(0.0, 3.0, temp)
+	dew *= clampf(0.4 + 0.8 * wet_v + 0.2 * contrast + 0.3 * fog_w, 0.0, 1.0) * (1.0 - smoothstep(0.1, 0.35, precip_v)) * (1.0 - snow_v)
+	# иней
+	var persist := clampf((-6.0 - temp) / 10.0, 0.0, 1.0) * 0.6
+	var ftod: float
+	if h < 8.0:
+		ftod = 1.0
+	elif h < 13.0:
+		ftod = lerpf(1.0, persist, smoothstep(8.0, 13.0, h))
+	elif h < 18.0:
+		ftod = persist
+	else:
+		ftod = lerpf(persist, 1.0, smoothstep(18.0, 24.0, h))
+	var frz := smoothstep(0.0, 1.0, clampf((-0.3 - temp) / 3.0, 0.0, 1.0))
+	var fr := frz * ftod * (1.0 - smoothstep(0.35, 0.9, cloud_v) * 0.8) * (1.0 - smoothstep(0.9, 1.8, wind_v) * 0.8)
+	fr *= (0.55 + 0.45 * clampf(wet_v * 1.5 + fog_w * 0.8, 0.0, 1.0)) * (1.0 - smoothstep(0.1, 0.4, precip_v)) * (1.0 - snow_v * 0.4)
+	return Vector3(clampf(f, 0.0, 1.0), clampf(dew, 0.0, 1.0), clampf(fr, 0.0, 1.0))
 
 ## Сила грозы 0..1: тёплая буря (плотные тучи и сильный ветер); с неё начинаются молнии (storm.gd).
 func storm_k() -> float:
@@ -357,7 +409,7 @@ func apply(mats_a: Array, mats_b: Array, terrain: ShaderMaterial, blade: ShaderM
 	water.set_shader_parameter("rain", rain_now)
 
 # --- core: сохранение (save.gd, раздел «weather») ---
-const _SAVE_KEYS := ["next_change", "cloud", "precip", "fogv", "wind", "gust", "gust_target", "gust_timer", "wind_angle", "wind_angle_target", "temp", "snow", "wet", "autumn", "leaf_drop", "ice", "mist", "blossom", "t_cloud", "t_precip", "t_fog", "t_wind", "_hours_acc", "flood"]
+const _SAVE_KEYS := ["next_change", "cloud", "precip", "fogv", "wind", "gust", "gust_target", "gust_timer", "wind_angle", "wind_angle_target", "temp", "snow", "wet", "autumn", "leaf_drop", "ice", "mist", "dew_k", "frost_k", "blossom", "t_cloud", "t_precip", "t_fog", "t_wind", "_hours_acc", "flood"]
 
 func to_save() -> Dictionary:
 	var d := {"kind": kind, "rng_state": rng.state}

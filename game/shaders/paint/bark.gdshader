@@ -1,6 +1,7 @@
 shader_type spatial;
 render_mode cull_disabled;
 #include "res://shaders/paint/paint.gdshaderinc"
+#include "res://shaders/paint/atmo.gdshaderinc"
 #include "res://shaders/fade.gdshaderinc"
 // Кора: базовый цвет и мазки; у берёзы — тёмные чечевички (COLOR.g = 1).
 uniform vec3 col = vec3(0.35, 0.25, 0.18);
@@ -51,6 +52,9 @@ void fragment() {
 		c = mix(c, vec3(0.32, 0.30, 0.26), stripe * 0.28);
 	}
 	c = mix(c, vec3(0.9, 0.93, 0.97), smoothstep(0.6, 0.9, wn.y) * snow);
+	if (frost_k > 0.0) {
+		c = frost_col(c, wn.y + 0.2, vertical_grain, 1.0 - snow);
+	}
 	c *= 1.0 - wet * 0.18;
 	// белая кора берёзы днём выгорала в чистый белый: настоящая берёста отражает ~0,6-0,7
 	ALBEDO = cartoon(c) * (birch > 0.5 ? 0.8 : 1.0);

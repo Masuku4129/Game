@@ -11,6 +11,7 @@ const ST = preload("res://scripts/structures.gd")
 const CAB = preload("res://scripts/cabin.gd")
 const GD = preload("res://scripts/guide_data.gd")
 const ICONS = preload("res://scripts/icons.gd")
+const GA = preload("res://scripts/garden.gd")
 
 var fails := 0
 var main: Node3D
@@ -52,9 +53,16 @@ const RAW := {
 	"bone": [["hunt.gd", "out[\"bone\"]"], "code"],
 	"fish_raw": [["fishing.gd", "add_item(\"fish_raw\""], "code"],
 	"water": [["main.gd", "add_item(\"water\""], "code"],
+	# огород: семена попадаются при сборе трав на лугах (garden.roll_wild_seed вызывается из world_tools.harvest «herb»); дальше цикл идёт с урожая
+	"seed_radish": [["world_tools.gd", "roll_wild_seed("], "res:daisy,bells,angelica,horsetail"],
+	"seed_turnip": [["world_tools.gd", "roll_wild_seed("], "res:daisy,bells,angelica,horsetail"],
+	"seed_onion": [["world_tools.gd", "roll_wild_seed("], "res:daisy,bells,angelica,horsetail"],
+	"seed_carrot": [["world_tools.gd", "roll_wild_seed("], "res:daisy,bells,angelica,horsetail"],
+	"seed_cabbage": [["world_tools.gd", "roll_wild_seed("], "res:daisy,bells,angelica,horsetail"],
+	"seed_pea": [["world_tools.gd", "roll_wild_seed("], "res:daisy,bells,angelica,horsetail"],
 }
 ## Станции: ключ station в рецептах → чем строится (постройка из DEFS или мебель избы).
-const STATIONS := {"fire": ["campfire", "clay_oven"], "camp": ["chop_block"], "stove": ["cabin"], "rack": ["drying_rack"], "smoke": ["smokehouse"]}
+const STATIONS := {"fire": ["campfire", "clay_oven"], "camp": ["chop_block"], "stove": ["cabin"], "rack": ["drying_rack"], "smoke": ["smokehouse"], "garden": ["garden_bed"]}
 
 func _initialize() -> void:
 	call_deferred("_run")
@@ -167,6 +175,9 @@ func _all_recipes() -> Array:
 			out.append({"id": id, "kind": "item", "in": d["craft"], "need": d.get("need", []), "station": String(d.get("station", ""))})
 	for id: String in INV.EXTRA:
 		out.append({"id": id + "*", "kind": "item", "in": INV.EXTRA[id], "need": [], "station": ""})
+	# огород: овощ = семена + грядка (станция «garden»; грядку ставят с лопатой в руках)
+	for c: String in GA.ORDER:
+		out.append({"id": String(GA.CROPS[c]["item"]), "kind": "item", "in": {String(GA.CROPS[c]["seed"]): 1}, "need": ["shovel"], "station": "garden"})
 	for id: String in ST.DEFS:
 		var d: Dictionary = ST.DEFS[id]
 		var cost: Dictionary = d.get("need", d.get("cost", {}))
@@ -191,7 +202,7 @@ func _check_ids(recipes: Array) -> void:
 		if r["kind"] == "item":
 			var rid := String(r["id"]).trim_suffix("*")
 			_check(_known(rid), "рецепт %s: выход отсутствует в Items" % rid)
-		_check(String(r["station"]) in ["", "fire", "camp", "stove", "rack", "smoke", "cabin"], "%s: неизвестная станция «%s»" % [r["id"], r["station"]])
+		_check(String(r["station"]) in ["", "fire", "camp", "stove", "rack", "smoke", "cabin", "garden"], "%s: неизвестная станция «%s»" % [r["id"], r["station"]])
 	for id: String in ST.ORDER:
 		_check(ST.DEFS.has(id), "ORDER: нет DEFS для " + id)
 	for id: String in ST.DEFS:
@@ -298,6 +309,12 @@ func _check_stations() -> void:
 		_check(RAW.has(k) or _recipe_of.has(k), "изба: материал " + k + " без источника")
 	for stn: String in STATIONS:
 		_check(_station_obtainable(stn, []) == "", "станция " + stn + " недостижима")
+	# огород: семена добываются, грядка строится из доступного (+ лопата), весь цикл достижим
+	for c: String in GA.ORDER:
+		_check(_obtain(String(GA.CROPS[c]["seed"]), []) == "", "огород: семена %s недостижимы" % c)
+		_check(_obtain(String(GA.CROPS[c]["item"]), []) == "", "огород: урожай %s недостижим" % c)
+	_check(_obtain("shovel", []) == "", "огород: лопата недостижима")
+	_check(ST.DEFS.has("garden_bed") and _src("world_tools.gd").contains("roll_wild_seed("), "огород: грядка и сбор семян подключены")
 	# верстак избы: куда вносятся брёвна лежащие рядом (count/take у structures.gd видит их)
 	var st = main.camp
 	_check(st != null and st.has_method("_near_logs"), "стройка: брёвна, лежащие рядом, засчитываются в стоимость (колодец, верстак)")

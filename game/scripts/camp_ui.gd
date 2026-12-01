@@ -808,7 +808,8 @@ func open_store(s: Dictionary) -> void:
 			l.append(["%s  ×%d   →" % [IT.name_of(id), int(main.inv[id])], true, func(): camp.to_store(s, id, 999 if _move_all else 1)])
 		var r: Array = [["Хранилище: %.1f / %d кг" % [camp.store_weight(s), int(camp.store_cap(s))]]]
 		for id2: String in _sorted(s["store"]):
-			r.append(["←   %s  ×%d" % [IT.name_of(id2), int(s["store"][id2])], true, func(): camp.from_store(s, id2, 999 if _move_all else 1)])
+			var fr: String = main.preserve.store_text(s, id2) if main.preserve != null else ""
+			r.append(["←   %s  ×%d%s" % [IT.name_of(id2), int(s["store"][id2]), ("  (" + fr + ")") if fr != "" else ""], true, func(): camp.from_store(s, id2, 999 if _move_all else 1)])
 		var dur: String = "" if s["type"] == "cabin" else camp.dur_text(s)
 		return {"title": "Хранилище · " + String(camp.DEFS[s["type"]]["name"]), "info": dur, "left": l, "right": r}
 	_open(fn, true)
@@ -950,6 +951,11 @@ func open_rack(s: Dictionary) -> void:
 			var can_put: bool = n > 0 and (rk.is_empty() or (String(rk["in"]) == String(r[1]) and not bool(rk["done"]) and int(rk.get("n", 1)) < camp.cabin_ctl.RACK_MAX))
 			rows.append(["%s → %s   (есть %d)" % [IT.name_of(String(r[1])), IT.name_of(String(r[0])), n], can_put, func(): camp.cabin_ctl.rack_put(s, r[0], r[1])])
 		return {"title": "Сушило", "info": "до 4 штук одного вида, 4 ч; у топленой печи быстрее; в дождь вдвое дольше. Вяленое не портится", "rows": rows})
+
+## Грядка: что растёт, посев, полив, урожай (garden.gd).
+func open_garden(s: Dictionary) -> void:
+	_open(func() -> Dictionary:
+		return {"title": "Грядка", "info": main.garden.info_text(s), "rows": main.garden.panel_rows(s)})
 
 ## Панель ловушки: приманка и маскировка (traps.gd).
 func open_trap(s: Dictionary) -> void:

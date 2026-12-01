@@ -3,6 +3,7 @@ render_mode cull_disabled;
 // фаза ветра копится на процессоре (интеграл скорости): иначе TIME*(ветер) скачет при каждом изменении ветра
 global uniform float wind_phase;
 #include "res://shaders/paint/paint.gdshaderinc"
+#include "res://shaders/paint/atmo.gdshaderinc"
 #include "res://shaders/fade.gdshaderinc"
 // Крона пятнами: цвет от тени к свету по высоте и нормали, мазки, лёгкое покачивание.
 uniform vec3 col_dark = vec3(0.12, 0.18, 0.11);
@@ -70,6 +71,12 @@ void fragment() {
 	c *= 1.0 - wet * 0.15;
 	if (snow > 0.0) {
 		c = mix(c, vec3(0.9, 0.93, 0.97), smoothstep(0.42, 0.74, wn.y + s * 0.2) * snow);
+	}
+	if (frost_k > 0.0) {
+		c = frost_col(c, wn.y * 0.9 + 0.3, s, 1.0 - snow * 0.7);
+	}
+	if (dew_k > 0.0) {
+		EMISSION = dew_glint(pow(1.0 - abs(dot(NORMAL, VIEW)), 3.0), wp.xz * 16.0 + wp.y * 7.0, smoothstep(0.0, 0.6, wn.y));
 	}
 	ALBEDO = cartoon(c);
 	ROUGHNESS = 0.92;

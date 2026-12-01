@@ -185,6 +185,10 @@ func _validate() -> Array:
 			return [false, "Нужна лопата"]
 		if main.feet == null or main.feet.snow_depth(gpos.x, gpos.z) < 0.25:
 			return [false, "Мало снега — нужен сугроб"]
+	if kind == "garden_bed":
+		var gr := _garden_ground()
+		if gr != "":
+			return [false, gr]
 	var circles: Array = camp.world_circles(kind, gpos, gyaw)
 	var hmin := 1e9
 	var hmax := -1e9
@@ -209,10 +213,30 @@ func _validate() -> Array:
 			return [false, "Место занято"]
 		if camp.overlaps(c.x, c.y, c.z):
 			return [false, "Мешает другая постройка"]
-	var lim := 0.9 if kind == "cabin" else 0.6
+	var lim := 0.9 if kind == "cabin" else (0.3 if kind == "garden_bed" else 0.6)
 	if hmax - hmin > lim:
 		return [false, "Слишком круто"]
 	return [true, ""]
+
+## Грядка: нужна лопата и сухая, ровная, не скальная земля на свету (не болото, не топь, не снег, не чаща).
+func _garden_ground() -> String:
+	if not camp.has_shovel():
+		return "Нужна лопата"
+	var pts: Array = [Vector2(gpos.x, gpos.z)]
+	for c: Vector3 in camp.world_circles(kind, gpos, gyaw):
+		pts.append(Vector2(c.x, c.y))
+	for q: Vector2 in pts:
+		if main.zone(q.x, q.y) == 2 or main.swamp_depth_at(q.x, q.y) > 0.05 or main.wet_k(q.x, q.y, main.height(q.x, q.y)) > 0.1:
+			return "Болото: земля не держит"
+		if main.cliff_k(q.x, q.y) > 0.35:
+			return "Голая скала: грядку не вскопать"
+		if main.feet != null and main.feet.snow_depth(q.x, q.y) > 0.12:
+			return "Под снегом: сперва расчистите"
+		if main.forest_density(q.x, q.y) > 0.78:
+			return "Чаща: мало света для грядки"
+	if float(main.weather.ice) > 0.6 and float(main.weather.temp) < -3.0:
+		return "Земля промёрзла"
+	return ""
 
 ## Есть ли вода (река, озеро, сырая низина) не дальше r метров.
 func _near_water(p: Vector3, r: float) -> bool:

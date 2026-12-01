@@ -882,6 +882,9 @@ func harvest(r: Dictionary, knife: bool) -> void:
 			if herb != "":
 				_give(herb, 1)
 				main._say("Среди трав: " + String(preload("res://scripts/items.gd").DEF[herb]["name"]).to_lower())
+			var wild_seed: String = main.garden.roll_wild_seed(rng) if main.get("garden") != null else ""   # огород: семена в траве
+			if wild_seed != "":
+				_give(wild_seed, 1)
 			_snd("cut", r["pos"], -10.0, 1.6)
 		"cones":
 			_spend(r["key"], 3)

@@ -78,6 +78,12 @@ func tick(dt: float) -> void:
 	if rain > 0.12 and exp_k > 0.0:
 		dry *= 0.25
 	s = clampf(s - dry * dt, 0.0, 1.0)
+	# роса: ходьба по мокрой траве чуть промачивает обувь и штанины (потолок ниже порога простуды, без новых болезней)
+	var dew: float = float(w.dew_k)
+	if dew > 0.2 and hero.moving and not shel and hero.depth < 0.3:
+		var dcap := 0.14 * dew
+		if s < dcap:
+			s = minf(dcap, s + dew * dt * 0.004)
 	if hero.state != "dead":
 		hero.soaked = s
 	if main.get("ail") != null:

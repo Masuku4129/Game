@@ -1,6 +1,7 @@
 shader_type spatial;
 render_mode cull_disabled;
 #include "res://shaders/paint/paint.gdshaderinc"
+#include "res://shaders/paint/atmo.gdshaderinc"
 #include "res://shaders/fade.gdshaderinc"
 // Пучок травы мазками: перекрещенные карточки с текстурой штрихов, без одиночных волосков.
 uniform sampler2D strokes_tex : filter_linear_mipmap, repeat_disable;
@@ -64,6 +65,14 @@ void fragment() {
 	if (vburn.x > 0.0) {
 		c = mix(c, lin(vec3(0.05, 0.045, 0.04)), vburn.x * (1.0 - smoothstep(0.1, 0.5, vburn.y)));
 		c = mix(c, lin(vec3(0.7, 0.26, 0.5)), vburn.x * smoothstep(0.55, 0.95, vburn.y) * step(0.6, vburn.z) * 0.8);
+	}
+	// иней: белёсые кончики; роса: тусклее и мелкие блестки по верхушкам (только при dew_k/frost_k > 0, uniform-ветви)
+	if (frost_k > 0.0) {
+		c = frost_col(c, hgt * 0.9 + 0.15, s.g, (1.0 - snow) * (1.0 - vburn.x));
+	}
+	if (dew_k > 0.0) {
+		c *= 1.0 - dew_k * 0.06;
+		EMISSION = dew_glint(pow(1.0 - abs(dot(NORMAL, VIEW)), 3.0), UV * vec2(22.0, 44.0) + vburn.z * 40.0, smoothstep(0.25, 0.8, hgt) * (1.0 - vburn.x));
 	}
 	ALBEDO = cartoon(c);
 	ALPHA = s.a;

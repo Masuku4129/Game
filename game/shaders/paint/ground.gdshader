@@ -1,6 +1,7 @@
 shader_type spatial;
 render_mode cull_disabled;
 #include "res://shaders/paint/paint.gdshaderinc"
+#include "res://shaders/paint/atmo.gdshaderinc"
 // Земля, написанная пятнами: луг, лесная подстилка, камень на склонах, галька у воды.
 // Снег — настоящий слой: поверхность поднята на глубину снега (сугробы неравномерны,
 // карта field_tex). Грязь — тёмная мокрая почва, в которую проваливаются.
@@ -276,6 +277,16 @@ void fragment() {
 	vec3 mudt = c * (1.0 - smoothstep(0.0, 0.15, t) * 0.6) * (1.0 - wall * 0.3);
 	c = mix(mudt, sc, cover);
 	c *= 1.0 - wet * 0.25 * (1.0 - cover);
+	// роса темнит землю, иней белит её пятнами (тропа и следы героя иней не держат), лужи и грязь подёргиваются ледком
+	float bare = 1.0 - cover;
+	if (dew_k > 0.0) {
+		c *= 1.0 - dew_k * 0.1 * bare;
+	}
+	if (frost_k > 0.0) {
+		float fm = smoothstep(0.3, 0.7, s * 0.6 + fine * 0.4 + frost_k * 0.3) * frost_k * bare * (1.0 - worn * 0.7);
+		c = mix(c, vec3(0.34, 0.38, 0.44) * (0.9 + fine * 0.15), fm * 0.6);
+		c = mix(c, vec3(0.42, 0.52, 0.6), max(puddle, mudv * 0.5) * frost_k * bare * 0.6);
+	}
 	ALBEDO = c * 0.88 + vec3(0.018, 0.024, 0.017);   // подъём теней: лесная подстилка не должна уходить в чёрное
 	float gloss = max(wet, mudv * 0.8) * (1.0 - cover);
 	float bog_gloss = bog_water * (1.0 - cover);

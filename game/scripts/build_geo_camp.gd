@@ -279,3 +279,129 @@ func deadfall() -> Node3D:
 	prey.rotation.y = 1.5
 	prey.visible = false
 	return root
+
+# ---------- огород (garden.gd) ----------
+
+const C_SOIL := Color(0.45, 0.32, 0.22)
+const C_SOIL_D := Color(0.3, 0.21, 0.14)
+const GB_POS := [Vector2(-0.6, -0.2), Vector2(0.0, -0.22), Vector2(0.6, -0.18), Vector2(-0.58, 0.2), Vector2(0.02, 0.22), Vector2(0.6, 0.19)]
+const GB_Y := 0.14   # верх земли на грядке
+
+## Грядка 2×1 м: рамка из жердей, взрыхлённая земля с бороздками. Узел «plants» — растения (меш подменяет garden.gd),
+## «wet» — тёмная влажная земля (виден после полива и дождя).
+func garden_bed() -> Node3D:
+	rng.seed = 781
+	var root := Node3D.new()
+	var hx := 1.0
+	var hz := 0.5
+	for sz: float in [-hz, hz]:
+		logp(Vector3(-hx - 0.06, 0.07, sz), Vector3(hx + 0.06, 0.08, sz), 0.055, 0.05, C_LOG, "bark", true, 7, 0.05)
+	for sx: float in [-hx, hx]:
+		logp(Vector3(sx, 0.07, -hz), Vector3(sx, 0.07, hz), 0.05, 0.05, C_LOG, "bark", true, 7, 0.05)
+	for sx2: float in [-hx, hx]:
+		for sz2: float in [-hz, hz]:
+			logp(Vector3(sx2, -0.05, sz2), Vector3(sx2, 0.2, sz2), 0.028, 0.022, C_PLANK * 0.85, "paint", true, 6, 0.0)
+	box("paint", Transform3D(Basis(), Vector3(0, GB_Y * 0.5, 0)), Vector3(hx * 2.0 - 0.1, GB_Y, hz * 2.0 - 0.1), C_SOIL)
+	for k in 3:
+		var x := -0.62 + k * 0.62
+		box("paint", Transform3D(Basis(), Vector3(x, GB_Y + 0.012, 0)), Vector3(0.1, 0.03, hz * 2.0 - 0.2), C_SOIL * 1.12)
+	for k2 in 7:
+		stone(Vector3(rng.randf_range(-0.8, 0.8), GB_Y, rng.randf_range(-0.32, 0.32)), Vector3(0.035, 0.02, 0.03), rng.randf() * 3.0)
+	emit(root, "bed")
+	box("paint", Transform3D(Basis(), Vector3(0, GB_Y + 0.003, 0)), Vector3(hx * 2.0 - 0.14, 0.012, hz * 2.0 - 0.14), C_SOIL_D)
+	var wet := emit(root, "wet", false)
+	wet.visible = false
+	var pl := MeshInstance3D.new()
+	pl.name = "plants"
+	pl.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	root.add_child(pl)
+	return root
+
+## Двусторонний треугольник (лист).
+func _tri2(a: Vector3, b: Vector3, c: Vector3, col: Color) -> void:
+	tri("paint", a, b, c, col)
+	tri("paint", a, c, b, col)
+
+## Лист: основание b, направление d (вверх и наружу), длина, ширина, провис кончика.
+func _leaf(b: Vector3, d: Vector3, ln: float, w: float, col: Color, droop: float = 0.3) -> void:
+	var dn := d.normalized()
+	var side := Vector3(-dn.z, 0.0, dn.x)
+	if side.length() < 0.01:
+		side = Vector3.RIGHT
+	side = side.normalized() * w
+	var mid := b + dn * ln * 0.5
+	var tip := b + dn * ln + Vector3(0, -droop * ln, 0)
+	_tri2(b - side * 0.35, b + side * 0.35, mid + side, col)
+	_tri2(b - side * 0.35, mid + side, mid - side, col * 0.94)
+	_tri2(mid - side, mid + side, tip, col * 1.06)
+
+func _rosette(p: Vector3, count: int, ln: float, w: float, col: Color, up: float, droop: float) -> void:
+	var a0 := rng.randf() * TAU
+	for k in count:
+		var a := a0 + TAU * k / count + rng.randf_range(-0.2, 0.2)
+		var shade := rng.randf_range(0.9, 1.1)
+		_leaf(p, Vector3(cos(a), up, sin(a)), ln * rng.randf_range(0.85, 1.1), w, Color(col.r * shade, col.g * shade, col.b * shade), droop)
+
+## Меш растений на грядке: crop — культура, stage — 1 росток, 2 зелень, 3 спелость, 4 погибло; n — сколько кустов живо (1..6).
+func plant_mesh(crop: String, stage: int, n: int) -> ArrayMesh:
+	rng.seed = (crop + str(stage)).hash()
+	_st = {}
+	for i in clampi(n, 0, GB_POS.size()):
+		var q: Vector2 = GB_POS[i]
+		var p := Vector3(q.x + rng.randf_range(-0.03, 0.03), GB_Y, q.y + rng.randf_range(-0.03, 0.03))
+		_plant(crop, stage, p)
+	if _st.is_empty():
+		return null
+	var tmp := Node3D.new()
+	var mi := emit(tmp, "p", false)
+	var m: ArrayMesh = mi.mesh
+	tmp.free()
+	return m
+
+func _plant(crop: String, stage: int, p: Vector3) -> void:
+	if stage == 4:
+		# погибло: бурые поникшие листья
+		for k in 4:
+			var a := rng.randf() * TAU
+			_leaf(p, Vector3(cos(a), 0.15, sin(a)), 0.14, 0.03, Color(0.4, 0.3, 0.17), 0.1)
+		return
+	if stage == 1:
+		for k in 3:
+			var a2 := rng.randf() * TAU
+			_leaf(p, Vector3(cos(a2) * 0.5, 1.0, sin(a2) * 0.5), 0.07, 0.016, Color(0.5, 0.74, 0.32), 0.25)
+		return
+	var ripe := stage == 3
+	match crop:
+		"radish":
+			_rosette(p, 5, 0.2, 0.055, Color(0.3, 0.52, 0.22), 1.1, 0.35)
+			if ripe:
+				lathe("paint", p + Vector3(0, -0.02, 0), [Vector2(0.0, 0.0), Vector2(0.035, 0.03), Vector2(0.04, 0.055), Vector2(0.025, 0.08), Vector2(0.0, 0.085)], Color(0.8, 0.14, 0.2), 8)
+		"turnip":
+			_rosette(p, 6, 0.24, 0.05, Color(0.34, 0.5, 0.25), 1.2, 0.35)
+			if ripe:
+				lathe("paint", p + Vector3(0, -0.03, 0), [Vector2(0.0, 0.0), Vector2(0.06, 0.03), Vector2(0.075, 0.07), Vector2(0.05, 0.1), Vector2(0.0, 0.105)], Color(0.86, 0.82, 0.86), 9)
+				lathe("paint", p + Vector3(0, 0.03, 0), [Vector2(0.074, 0.0), Vector2(0.07, 0.02), Vector2(0.05, 0.045), Vector2(0.0, 0.05)], Color(0.52, 0.3, 0.5), 9)
+		"carrot":
+			_rosette(p, 7, 0.3, 0.022, Color(0.3, 0.56, 0.25), 2.2, 0.3)
+			if ripe:
+				lathe("paint", p + Vector3(0, -0.01, 0), [Vector2(0.0, 0.0), Vector2(0.03, 0.0), Vector2(0.036, 0.03), Vector2(0.0, 0.035)], Color(0.92, 0.5, 0.1), 8)
+		"onion":
+			_rosette(p, 6, 0.32, 0.02, Color(0.5, 0.64, 0.28) if not ripe else Color(0.66, 0.66, 0.3), 5.0, 0.18)
+			if ripe:
+				lathe("paint", p + Vector3(0, -0.02, 0), [Vector2(0.0, 0.0), Vector2(0.04, 0.02), Vector2(0.055, 0.05), Vector2(0.03, 0.08), Vector2(0.0, 0.09)], Color(0.82, 0.6, 0.26), 9)
+		"cabbage":
+			_rosette(p, 7, 0.22, 0.11, Color(0.4, 0.58, 0.42), 0.45, 0.2)
+			if ripe:
+				lathe("paint", p + Vector3(0, 0.0, 0), [Vector2(0.0, 0.0), Vector2(0.1, 0.03), Vector2(0.14, 0.1), Vector2(0.11, 0.19), Vector2(0.0, 0.22)], Color(0.55, 0.72, 0.48), 10)
+		"pea":
+			logp(p + Vector3(0.05, 0, 0), p + Vector3(0.05, 0.5, 0.02), 0.012, 0.01, C_LOG, "bark", true, 5, 0.0)
+			logp(p + Vector3(-0.05, 0, 0), p + Vector3(-0.05, 0.5, -0.02), 0.012, 0.01, C_LOG, "bark", true, 5, 0.0)
+			for k in 6:
+				var y := 0.08 + k * 0.07
+				var sx := 1.0 if k % 2 == 0 else -1.0
+				_leaf(p + Vector3(0, y, 0), Vector3(sx, 0.5, rng.randf_range(-0.4, 0.4)), 0.12, 0.04, Color(0.34, 0.56, 0.26) if not ripe else Color(0.5, 0.6, 0.28), 0.3)
+			if ripe:
+				for k2 in 4:
+					var yy := 0.14 + k2 * 0.09
+					var sx2 := 1.0 if k2 % 2 == 0 else -1.0
+					logp(p + Vector3(sx2 * 0.05, yy, 0.0), p + Vector3(sx2 * 0.1, yy - 0.07, 0.01), 0.014, 0.01, Color(0.46, 0.7, 0.26), "paint", true, 5, 0.0)

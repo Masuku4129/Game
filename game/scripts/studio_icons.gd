@@ -109,6 +109,12 @@ func _building(k: String) -> Node3D:
 			return geo_camp.fence()
 		"well":
 			return geo_camp.well()
+		"garden_bed":
+			var gb: Node3D = geo_camp.garden_bed()
+			var gpl := gb.get_node_or_null("plants") as MeshInstance3D
+			if gpl != null:
+				gpl.mesh = geo_camp.plant_mesh("turnip", 3, 6)
+			return gb
 		"snare":
 			return geo_camp.snare()
 		"deadfall":
@@ -231,6 +237,29 @@ func _howto(k: String) -> Node3D:
 			var yr: Node3D = im.make("yarrow")
 			yr.position = Vector3(0.0, 0, 0.4)
 			n.add_child(yr)
+		"h_garden":
+			var gbed: Node3D = _building("garden_bed")
+			n.add_child(gbed)
+			var gs: Node3D = im.make("seed_carrot")
+			gs.position = Vector3(1.5, 0, 0.9)
+			gs.scale = Vector3.ONE * 1.5
+			n.add_child(gs)
+			var gt: Node3D = im.make("turnip")
+			gt.position = Vector3(-1.4, 0, 0.9)
+			gt.scale = Vector3.ONE * 1.5
+			n.add_child(gt)
+		"h_stock":
+			n.add_child(_building("cellar"))
+			var sk1: Node3D = im.make("cabbage")
+			sk1.position = Vector3(1.4, 0, 0.8)
+			n.add_child(sk1)
+			var sk2: Node3D = im.make("dried_berry")
+			sk2.position = Vector3(1.1, 0, 1.4)
+			sk2.scale = Vector3.ONE * 1.6
+			n.add_child(sk2)
+			var sk3: Node3D = im.make("soaked_lingon")
+			sk3.position = Vector3(1.8, 0, 1.3)
+			n.add_child(sk3)
 		"h_warm":
 			n.add_child(geo.lean_to())
 			var f: Node3D = geo.campfire()

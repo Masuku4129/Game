@@ -11,7 +11,10 @@ extends Node
 const IT = preload("res://scripts/items.gd")
 
 ## Срок годности при «норме» (0 °C ≈ ×0,7), часы.
-const PERISH := {"carcass_small": 20.0, "meat_raw": 30.0, "fish_raw": 18.0, "meat_cooked": 54.0, "fish_cooked": 36.0}
+const PERISH := {"carcass_small": 20.0, "meat_raw": 30.0, "fish_raw": 18.0, "meat_cooked": 54.0, "fish_cooked": 36.0,
+	# овощи с грядки (garden.gd): в рюкзаке днём-двумя дольше мяса, в погребе (×0,25) — месяцами
+	"radish": 110.0, "turnip": 240.0, "carrot": 260.0, "onion": 360.0, "cabbage": 280.0, "peas": 200.0}
+const VEG := ["radish", "turnip", "carrot", "onion", "cabbage", "peas"]
 const STALE_AT := 0.65   # доля срока: дальше — «несвежее» (есть опасно)
 const SPOILED := "spoiled"
 
@@ -61,7 +64,7 @@ func tick(dh: float) -> void:
 			var soon: bool = float(a[0]) >= life * 0.8
 			if soon and not _warn.get(id, false):
 				_warn[id] = true
-				main._say("%s скоро испортится: пожарьте, провялите или закоптите" % IT.name_of(id))
+				main._say(("%s скоро завянет: съешьте или уберите в погреб" if id in VEG else "%s скоро испортится: пожарьте, провялите или закоптите") % IT.name_of(id))
 			elif not soon:
 				_warn[id] = false
 	if rotted > 0:
@@ -97,11 +100,23 @@ func fresh_text(id: String) -> String:
 	var f := freshness(id)
 	if f < 0.0:
 		return ""
+	return _text_of(id, f)
+
+func _text_of(id: String, f: float) -> String:
 	if f >= STALE_AT:
-		return "несвежее: опасно есть"
+		return "вялое, подгнило: опасно есть" if id in VEG else "несвежее: опасно есть"
 	if f >= 0.35:
 		return "лежит давно"
 	return "свежее"
+
+## Свежесть самой старой штуки в хранилище постройки (подсказка в погребе); "" — не портится или пусто.
+func store_text(s: Dictionary, id: String) -> String:
+	if not PERISH.has(id):
+		return ""
+	var a: Array = (s.get("ages", {}) as Dictionary).get(id, [])
+	if a.is_empty():
+		return "свежее"
+	return _text_of(id, clampf(float(a[0]) / shelf(id), 0.0, 1.0))
 
 ## Поправка еды: несвежее кормит хуже и травит. stale — freshness() до съедания.
 func eat_adjust(e: Array, stale: float) -> Array:

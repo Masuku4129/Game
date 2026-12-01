@@ -7,6 +7,7 @@ uniform float hsize = 512.0;
 uniform vec3 shallow = vec3(0.22, 0.36, 0.32);
 uniform vec3 deep = vec3(0.045, 0.15, 0.17);
 uniform float ice = 0.0;
+global uniform float frost_k;   // заморозок: у кромки воды тонкий ледок
 uniform float rain = 0.0;
 // круги и след от плывущего героя
 uniform vec3 hero_pos = vec3(0.0, -1000.0, 0.0);
@@ -140,13 +141,15 @@ void fragment() {
 	c += vec3(0.85, 0.95, 0.9) * glint * 0.08 * (1.0 - rain * 0.5);
 	c += vec3(0.75, 0.82, 0.85) * (rr.z * 0.09 + rr.w * 0.22);
 	c = mix(c, vec3(0.8, 0.86, 0.84), foam * 0.6);
-	if (ice > 0.0) {
-		c = mix(c, vec3(0.5, 0.64, 0.74) * (0.9 + 0.2 * vn(wp.xz * 0.6)), ice);   // лёд: голубоватый, с пятнами толщины
+	// край воды при заморозке: тонкий ледок у берега; ice — сплошной лёд по механике реки
+	float ice_a = max(ice, frost_k * (1.0 - smoothstep(0.05, 0.6, depth)) * (0.6 + 0.4 * vn(wp.xz * 1.3)) * 0.9);
+	if (ice_a > 0.0) {
+		c = mix(c, vec3(0.5, 0.64, 0.74) * (0.9 + 0.2 * vn(wp.xz * 0.6)), ice_a);   // лёд: голубоватый, с пятнами толщины
 	}
 	ALBEDO = c;
-	ALPHA = mix(clamp(0.3 + k * 0.62 + glint * 0.08 + rr.z * 0.1 + rr.w * 0.25, 0.0, 0.9), 0.97, ice);
+	ALPHA = mix(clamp(0.3 + k * 0.62 + glint * 0.08 + rr.z * 0.1 + rr.w * 0.25, 0.0, 0.9), 0.97, ice_a);
 	NORMAL = normalize(vec3((r1 - 0.5) * 0.25 + hd.x / max(dh, 0.01) * ring * 0.3 + rr.x * 0.5, 1.0, (r2 - 0.5) * 0.25 + hd.y / max(dh, 0.01) * ring * 0.3 + rr.y * 0.5) * mat3(INV_VIEW_MATRIX));
-	ROUGHNESS = mix(0.55, 0.6, ice);
-	SPECULAR = mix(0.07, 0.2, ice);   // меньше «молочного» отражения серого неба на воде
+	ROUGHNESS = mix(0.55, 0.6, ice_a);
+	SPECULAR = mix(0.07, 0.2, ice_a);   // меньше «молочного» отражения серого неба на воде
 	METALLIC = 0.0;
 }
