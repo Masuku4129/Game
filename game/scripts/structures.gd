@@ -1620,11 +1620,6 @@ func actions() -> Array:
 					out.append(["Затопить", light.bind(s)])
 					if float(s["fuel"]) < FUEL_MAX - 0.5:
 						out.append(["Положить дрова", add_fuel.bind(s)])
-			"cabin":
-				if String(s.get("stage", "")) == "done":
-					out.append(["Дровник: сложить бревно (%d/%d)" % [int(s.get("shed", 0)), SHED_MAX], shed_put.bind(s)])
-					if int(s.get("shed", 0)) > 0:
-						out.append(["Дровник: взять дрова", shed_take.bind(s)])
 			"drying_rack":
 				out.append(["Вешало", func(): ui.open_rack(s)])
 			"cellar":
@@ -1677,6 +1672,9 @@ func actions() -> Array:
 					"building":
 						pass
 					"done":
+						out.append(["Дровник: сложить бревно (%d/%d)" % [int(s.get("shed", 0)), SHED_MAX], shed_put.bind(s)])
+						if int(s.get("shed", 0)) > 0:
+							out.append(["Дровник: взять дрова", shed_take.bind(s)])
 						if _near_door(s):
 							out.append(["Войти", func(): cabin_ctl.enter(s)])
 	if not s.is_empty() and String(s["type"]) != "cabin":

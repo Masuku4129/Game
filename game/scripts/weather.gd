@@ -11,7 +11,7 @@ var rng := RandomNumberGenerator.new()
 
 # текущее состояние
 var kind := "Ясно"
-var next_change := 6.0  # игровых часов до смены
+var next_change := 14.0  # игровых часов до смены
 var cloud := 0.1
 var precip := 0.0
 var fogv := 0.0

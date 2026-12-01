@@ -37,7 +37,7 @@ const LightCalc := preload("res://scripts/light_calc.gd")
 const LAKES := [[-174.0, -112.0, 38.0], [148.0, 132.0, 41.0], [-92.0, 184.0, 32.0], [172.0, -176.0, 35.0]]
 
 var t_hours := 9.0
-var day_count := 1
+var day_count := 40   # новая игра начинается летом (день 4 лета), а не осенью
 var day_factor := 1.0
 var hero
 var rig
@@ -713,9 +713,10 @@ func biome(x: float, z: float) -> float:
 ## Уступ — уровень шума n_cliff; линия рвётся мелким шумом, поэтому край неровный.
 func cliff_k(x: float, z: float) -> float:
 	var c := n_cliff.get_noise_2d(x, z) + n_crag.get_noise_2d(x * 0.35, z * 0.35) * 0.03 + n_crag2.get_noise_2d(x, z) * 0.004
-	var sharp := smoothstep(0.34, 0.355, c)
+	# отвесные скалы — редкость (≈3% карты; раньше порог 0,34 отдавал им ≈15%)
+	var sharp := smoothstep(0.56, 0.575, c)
 	# с части сторон уступ переходит в пологий подъём — наверх можно зайти
-	var soft := smoothstep(0.16, 0.36, c)
+	var soft := smoothstep(0.36, 0.58, c)
 	var g := smoothstep(-0.15, 0.15, n_biome.get_noise_2d(x * 2.3 - 500.0, z * 2.3))
 	return lerpf(soft, sharp, g)
 
