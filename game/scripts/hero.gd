@@ -628,6 +628,8 @@ func action_label() -> String:
 		return "Собрать: " + main.PICK_NAME[it[1]]
 	if main.thirst < 0.95 and main.near_water(position):
 		return "Пить"
+	if main.melt_ready():
+		return "Топить снег"
 	if not main.find_seat(position).is_empty():
 		return "Сесть"
 	return ""
@@ -697,6 +699,11 @@ func do_action() -> void:
 			main.sfx.play_at("pickup", position + Vector3(0, 0.4, 0), -2.0, randf_range(0.9, 1.15))
 		land_t = 0.55
 		land_k = 0.85
+		return
+	if lbl == "Топить снег":
+		main.melt_snow()
+		land_t = 1.2
+		land_k = 1.0
 		return
 	if lbl == "Пить":
 		main.drink()

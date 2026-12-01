@@ -9,6 +9,9 @@ vec3 frost_col(vec3 c, float up, float n, float cover) {
 }
 // Роса: мелкие блестки и лёгкий ободок по краю (rim 0..1), только пока на небе есть свет.
 vec3 dew_glint(float rim, vec2 q, float k) {
-	float sp = step(0.87, h21(floor(q)));
-	return vec3(0.75, 0.85, 1.0) * (sp * 0.65 + rim * 0.25) * dew_k * sky_light * k;
+	// редкие круглые искорки (раньше — квадраты в 13% клеток: белая «чешуя» на кронах)
+	vec2 cell = floor(q);
+	float on = step(0.965, h21(cell));
+	float dot_r = 1.0 - smoothstep(0.12, 0.3, length(fract(q) - 0.5));
+	return vec3(0.75, 0.85, 1.0) * (on * dot_r * 0.5 + rim * 0.08) * dew_k * sky_light * k;
 }

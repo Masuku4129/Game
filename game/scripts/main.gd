@@ -2037,6 +2037,37 @@ func near_water(p: Vector3) -> bool:
 			return true
 	return false
 
+## Зимой: у горящего костра можно растопить снег в ёмкость (нужен кувшин, бурдюк или туесок со свободным местом).
+func water_space() -> int:
+	var vol := 0
+	var IT3 = preload("res://scripts/items.gd")
+	for cid: String in ["jug", "water_skin", "flask"]:
+		vol += int(inv.get(cid, 0)) * int(3 if cid == "jug" else int(IT3.DEF.get(cid, {}).get("cap_water", 0)))
+	return vol - int(inv.get("water", 0))
+
+func melt_ready() -> bool:
+	if feet == null or camp == null or float(feet.snow_depth(hero.position.x, hero.position.z)) < 0.04:
+		return false
+	return bool(camp.station_near("fire")) and water_space() > 0
+
+func melt_snow() -> void:
+	var add := mini(water_space(), 2)   # из ведра снега выходит мало воды: порция — 2 глотка
+	if add <= 0:
+		_say("Нет свободной ёмкости для воды")
+		return
+	while add > 0 and inventory != null and not inventory.can_add("water", add):
+		add -= 1
+	if add <= 0:
+		_say("Воду не унести: короб полон")
+		return
+	if inventory != null:
+		inventory.add_item("water", add)
+	else:
+		inv["water"] = int(inv.get("water", 0)) + add
+	if sfx != null:
+		sfx.play_at("splash", hero.position + Vector3(0, 0.4, 0), -8.0, 1.3)
+	_say("Растопил снег у огня: +%d воды" % add)
+
 func drink() -> void:
 	thirst = minf(1.0, thirst + 0.35)
 	if ail != null:
