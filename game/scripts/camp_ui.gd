@@ -774,7 +774,7 @@ func _refresh_panel() -> void:
 	var rows: Array = d.get("rows", [])
 	var sig2 := ""
 	for r: Array in rows:
-		sig2 += String(r[0]) + str(r[1]) + ";"
+		sig2 += String(r[0]) + (str(r[1]) if r.size() > 1 else "") + ";"
 	if sig2 == _sig:
 		return
 	_sig = sig2
@@ -868,7 +868,7 @@ func open_site(s: Dictionary) -> void:
 			var want: int = int(need[id]) - int(have.get(id, 0))
 			var line := "%s: на стройке %d из %d   (в коробе %d)" % [IT.name_of(id), int(have.get(id, 0)), int(need[id]), camp.count(id)]
 			if id == "log":
-				rows.append([line])   # брёвна — по-прежнему на плече, связкой или «Внести всё»
+				rows.append([line, false, func() -> void: pass])   # брёвна — по-прежнему на плече, связкой или «Внести всё»; строка обязана иметь 3 поля
 			else:
 				rows.append([line, want > 0 and camp.count(id) > 0, func(): camp.deposit_res(s, id)])
 		rows.append(["Внести всё, что есть", true, func(): camp.deposit(s)])

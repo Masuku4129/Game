@@ -69,7 +69,9 @@ func tick(dt: float) -> void:
 		_tree_t = 0.3
 		under_tree = main.conifer_cover(hero.position) if float(w.precip) > 0.05 else 0.0
 		if under_tree > 0.5 and float(w.precip) > 0.2 and not sheltered:
-			hint("under_tree", "Под густой елью дождь почти не достаёт")
+			if not seen.has("under_tree"):
+				seen["under_tree"] = true   # не через hint(): не занимает паузу между подсказками о жажде, холоде и т. п.
+				main._say("Под густой елью дождь почти не достаёт")
 		_rearm("under_tree", under_tree < 0.2)
 	var exp_k := _exposure()
 	var temp: float = w.temp

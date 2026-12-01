@@ -1646,6 +1646,27 @@ func site_stock(have: Dictionary) -> Node3D:
 	return root
 
 
+## Склад малой площадки: жерди связкой, лапник кучей, береста рулонами, дрова, лыко, хворост — то, чего нет в складе избы.
+func site_stock_small(have: Dictionary) -> Node3D:
+	rng.seed = 1777
+	var root := Node3D.new()
+	for k in mini(int(have.get("branch", 0)), 8):
+		var x := -0.9 + k * 0.06
+		logp(Vector3(x, 0.05 + (k % 2) * 0.06, -1.1), Vector3(x + 0.05, 0.1 + (k % 2) * 0.05, 0.9), 0.035, 0.03, Color(0.42, 0.33, 0.22) * rng.randf_range(0.85, 1.05), "bark")
+	for k2 in mini(int(have.get("spruce_twigs", 0)), 12):
+		stone_like("paint", Vector3(0.9 + rng.randf_range(-0.28, 0.28), 0.06 + (k2 / 4) * 0.07, -0.5 + rng.randf_range(-0.28, 0.28)), Vector3(0.3, 0.07, 0.22), Basis(Vector3.UP, rng.randf() * TAU), Color(0.14, 0.3, 0.17) * rng.randf_range(0.85, 1.15))
+	for k3 in mini(int(have.get("bark", 0)), 6):
+		stone_like("paint", Vector3(-0.3 + k3 * 0.11, 0.06, 1.15), Vector3(0.1, 0.07, 0.3), Basis(Vector3.UP, 0.3 * k3), Color(0.82, 0.76, 0.62))
+	for k4 in mini(int(have.get("firewood", 0)), 6):
+		logp(Vector3(0.5 + (k4 % 3) * 0.12, 0.06 + (k4 / 3) * 0.11, 1.1), Vector3(0.5 + (k4 % 3) * 0.12, 0.06 + (k4 / 3) * 0.11, 1.5), 0.06, 0.06, Color(0.52, 0.4, 0.26), "bark")
+	if int(have.get("fiber", 0)) > 0 or int(have.get("rope", 0)) > 0:
+		stone_like("paint", Vector3(-1.2, 0.07, 0.6), Vector3(0.2, 0.1, 0.2), Basis(), Color(0.7, 0.62, 0.4))
+	for k5 in mini(int(have.get("twig", 0)), 6):
+		logp(Vector3(-1.1 + k5 * 0.05, 0.04, -0.2), Vector3(-0.95 + k5 * 0.05, 0.05, 0.3), 0.015, 0.012, Color(0.38, 0.3, 0.2), "bark")
+	if _st.size() > 0:
+		emit(root, "stock")
+	return root
+
 # ---------- ИЗБА ИЗНУТРИ: отдельная локация (две комнаты), вход через экран загрузки ----------
 ## Местные координаты: центр избы, пол на y = 0. Задняя комната (спальня) z < IN_PZ, передняя (печь, стол) z > IN_PZ.
 const IN_X := 4.8

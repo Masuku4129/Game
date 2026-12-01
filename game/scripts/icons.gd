@@ -20,7 +20,7 @@ static func tex(id: String) -> Texture2D:
 const ACTION_KEYS := [
 	["урожай", "carrot"], ["Посеять", "seed_turnip"], ["Полить", "water"], ["Грядка", "b_garden_bed"], ["погибшее", "b_garden_bed"],
 	["Прорубь", "axe"], ["Расчистить", "axe"], ["Лёд тонк", "axe"], ["в проруби", "fishing_rod"],
-	["плот", "raft"], ["жерд", "bog_pole"], ["удочк", "fishing_rod"], ["Удить", "fishing_rod"], ["Подсечь", "fishing_rod"],
+	["Выбираться", "bog_pole"], ["плот", "raft"], ["жерд", "bog_pole"], ["удочк", "fishing_rod"], ["Удить", "fishing_rod"], ["Подсечь", "fishing_rod"],
 	["сеть", "fish_net"], ["рыб", "fish_raw"], ["ягод", "berry"], ["трав", "yarrow"], ["шишк", "cedar_nut"],
 	["лыка", "fiber"], ["мох", "moss"], ["мха", "moss"], ["глин", "clay"], ["бересту", "bark"], ["смол", "resin"],
 	["мухомор", "amanita"], ["гриб", "mushroom"], ["хворост", "twig"], ["камень", "pebble"], ["кремень", "flint"],

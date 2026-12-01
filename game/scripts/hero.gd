@@ -427,7 +427,9 @@ func _can_walk(p: Vector3) -> bool:
 		return false
 	# остановка перед обрывом: пешком (не на скользком склоне) в отвесный обрыв глубже EDGE_DROP не шагнуть
 	if not airborne and sliding < 0.35 and depth < 0.6 and _cliff_ahead(p):
-		return false
+		# уже стоим на отвесе — край позади, остановка «перед обрывом» тут лишь запирает героя
+		if main.ground_normal(position.x, position.z).y >= 0.3:
+			return false
 	# обрыв вниз: шагнуть можно — дальше герой падает
 	if y < position.y - 0.6 or airborne:
 		return _free_at(p)
@@ -440,7 +442,11 @@ func _can_walk(p: Vector3) -> bool:
 	# Проходимые скальные склоны не должны превращаться в невидимую стену.
 	# Почти отвесные участки остаются зоной отдельного лазания.
 	if n.y < 0.25:
-		return false
+		# Уже стоим на отвесе (сползли или забрались): выход есть всегда — вниз и на более пологое.
+		# Иначе любой шаг по отвесу — «стена», и герой застревает на обрыве навсегда.
+		var cn: Vector3 = main.ground_normal(position.x, position.z)
+		if cn.y >= 0.3 or not (y <= position.y + 0.02 or n.y > cn.y + 0.02):
+			return false
 	return _free_at(p)
 
 var _vault_t := -1.0          # перелезание через бревно: время 0..VAULT_TIME, -1 — нет
@@ -561,7 +567,7 @@ func action_label() -> String:
 	if swimb > 0.3:
 		return ""
 	if swamp_sink > 0.72:
-		return "Упереться жердью" if int(main.inv.get("bog_pole", 0)) > 0 else ("Нужна жердь!" if swamp_sink >= 1.12 else "")
+		return "Упереться жердью" if int(main.inv.get("bog_pole", 0)) > 0 else "Выбираться руками"
 	if state == "butcher":
 		return "Прервать"
 	if tools != null:
@@ -603,30 +609,31 @@ func do_action() -> void:
 		main.raft.do_action()
 		return
 	if swamp_sink > 0.72:
-		if int(main.inv.get("bog_pole", 0)) <= 0:
-			main._say("Трясина удерживает. Нужна изготовленная жердь.")
-			return
-		if main.stamina < 0.045:
-			main._say("Не хватает сил упереться жердью")
+		var pole := int(main.inv.get("bog_pole", 0)) > 0
+		if main.stamina < (0.045 if pole else 0.07):
+			main._say("Не хватает сил — отдышитесь" if not pole else "Не хватает сил упереться жердью")
 			return
 		# Inventory load is calculated at the moment this action is performed.
 		var carried_load: float = 0.0
 		if main.inventory != null:
 			carried_load = clampf(main.inventory.weight() / main.inventory.capacity(), 0.0, 1.0)
-		var pole_effort: float = 0.045 + carried_load * 0.025
-		var escape_gain := (0.24 + swamp_depth * 0.035) * (1.0 - carried_load * 0.38)
+		# жердь: быстро и дёшево по силам; руками — втрое слабее и дороже, зато выбраться можно всегда (не ловушка без выхода)
+		var pole_effort: float = (0.045 + carried_load * 0.025) * (1.0 if pole else 1.6)
+		var escape_gain := (0.24 + swamp_depth * 0.035) * (1.0 - carried_load * 0.38) * (1.0 if pole else 0.4)
 		main.stamina = maxf(0.0, float(main.stamina) - pole_effort)
 		swamp_escape_progress = minf(1.0, swamp_escape_progress + escape_gain)
-		swamp_sink = maxf(0.0, swamp_sink - (0.13 + swamp_escape_progress * 0.045) * (1.0 - carried_load * 0.25))
+		swamp_sink = maxf(0.0, swamp_sink - (0.13 + swamp_escape_progress * 0.045) * (1.0 - carried_load * 0.25) * (1.0 if pole else 0.45))
 		mud_sink = minf(mud_sink, 0.2)
 		vel = Vector3.ZERO
 		land_t = 0.2
 		land_k = 0.2
 		if swamp_sink <= 0.72:
 			swamp_escape_progress = 0.0
-			main._say("Вы выбрались из трясины, опираясь на жердь")
-		else:
+			main._say("Вы выбрались из трясины" + (", опираясь на жердь" if pole else ""))
+		elif pole:
 			main._say("Жердь держит вес. Нужно ещё несколько усилий")
+		else:
+			main._say("Без жерди тяжело: цепляйтесь ещё (жердь: 2 жерди и лыко)")
 		return
 	if tools != null and tools.action_label() != "" and main.bleed <= 0.02:
 		tools.do_action()
@@ -644,7 +651,12 @@ func do_action() -> void:
 		land_k = 0.6
 		return
 	if lbl.begins_with("Собрать"):
-		main.take_pick(main.find_pick(position))
+		var got: bool = main.take_pick(main.find_pick(position))
+		if not got:
+			# отказ всегда объясняем (раньше молча играл звук подбора, а вещь не появлялась в рюкзаке)
+			if main.msg_t <= 0.0 or main.msg == "":
+				main._say("Не вышло подобрать: нет места в коробе или предмет уже забрали")
+			return
 		if main.sfx != null:
 			main.sfx.play_at("pickup", position + Vector3(0, 0.4, 0), -2.0, randf_range(0.9, 1.15))
 		land_t = 0.55
@@ -791,7 +803,7 @@ func _process_main(delta: float) -> void:
 		var sp_base := (run_speed if running else speed) * (1.0 - carried_load * 0.16)
 		var wf := 1.0 / (1.0 + swamp_depth * 1.15)
 		if swamp_sink > 0.72 and int(main.inv.get("bog_pole", 0)) <= 0:
-			wf *= lerpf(0.22, 0.035, clampf((swamp_sink - 0.72) / 0.58, 0.0, 1.0))
+			wf *= lerpf(0.22, 0.09, clampf((swamp_sink - 0.72) / 0.58, 0.0, 1.0))   # ползком, но выбраться можно
 			running = false
 		if depth > 1.25:
 			wf = 0.45
@@ -807,11 +819,6 @@ func _process_main(delta: float) -> void:
 				main._say("Дальше непролазный бурелом и топь. Вернитесь.")
 		target = d * sp_base * mag * f * wf * _sink_slow() * main.move_factor() * (tools.speed_factor() if tools != null else 1.0) * (0.5 if crouch else 1.0)
 	else:
-		running = false
-	# Без жерди глубокая трясина полностью лишает возможности выбраться движением.
-	if swamp_sink >= 1.12 and int(main.inv.get("bog_pole", 0)) <= 0:
-		target = Vector3.ZERO
-		vel = Vector3.ZERO
 		running = false
 	# крутой склон: человека тянет вниз, он теряет управление и катится
 	# Скользкая крутая поверхность: интенсивность зависит от уклона, а не обнуляется каждый кадр.

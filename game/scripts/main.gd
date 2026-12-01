@@ -2680,7 +2680,7 @@ func _tools_records(mm: MultiMesh, xs: Array, kind: String, v: Array) -> void:
 				res_spots[mk] = []
 			res_spots[mk].append([t.origin, kind])
 	# --- /core ---
-	if kind in ["bush", "willow", "alder", "rose", "ernik", "cherry", "fireweed", "raspberry", "currant", "bilberry", "lingon", "cranberry", "cloudberry", "daisy", "bells", "angelica", "horsetail", "cones"]:
+	if kind in ["bush", "willow", "alder", "reeds", "sedge", "cotton", "juniper", "stlanik", "rowan", "rose", "ernik", "cherry", "fireweed", "raspberry", "currant", "bilberry", "lingon", "cranberry", "cloudberry", "daisy", "bells", "angelica", "horsetail", "cones"]:
 		for t: Transform3D in xs:
 			var k := Vector2i(floori(t.origin.x / 8.0), floori(t.origin.z / 8.0))
 			if not res_spots.has(k):

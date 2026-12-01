@@ -20,7 +20,10 @@ const BARK := {"birch": Color(0.86, 0.84, 0.78), "aspen": Color(0.6, 0.62, 0.55)
 	"spruce": Color(0.36, 0.27, 0.2), "fir": Color(0.36, 0.27, 0.2), "pine": Color(0.52, 0.36, 0.24), "cedar": Color(0.36, 0.27, 0.2)}
 const WOOD := Color(0.9, 0.76, 0.52)
 # что даёт куст ножом и руками
-const FIBRE_KINDS := ["willow", "alder", "bush", "rose", "ernik", "cherry", "fireweed"]
+const FIBRE_KINDS := ["willow", "alder", "reeds", "sedge", "cotton", "juniper", "stlanik", "rowan", "bush", "rose", "ernik", "cherry", "fireweed"]
+## Волокнистые растения: лыко дают руками и ножом (ива, ольха — ещё и жерди); осока, тростник, пушица — волокно листьев без прутьев.
+const FIBRE_HANDS := ["willow", "alder", "reeds", "sedge", "cotton"]
+const FIBRE_LEAF := ["reeds", "sedge", "cotton"]
 const BERRY_KINDS := ["raspberry", "currant", "bilberry", "lingon", "cranberry", "cloudberry"]
 const HERB_KINDS := ["daisy", "bells", "angelica", "horsetail"]   # тысячелистник и лекарственные травы
 const RESIN_KINDS := ["spruce", "fir", "pine", "cedar", "larch"]   # хвойные: живица
@@ -800,7 +803,7 @@ func knife_target(p: Vector3) -> Dictionary:
 		return {"label": "Собрать шишки", "pos": cs[0], "type": "cones", "key": _key(cs[0])}
 	var fs := _res_near(p, 1.5, FIBRE_KINDS)
 	if not fs.is_empty() and _spot_left(_key(fs[0]), 3) > 0:
-		var lbl := "Нарезать лыко" if fs[1] in ["willow", "alder", "fireweed"] else "Нарезать прутья"
+		var lbl := "Нарезать лыко" if fs[1] in ["willow", "alder", "fireweed", "reeds", "sedge", "cotton", "juniper", "stlanik", "rowan"] else "Нарезать прутья"
 		return {"label": lbl, "pos": fs[0], "type": "fibre", "kind": fs[1], "key": _key(fs[0])}
 	return {}
 
@@ -818,7 +821,7 @@ func hand_target(p: Vector3) -> Dictionary:
 	var cs := _res_near(p, 1.5, ["cones"])
 	if not cs.is_empty() and _spot_left(_key(cs[0]), 3) > 0:
 		return {"label": "Собрать шишки", "pos": cs[0], "type": "cones", "key": _key(cs[0])}
-	var fs := _res_near(p, 1.4, ["willow", "alder"])
+	var fs := _res_near(p, 1.4, FIBRE_HANDS)
 	if not fs.is_empty() and _spot_left(_key(fs[0]), 3) > 0:
 		return {"label": "Надрать лыка", "pos": fs[0], "type": "fibre", "kind": fs[1], "key": _key(fs[0])}
 	# --- core: мох руками, рыба руками на мелководье, глина на речном берегу ---
@@ -903,6 +906,8 @@ func harvest(r: Dictionary, knife: bool) -> void:
 				_give("fiber", 2 if knife else 1)
 				if knife and rng.randf() < 0.5:
 					_give("branch", 1)
+			elif kind in FIBRE_LEAF:
+				_give("fiber", 2 if knife else 1)
 			elif kind == "fireweed":
 				_give("fiber", 1)
 				_give("ivan", 1)

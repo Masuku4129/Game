@@ -335,6 +335,7 @@ func _site_node(s: Dictionary) -> Node3D:
 	var stk: Node3D = geo.site_stock(s["have"])
 	stk.scale = Vector3(0.5, 1.0, 0.5)
 	n.add_child(stk)
+	n.add_child(geo.site_stock_small(s["have"]))
 	return n
 
 ## Модель постройки (для постановки, призрака и значка).
