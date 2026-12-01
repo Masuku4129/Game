@@ -18,6 +18,8 @@ var seen := {}          # id подсказки → показана и ещё �
 var _gap := 0.0
 var chips: Array = []   # [[текст, цвет]]
 var sheltered := false
+var under_tree := 0.0   # 0..1: укрытие кроной хвойного дерева от дождя (main.conifer_cover)
+var _tree_t := 0.0
 var fire := 0.0
 var load_k := 0.0
 var _last_kind := ""
@@ -45,6 +47,7 @@ func _exposure() -> float:
 		k = 0.0
 	else:
 		k -= clampf(main.forest_density(main.hero.position.x, main.hero.position.z), 0.0, 1.0) * 0.35
+		k *= 1.0 - under_tree * 0.95
 	return k
 
 func tick(dt: float) -> void:
@@ -61,6 +64,13 @@ func tick(dt: float) -> void:
 	load_k = load_frac()
 	# --- промокание и высыхание ---
 	var s: float = hero.soaked
+	_tree_t -= dt
+	if _tree_t <= 0.0:
+		_tree_t = 0.3
+		under_tree = main.conifer_cover(hero.position) if float(w.precip) > 0.05 else 0.0
+		if under_tree > 0.5 and float(w.precip) > 0.2 and not sheltered:
+			hint("under_tree", "Под густой елью дождь почти не достаёт")
+		_rearm("under_tree", under_tree < 0.2)
 	var exp_k := _exposure()
 	var temp: float = w.temp
 	var rain: float = float(w.precip)
@@ -189,6 +199,8 @@ func _chips() -> void:
 		c.append(["Мёрзнете", Color(0.35, 0.55, 0.85), "cold", clampf(1.0 - m.warmth / 0.25, 0.0, 1.0)])
 	elif fire > 0.1:
 		c.append(["Тепло у огня" if not sheltered else "В тепле", Color(0.8, 0.45, 0.22), "warm", -1.0])
+	elif under_tree > 0.5 and not sheltered:
+		c.append(["Под елью", Color(0.5, 0.58, 0.38), "shelter", -1.0])
 	elif sheltered:
 		c.append(["В укрытии", Color(0.5, 0.58, 0.38), "shelter", -1.0])
 	if m.thirst < 0.25:

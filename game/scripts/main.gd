@@ -2105,6 +2105,35 @@ func nearest_tree(p: Vector3, r: float) -> Vector3:
 					best = Vector3(t.origin.x, t.origin.y, t.origin.z)
 	return best
 
+## Укрытие от дождя под кроной хвойного дерева, 0..1: ель, пихта и кедр с густыми лапами укрывают почти полностью, сосна — слабо.
+const CROWN_COVER := {"spruce": [2.0, 0.9], "fir": [2.0, 0.9], "cedar": [2.2, 0.85], "pine": [1.3, 0.35], "larch": [1.2, 0.25]}
+func conifer_cover(p: Vector3) -> float:
+	var c := Vector2i(floori(p.x / 16.0), floori(p.z / 16.0))
+	var best := 0.0
+	for dz in range(-1, 2):
+		for dx in range(-1, 2):
+			var k := Vector2i(c.x + dx, c.y + dz)
+			if not tree_grid.has(k):
+				continue
+			for rec in tree_grid[k]:
+				if rec.size() < 4:
+					continue
+				var info: Variant = CROWN_COVER.get(String(rec[3]).rstrip("0123456789"))
+				if info == null:
+					continue
+				var t: Transform3D = rec[2]
+				if t.origin.y > p.y + 3.0 or t.origin.y < p.y - 3.0:
+					continue
+				var sc: float = t.basis.get_scale().y
+				var d := Vector2(t.origin.x - p.x, t.origin.z - p.z).length()
+				if sc < 0.6:
+					continue   # молодняк и подрост не укрывают
+				var rad: float = float(info[0]) * minf(sc, 1.6)
+				if d < rad:
+					# у самого края кроны укрытие слабее, у ствола — полное
+					best = maxf(best, float(info[1]) * clampf((rad - d) / (rad * 0.5), 0.0, 1.0))
+	return best
+
 ## Высота ближайшей GLB-модели дерева; белки не принимают валуны и кусты за стволы.
 func tree_height_at(p: Vector3) -> float:
 	var c := Vector2i(floori(p.x / 16.0), floori(p.z / 16.0))

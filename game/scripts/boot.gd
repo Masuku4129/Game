@@ -15,17 +15,29 @@ var _confirm := false
 var _new_btn: Button
 var _creative_seen := false
 var _loading := false
+var _bg: TextureRect
+
+## Арт «по обложке», но обрезка почти вся снизу: надпись «Тайга» вверху всегда целая.
+func _fit_bg() -> void:
+	var vs := get_viewport_rect().size
+	var tex: Vector2 = _bg.texture.get_size()
+	var sc := maxf(vs.x / tex.x, vs.y / tex.y)
+	var sz := tex * sc
+	_bg.size = sz
+	_bg.position = Vector2((vs.x - sz.x) * 0.5, -(sz.y - vs.y) * 0.1)
 
 func _ready() -> void:
 	process_mode = Node.PROCESS_MODE_ALWAYS
 	anchor_right = 1.0
 	anchor_bottom = 1.0
-	var bg := ColorRect.new()
-	bg.color = Color(0.07, 0.09, 0.07)
-	bg.anchor_right = 1.0
-	bg.anchor_bottom = 1.0
-	bg.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	add_child(bg)
+	_bg = TextureRect.new()
+	_bg.texture = load("res://assets/menu_bg.jpg")
+	_bg.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	_bg.stretch_mode = TextureRect.STRETCH_SCALE
+	_bg.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(_bg)
+	get_viewport().size_changed.connect(_fit_bg)
+	_fit_bg()
 	settings = preload("res://scripts/settings.gd").new()
 	add_child(settings)
 	settings.gear.visible = false
@@ -52,46 +64,52 @@ func _slot_path() -> String:
 func _build() -> void:
 	if _sheet != null:
 		_sheet.queue_free()
-	var sh := SHEET.new()
-	_sheet = sh
-	sh.title = "Тайга"
-	sh.info = "творческий режим" if settings.creative_mode else "землепроходец"
-	sh.anchor_left = 0.5
-	sh.anchor_right = 0.5
-	sh.anchor_top = 0.5
-	sh.anchor_bottom = 0.5
-	sh.offset_left = -360.0
-	sh.offset_right = 360.0
-	sh.offset_top = -400.0
-	sh.offset_bottom = 400.0
-	add_child(sh)
-	var y := 120.0
+	# Кнопки под надписью «Тайга» на арте (она справа вверху): колонка в правой нижней части кадра.
+	var box := VBoxContainer.new()
+	_sheet = box
+	box.anchor_left = 0.58
+	box.anchor_right = 0.915
+	box.anchor_top = 0.43
+	box.anchor_bottom = 0.95
+	box.add_theme_constant_override("separation", 14)
+	add_child(box)
 	if FileAccess.file_exists(_slot_path()):
-		var c := _btn(sh, "Продолжить", y)
-		c.pressed.connect(func() -> void: _go(false))
-		y += 130.0
+		_btn(box, "Продолжить").pressed.connect(func() -> void: _go(false))
 		var l := Label.new()
-		l.text = _save_info()
-		l.position = Vector2(60, y - 30)
+		l.text = _save_info() + (" · творческий режим" if settings.creative_mode else "")
+		l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		l.add_theme_font_size_override("font_size", 22)
-		l.add_theme_color_override("font_color", UI.TEXT_MUTED)
-		sh.add_child(l)
-		y += 30.0
-	_new_btn = _btn(sh, "Новая игра", y)
+		l.add_theme_color_override("font_color", Color(1, 1, 1, 0.92))
+		l.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.85))
+		l.add_theme_constant_override("outline_size", 6)
+		box.add_child(l)
+	_new_btn = _btn(box, "Новая игра")
 	_new_btn.pressed.connect(_new)
-	y += 130.0
-	_btn(sh, "Справка", y).pressed.connect(guide.open)
-	y += 130.0
-	_btn(sh, "Настройки", y).pressed.connect(settings.open)
+	_btn(box, "Справка").pressed.connect(guide.open)
+	_btn(box, "Настройки").pressed.connect(settings.open)
 
-func _btn(sh: Control, t: String, y: float) -> Button:
+## Полупрозрачная кнопка поверх арта: тёмная подложка и тонкая светлая рамка.
+func _btn(parent: Control, t: String) -> Button:
 	var b := Button.new()
 	b.text = t
-	b.position = Vector2(60, y)
-	b.size = Vector2(600, 110)
+	b.custom_minimum_size = Vector2(0, 100)
+	b.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	b.focus_mode = Control.FOCUS_NONE
-	INV.style_button(b, 40)
-	sh.add_child(b)
+	b.add_theme_font_size_override("font_size", 40)
+	b.add_theme_color_override("font_color", Color(1, 1, 1, 0.95))
+	b.add_theme_color_override("font_hover_color", Color(1, 1, 1, 1))
+	b.add_theme_color_override("font_pressed_color", Color(1, 0.95, 0.8, 1))
+	b.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.8))
+	b.add_theme_constant_override("outline_size", 6)
+	for st: String in ["normal", "hover", "pressed", "focus"]:
+		var sb := StyleBoxFlat.new()
+		var a := 0.38 if st == "normal" else (0.5 if st == "hover" else 0.62)
+		sb.bg_color = Color(0.05, 0.07, 0.05, a)
+		sb.set_border_width_all(2)
+		sb.border_color = Color(1, 1, 1, 0.45)
+		sb.set_corner_radius_all(16)
+		b.add_theme_stylebox_override(st, sb)
+	parent.add_child(b)
 	return b
 
 func _save_info() -> String:

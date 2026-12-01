@@ -273,11 +273,11 @@ func _process(delta: float) -> void:
 	# вспышка: два быстрых всплеска и затухание
 	if flash_t < 1.0:
 		flash_t += delta
-		var f := maxf(exp(-flash_t * 9.0), 0.8 * exp(-maxf(flash_t - 0.13, 0.0) * 8.0) * (1.0 if flash_t > 0.13 else 0.0)) * flash_peak
+		var f := maxf(exp(-flash_t * 6.0), 0.8 * exp(-maxf(flash_t - 0.13, 0.0) * 5.0) * (1.0 if flash_t > 0.13 else 0.0)) * flash_peak
 		light.visible = f > 0.02
-		light.light_energy = f * 2.2
+		light.light_energy = f * 6.0
 		rect.visible = f > 0.02
-		rect.color.a = f * 0.5
+		rect.color.a = minf(f * 0.85, 0.8)
 		if flash_t >= 1.0:
 			light.visible = false
 			rect.visible = false
@@ -293,7 +293,9 @@ func _process(delta: float) -> void:
 			th_t[i] -= delta
 			if th_t[i] <= 0.0:
 				th_on[i] = 0
-				main.sfx.play_at("thunder_near" if th_near[i] == 1 else "thunder_far", th_pos[i], th_db[i], rng.randf_range(0.92, 1.08))
+				# гром не привязан к точке: 3D-затухание делало его еле слышным (особенно при малой громкости) — играем «вокруг»
+				var tn: String = "thunder_near" if th_near[i] == 1 else "thunder_far"
+				main.sfx._play(main.sfx.get_s(tn), th_db[i] + 4.0, rng.randf_range(0.92, 1.08), &"SFX", 4)
 	if k < 0.1:
 		_calm += delta
 		if _calm > 60.0:
