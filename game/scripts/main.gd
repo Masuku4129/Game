@@ -16,6 +16,8 @@ var _map_reveal_t := 0.0
 const FOREST_DENSITY_MULTIPLIER := 1.7
 const FOREST_DENSITY_V3 := 2.5   # gen_ver 3: ориентир плана — 2,5× прежней плотности
 var eco   # ecology.gd (gen_ver >= 3)
+const WorldFn := preload("res://scripts/world_fn.gd")
+var wf   # world_fn.gd: функции крупного мира 10×10 км (gen_ver >= 4), иначе null
 const FOREST_DENSITY_SPECIES := ["spruce", "pine", "birch", "larch", "aspen", "bare", "spruce_dead", "bush", "fern", "reeds", "moss", "flower", "twig", "berry", "bilberry", "mushroom", "fir", "cedar", "willow", "alder", "cherry", "rose", "horsetail", "hummock", "sedge", "juniper", "stlanik", "rowan", "anthill", "mossrock", "stump_rot", "stump_mush", "fungus_snag", "birch_dead", "mosslog", "ledum", "cloudberry", "cranberry", "cotton", "lingon", "ernik", "raspberry", "currant", "bells", "daisy", "angelica", "brushpile", "chanterelle", "cones"]
 
 var n_hill := FastNoiseLite.new()
@@ -563,8 +565,14 @@ func _reveal_map_area() -> void:
 		return
 	fog_map().reveal(hero.position)
 
+## Половина размера мира, м: 256 для gen_ver <= 3 (мир 512 м), 5000 для gen_ver >= 4 (10×10 км).
+func world_half() -> float:
+	return WorldFn.HALF if wf != null else SIZE * 0.5
+
 ## Мягкая граница мира: 0 в глубине, 1 у самого края (последние ~30 м — непролазный бурелом и туман).
 func edge_k(x: float, z: float) -> float:
+	if wf != null:
+		return wf.edge_k(x, z)
 	var e := maxf(absf(x), absf(z))
 	return smoothstep(SIZE * 0.5 - 48.0, SIZE * 0.5 - 12.0, e)
 
@@ -581,6 +589,10 @@ func _setup_noise() -> void:
 	n_open.seed = map_seed + 313; n_open.frequency = 0.0055; n_open.fractal_octaves = 2
 	n_wet.seed = map_seed + 777; n_wet.frequency = 0.007; n_wet.fractal_octaves = 3
 	n_glade.seed = map_seed + 555; n_glade.frequency = 0.011; n_glade.fractal_octaves = 2
+	wf = null
+	if gen_ver >= 4:
+		wf = WorldFn.new()
+		wf.setup(map_seed)
 
 ## Уровень воды в точке: у бобровых плотин выше (пруд) или ниже (после плотины).
 func water_level(x: float, z: float) -> float:
@@ -611,6 +623,12 @@ func river_dist(x: float, z: float) -> float:
 
 ## 1 в центре озера, плавно к 0 у берега.
 func lake_k(x: float, z: float) -> float:
+	var k := _old_lake_k(x, z)
+	if wf != null and wf.far_k(x, z) > 0.0:
+		k = maxf(k, wf_water(x, z).x)
+	return k
+
+func _old_lake_k(x: float, z: float) -> float:
 	var k := 0.0
 	for l in LAKES:
 		var d := Vector2(x - float(l[0]), z - float(l[1])).length()
@@ -618,9 +636,18 @@ func lake_k(x: float, z: float) -> float:
 		k = maxf(k, 1.0 - smoothstep(r * 0.55, r, d))
 	return k
 
+## gen_ver >= 4: Vector2(глубина чаши, маска близости воды) от больших озёр, прудов, болотных озерец и ручьёв.
+func wf_water(x: float, z: float) -> Vector2:
+	var a: Vector2 = wf.lakes(x, z)
+	var c: Vector2 = wf.creeks_k(x, z, RP.zc(x, map_seed))
+	return Vector2(maxf(a.x, c.x), maxf(a.y, c.y))
+
 ## Болотистость низины (0..1): плоская мочажинная равнина с озерками.
 func wet_k(x: float, z: float, h: float) -> float:
-	return clampf((WATER_Y + 4.0 - h) / 3.0, 0.0, 1.0) * smoothstep(-0.08, 0.3, n_wet.get_noise_2d(x, z))
+	var nw := n_wet.get_noise_2d(x, z)
+	if wf != null:
+		nw += wf.region_wet(x, z) * 0.32
+	return clampf((WATER_Y + 4.0 - h) / 3.0, 0.0, 1.0) * smoothstep(-0.08, 0.3, nw)
 
 ## Особые участки леса (ячейки ~90 м): 0 обычный, 1 гарь, 2 болото, 4 бурелом.
 ## Каменный биом удалён: отдельные скалы и валуны размещаются по уклону и геологии локально.
@@ -696,13 +723,20 @@ func height(x: float, z: float) -> float:
 	var h := n_hill.get_noise_2d(x, z) * (3.0 + rocky * 2.0) + n_detail.get_noise_2d(x, z) * 0.35 + 2.5
 	h += cliff_k(x, z) * cliff_h(x, z)
 	h = maxf(h, WATER_Y + 0.6 + n_detail.get_noise_2d(x * 0.5, z * 0.5) * 0.3)
+	var lk_new := 0.0
+	var rdist := -1.0
+	if wf != null and (wf.far_k(x, z) > 0.0 or wf.wall_k(x, z) > 0.0):
+		var ww := wf_water(x, z)
+		rdist = river_dist(x, z)
+		lk_new = ww.x
+		h += wf.relief(x, z, maxf(ww.y, 1.0 - smoothstep(40.0, 220.0, rdist)))
 	# болотистая низина: ровная мочажина чуть выше воды, в ней озерки-окна
 	var wk := wet_k(x, z, h)
 	if wk > 0.0:
 		h = lerpf(h, WATER_Y + 0.5 + n_detail.get_noise_2d(x * 0.8, z * 0.8) * 0.12, wk * 0.85)
 		h = lerpf(h, WATER_Y - 0.9, smoothstep(-0.18, 0.08, n_detail.get_noise_2d(x * 0.25 + 90.0, z * 0.25)) * wk)
-	h = lerpf(h, WATER_Y - 2.2, lake_k(x, z))
-	var r := 1.0 - smoothstep(7.0, 26.0, river_dist(x, z))
+	h = lerpf(h, WATER_Y - 2.2, maxf(_old_lake_k(x, z), lk_new))
+	var r := 1.0 - smoothstep(7.0, 26.0, rdist if rdist >= 0.0 else river_dist(x, z))
 	return lerpf(h, WATER_Y - 2.5, r)
 
 func normal_at(x: float, z: float) -> Vector3:
@@ -719,6 +753,10 @@ func forest_density(x: float, z: float) -> float:
 	# густая тайга ↔ редколесье: широкое пятно открытости; поляны — округлые просветы
 	d += n_open.get_noise_2d(x, z) * 0.55
 	d *= 1.0 - smoothstep(0.5, 0.62, n_glade.get_noise_2d(x, z)) * 0.92
+	if wf != null and wf.far_k(x, z) > 0.0:
+		var ww := wf_water(x, z)
+		var wm := maxf(ww.y, 1.0 - smoothstep(40.0, 220.0, river_dist(x, z)))
+		d += wf.forest_adjust(x, z, wf.relief(x, z, wm))
 	if locations != null:
 		d *= 1.0 - locations.clear_k(x, z) * 0.97
 	return clampf(d, 0.0, 1.0)
@@ -2935,6 +2973,14 @@ func _core_setup(_ui: CanvasLayer) -> void:
 		DirAccess.remove_absolute(ProjectSettings.globalize_path("user://pending_new_game.flag"))
 		get_tree().paused = false
 		saver.enabled = true
+		return
+	if FileAccess.file_exists("user://pending_continue.flag"):
+		# продолжение из стартовой сцены (boot.gd): сразу загружаем сохранение
+		DirAccess.remove_absolute(ProjectSettings.globalize_path("user://pending_continue.flag"))
+		get_tree().paused = false
+		saver.load_game()
+		saver.enabled = true
+		_say("Игра загружена")
 		return
 	var menu: Control = preload("res://scripts/start_menu.gd").new()
 	menu.main = self

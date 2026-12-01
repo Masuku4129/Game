@@ -282,7 +282,7 @@ func _water_source_near() -> bool:
 	if main.near_water(hp):
 		return true
 	for o: Dictionary in main.camp.list:
-		if String(o["type"]) == "well" and not o.has("bprog") and Vector2(o["pos"].x - hp.x, o["pos"].z - hp.z).length() < 5.0:
+		if String(o["type"]) == "well" and not o.has("bprog") and String(o.get("stage", "")) != "site" and Vector2(o["pos"].x - hp.x, o["pos"].z - hp.z).length() < 5.0:
 			return true
 	return false
 

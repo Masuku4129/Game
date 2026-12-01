@@ -230,10 +230,10 @@ func _build_sheet() -> void:
 	var cl := _btn("Закрыть", Rect2(480, 650, 420, 84), 28)
 	cl.pressed.connect(close)
 	_thermal_lbl = _label(thermal_text(), Vector2(40, 616), 21)
-	creative_btn = _btn(_creative_text(), Rect2(40, 746, 860, 68), 24)
+	creative_btn = _btn(_creative_text(), Rect2(40, 750, 860, 68), 24)
 	creative_btn.pressed.connect(_toggle_creative_mode)
-	sheet.offset_top = -385.0
-	sheet.offset_bottom = 385.0
+	sheet.offset_top = -420.0
+	sheet.offset_bottom = 420.0
 
 func _slider(p: Vector2, gr: StyleBox, ga: StyleBox) -> HSlider:
 	var h := HSlider.new()
@@ -313,7 +313,7 @@ func _set_amb_vol(v: float) -> void:
 	apply()
 
 func _creative_text() -> String:
-	return "Творческий режим: %s · бесплатно, мгновенная стройка, максимум характеристик" % ("включён" if creative_mode else "выключен")
+	return "Творческий режим: %s" % ("включён" if creative_mode else "выключен")
 
 func _toggle_creative_mode() -> void:
 	creative_mode = not creative_mode

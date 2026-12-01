@@ -66,7 +66,7 @@ func populate() -> void:
 ## Заселить все чанки карты при загрузке (под экраном загрузки), ближние к герою первыми.
 ## Заселение чанка стоит десятки миллисекунд, на ходу оно давало бы микрофризы.
 func populate_all(label: Label = null) -> void:
-	var half: float = float(main.SIZE) * 0.5
+	var half: float = main.world_half()
 	var hp: Vector3 = main.hero.position
 	var todo: Array = []
 	var n := int(half * 2.0 / 64.0)
@@ -299,7 +299,7 @@ func _restore_pending_chunk_animals(chunk_key: String) -> void:
 			rest.make_young(mom, float(saved.get("born", 0.0)))
 
 func _spot(cond: Callable, start: Vector3, min_d: float) -> Vector3:
-	var half: float = main.SIZE * 0.5 - 20.0
+	var half: float = main.world_half() - 20.0
 	for t in 400:
 		var x := rng.randf_range(-half, half)
 		var z := rng.randf_range(-half, half)
@@ -607,7 +607,7 @@ func _stream_chunks(hp: Vector3, delta: float) -> void:
 	if _stream_acc > 0.0:
 		return
 	_stream_acc = 0.1
-	var half: float = float(main.SIZE) * 0.5
+	var half: float = main.world_half()
 	var cx0 := floori((hp.x - STREAM_R) / 64.0)
 	var cx1 := floori((hp.x + STREAM_R) / 64.0)
 	var cz0 := floori((hp.z - STREAM_R) / 64.0)
@@ -926,7 +926,7 @@ class Bird extends Node3D:
 		ang += rng.randf_range(-0.6, 0.6)
 		var dist := rng.randf_range(18.0, 40.0)
 		var tp := position + Vector3(sin(ang), 0, cos(ang)) * dist
-		var half: float = main.SIZE * 0.5 - 15.0
+		var half: float = main.world_half() - 15.0
 		tp.x = clampf(tp.x, -half, half)
 		tp.z = clampf(tp.z, -half, half)
 		on_tree = false
@@ -1009,7 +1009,7 @@ func _spot_ring(cond: Callable, start: Vector3, r0: float, r1: float) -> Vector3
 		var r := rng.randf_range(r0, r1)
 		var x := start.x + cos(ang) * r
 		var z := start.z + sin(ang) * r
-		var half: float = main.SIZE * 0.5 - 20.0
+		var half: float = main.world_half() - 20.0
 		if absf(x) > half or absf(z) > half:
 			continue
 		if main.height(x, z) < main.WATER_Y + 0.2 or main.normal_at(x, z).y < 0.75 or main.blocked(x, z, 0.8):

@@ -102,7 +102,7 @@ func windfall() -> bool:
 		var a := yaw + (0.0 if attempt == 0 else rng.randf_range(-0.9, 0.9))
 		var fwd := Vector3(sin(a), 0.0, cos(a))
 		var p := hp + fwd * rng.randf_range(20.0, 30.0)
-		var lim: float = float(main.SIZE) * 0.5 - 8.0
+		var lim: float = main.world_half() - 8.0
 		if absf(p.x) > lim or absf(p.z) > lim:
 			continue
 		p.y = main.ground_at(p.x, p.z)

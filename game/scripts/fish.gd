@@ -56,7 +56,7 @@ func setup() -> void:
 	# AABB на всю реку: экземпляры двигаются каждый кадр, пересчёт не нужен
 	mmi.custom_aabb = AABB(Vector3(-260, -12, -120), Vector3(520, 16, 280))
 	add_child(mmi)
-	var half: float = main.SIZE * 0.5 - 25.0
+	var half: float = main.world_half() - 25.0
 	for si in SCHOOLS:
 		var offs: Array = []
 		for i in PER:
@@ -202,7 +202,7 @@ func _process(delta: float) -> void:
 		return
 	var delta_s := _sch_acc
 	_sch_acc = 0.0
-	var half: float = main.SIZE * 0.5 - 25.0
+	var half: float = main.world_half() - 25.0
 	var zero := Transform3D(Basis().scaled(Vector3.ONE * 0.0001), Vector3(0, -500, 0))
 	for si in schools.size():
 		var s: Dictionary = schools[si]

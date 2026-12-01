@@ -419,7 +419,7 @@ func _slide_step(p: Vector3, step: Vector3) -> Vector3:
 	return ts if _can_walk(p + ts) else Vector3.INF
 
 func _can_walk(p: Vector3) -> bool:
-	var half: float = main.SIZE * 0.5 - 8.0
+	var half: float = main.world_half() - 8.0
 	if absf(p.x) > half or absf(p.z) > half:
 		return false
 	var y: float = main.ground_at(p.x, p.z)

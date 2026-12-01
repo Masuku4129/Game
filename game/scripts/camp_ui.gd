@@ -865,7 +865,12 @@ func open_site(s: Dictionary) -> void:
 		var need: Dictionary = camp.need_of(s)
 		var have: Dictionary = s["have"]
 		for id: String in need:
-			rows.append(["%s: на стройке %d из %d   (в коробе %d)" % [IT.name_of(id), int(have.get(id, 0)), int(need[id]), camp.count(id)]])
+			var want: int = int(need[id]) - int(have.get(id, 0))
+			var line := "%s: на стройке %d из %d   (в коробе %d)" % [IT.name_of(id), int(have.get(id, 0)), int(need[id]), camp.count(id)]
+			if id == "log":
+				rows.append([line])   # брёвна — по-прежнему на плече, связкой или «Внести всё»
+			else:
+				rows.append([line, want > 0 and camp.count(id) > 0, func(): camp.deposit_res(s, id)])
 		rows.append(["Внести всё, что есть", true, func(): camp.deposit(s)])
 		var ready: bool = camp.site_ready(s)
 		rows.append(["Строить" if ready else "Строить — не хватает припасов", ready, func():
@@ -876,7 +881,7 @@ func open_site(s: Dictionary) -> void:
 		for id2: String in need:
 			tot += int(need[id2])
 			got += mini(int(have.get(id2, 0)), int(need[id2]))
-		return {"title": "Стройка избы", "info": "припасы %d%%" % int(100.0 * got / maxf(tot, 1.0)), "rows": rows})
+		return {"title": "Стройка избы" if String(s["type"]) == "cabin" else "Стройка: " + String(camp.DEFS[String(s["type"])]["name"]).to_lower(), "info": "припасы %d%%" % int(100.0 * got / maxf(tot, 1.0)), "rows": rows})
 
 ## Обстановка: новая мебель (полоса карточек) и уже стоящая.
 func open_furn(s: Dictionary) -> void:

@@ -174,7 +174,7 @@ func _validate() -> Array:
 	if Vector2(gpos.x - main.hero.position.x, gpos.z - main.hero.position.z).length() > 30.0:
 		return [false, "Слишком далеко"]
 	var d: Dictionary = camp.DEFS[kind]
-	if kind != "cabin" and not camp.can_pay(d["cost"]):
+	if kind != "cabin" and not (kind in camp.SITE_TYPES and not bool(main.get("creative_mode"))) and not camp.can_pay(d["cost"]):
 		return [false, "Не хватает припасов"]
 	if kind == "tree_shelter" and not bool(get_meta("tree", false)):
 		return [false, "Нужно дерево рядом"]
@@ -257,17 +257,20 @@ func confirm() -> bool:
 		main._say(reason)
 		return false
 	var d: Dictionary = camp.DEFS[kind]
-	if kind != "cabin":
+	var as_site: bool = kind in camp.SITE_TYPES and not bool(main.get("creative_mode"))
+	if kind != "cabin" and not as_site:
 		camp.pay(d["cost"])
-	var placed: Dictionary = camp.place(kind, gpos, gyaw)
+	var placed: Dictionary = camp.place(kind, gpos, gyaw, {"stage": "site", "have": {}} if as_site else {})
 	# В творческом режиме изба должна появляться готовой, а не оставаться площадкой.
 	if kind == "cabin" and bool(main.get("creative_mode")):
 		camp.start_building(placed)
-	main._say(("Построено: " if kind != "cabin" or bool(main.get("creative_mode")) else "Заложена стройка: ") + String(d["name"]).to_lower())
+	main._say(("Построено: " if (kind != "cabin" and not as_site) or bool(main.get("creative_mode")) else "Заложена стройка: ") + String(d["name"]).to_lower())
 	var k := kind
 	select("")
 	if k == "cabin" and not bool(main.get("creative_mode")):
 		main._say("Вносите брёвна, мох, глину, доски и камни на стройку")
+	elif as_site:
+		main._say("Подойдите к площадке и откройте «Стройка»: туда кладут материалы из рюкзака")
 	return true
 
 # ---------- касания ----------

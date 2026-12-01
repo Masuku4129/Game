@@ -39,6 +39,8 @@ const DEFS := {
 	}
 ## Чертежи: у здания несколько наборов припасов (какой ресурс есть — из того и строим).
 const VARIANTS := {}
+## Постройки, которые закладывают площадкой: материалы вносят в меню стройки, затем «Строить». Изба — отдельно (её этапы свои).
+const SITE_TYPES := ["leanto", "tree_shelter", "cache", "smokehouse", "clay_oven", "cellar", "well"]
 
 const ORDER := ["campfire", "leanto", "tree_shelter", "snow_shelter", "cache", "chop_block", "cabin", "drying_rack", "smokehouse", "clay_oven", "cellar", "fence", "well", "garden_bed", "snare", "deadfall"]
 ## Типы с огнём: те же поля fuel/lit/cook, что у костра.
@@ -273,8 +275,10 @@ func place(type: String, pos: Vector3, yaw: float, extra: Dictionary = {}) -> Di
 		s["furn"] = []
 		s["stove_fuel"] = 0.0
 		s["stove_lit"] = false
-	if d.has("work") and type != "cabin" and not bool(main.get("creative_mode")):
+	if d.has("work") and type != "cabin" and String(s.get("stage", "")) != "site" and not bool(main.get("creative_mode")):
 		s["bprog"] = 0.0   # достраивается: 0..1, ключ пропадает, когда готово
+	if String(s.get("stage", "")) == "site" and type != "cabin" and not s.has("have"):
+		s["have"] = {}
 	if type in ["snare", "deadfall"]:
 		traps.init_state(s)
 	list.append(s)
@@ -291,7 +295,7 @@ func _rebuild(s: Dictionary) -> void:
 	var n: Node3D
 	match String(s["type"]):
 		"campfire", "leanto", "tree_shelter", "snow_shelter", "cache", "chop_block", "drying_rack", "smokehouse", "clay_oven", "cellar", "fence", "well", "garden_bed", "snare", "deadfall":
-			n = make_node(String(s["type"]))
+			n = _site_node(s) if small_site(s) else make_node(String(s["type"]))
 		"cabin":
 			n = Node3D.new()
 			var gh := _cabin_gh(s)
@@ -321,6 +325,17 @@ func _rebuild(s: Dictionary) -> void:
 	_refresh(s)
 	if String(s["type"]) == "cabin" and String(s["stage"]) == "done" and cabin_ctl != null:
 		cabin_ctl.furnish(s)
+
+## Площадка малой постройки: колышки и принесённые припасы (вдвое мельче избяных).
+func _site_node(s: Dictionary) -> Node3D:
+	var n := Node3D.new()
+	var mk: Node3D = geo.site_marks()
+	mk.scale = Vector3(0.5, 1.0, 0.5)
+	n.add_child(mk)
+	var stk: Node3D = geo.site_stock(s["have"])
+	stk.scale = Vector3(0.5, 1.0, 0.5)
+	n.add_child(stk)
+	return n
 
 ## Модель постройки (для постановки, призрака и значка).
 func make_node(type: String) -> Node3D:
@@ -411,6 +426,8 @@ func _unregister(s: Dictionary) -> void:
 
 func _register(s: Dictionary) -> void:
 	_unregister(s)
+	if small_site(s):
+		return   # площадка не преграда
 	var p: Vector3 = s["pos"]
 	match String(s["type"]):
 		"campfire":
@@ -653,7 +670,7 @@ func _step(dh: float, dt: float) -> void:
 		if s.has("bprog"):
 			_work_step(s, dh)
 		var d: Dictionary = DEFS[type]
-		if d.has("decay"):
+		if d.has("decay") and not small_site(s):
 			var rate: float = d["decay"]
 			if type == "snow_shelter":
 				rate += maxf(float(w.temp) - 0.5, 0.0) * 0.02
@@ -1176,7 +1193,12 @@ func cook_k(s: Dictionary) -> float:
 # ---------- изба: стройка ----------
 
 ## Что нужно стройке (любой тип: изба, амбар, башня …), а не только брёвна избы.
+func small_site(s: Dictionary) -> bool:
+	return String(s.get("type", "")) != "cabin" and String(s.get("stage", "")) == "site"
+
 func need_of(s: Dictionary) -> Dictionary:
+	if small_site(s):
+		return DEFS[String(s["type"])].get("cost", {})
 	var vs: Array = VARIANTS.get(String(s["type"]), [])
 	var vi := int(s.get("var", 0))
 	if not vs.is_empty() and vi >= 0 and vi < vs.size():
@@ -1231,8 +1253,33 @@ func site_ready(s: Dictionary) -> bool:
 			return false
 	return true
 
+## Положить на стройку id из короба (сколько нужно и сколько есть). Брёвна — прежним путём («Внести всё», плечо, связка).
+func deposit_res(s: Dictionary, id: String) -> void:
+	if id == "log":
+		return
+	var need: Dictionary = need_of(s)
+	var have: Dictionary = s["have"]
+	var n := mini(int(need.get(id, 0)) - int(have.get(id, 0)), count(id))
+	if n <= 0:
+		main._say("Нечего вносить")
+		return
+	take(id, n)
+	have[id] = int(have.get(id, 0)) + n
+	main._say("На стройке: %s %d из %d" % [IT.name_of(id), int(have[id]), int(need[id])])
+	_rebuild(s)
+
 func start_building(s: Dictionary) -> void:
 	if not site_ready(s):
+		return
+	if small_site(s):
+		var d: Dictionary = DEFS[String(s["type"])]
+		s.erase("stage")
+		s.erase("have")
+		if d.has("work"):
+			s["bprog"] = 0.0
+		_register(s)
+		_rebuild(s)
+		main._say("Стройка началась: %s" % String(d["name"]).to_lower() if d.has("work") else "Построено: %s" % String(d["name"]).to_lower())
 		return
 	if main != null and bool(main.get("creative_mode")):
 		s["stage"] = "done"
@@ -1499,6 +1546,10 @@ func actions() -> Array:
 	if cabin_ctl.inside:
 		return cabin_ctl.actions()
 	var s := nearest(1.6)
+	if not s.is_empty() and small_site(s):
+		out.append(["Стройка: " + String(DEFS[String(s["type"])]["name"]).to_lower(), func(): ui.open_site(s)])
+		out.append(["Разобрать стройку (материалы вернутся)", dismantle.bind(s)])
+		return out
 	if not s.is_empty() and s.has("bprog"):
 		out.append(["Работать: готово %d%%" % int(float(s["bprog"]) * 100.0), work_hour.bind(s)])
 		out.append(["Разобрать (вернётся половина)", dismantle.bind(s)])
@@ -1735,10 +1786,14 @@ func dismantle(s: Dictionary) -> void:
 		return
 	var d: Dictionary = DEFS[String(s["type"])]
 	var back: Dictionary = {}
-	for id: String in d.get("cost", {}):
-		var n := int(int(d["cost"][id]) / 2.0)
-		if n > 0:
-			back[id] = n
+	if small_site(s):
+		for id: String in s["have"]:
+			back[id] = int(s["have"][id])   # площадка отдаёт всё внесённое
+	else:
+		for id: String in d.get("cost", {}):
+			var n := int(int(d["cost"][id]) / 2.0)
+			if n > 0:
+				back[id] = n
 	# что лежало на огне и сушиле — тоже возвращается
 	var ck: Dictionary = s.get("cook", {})
 	if not ck.is_empty():

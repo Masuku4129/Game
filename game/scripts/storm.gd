@@ -155,7 +155,7 @@ func pick_target(hp: Vector3) -> Array:
 		return [Vector3(hp.x + rng.randf_range(-1.0, 1.0), hp.y, hp.z + rng.randf_range(-1.0, 1.0)), 2]
 	var ang := rng.randf() * TAU
 	var dist := rng.randf_range(16.0, 45.0) if rng.randf() < 0.12 else 45.0 + 240.0 * pow(rng.randf(), 1.4)
-	var lim: float = float(main.SIZE) * 0.5 - 6.0
+	var lim: float = main.world_half() - 6.0
 	var c := Vector3(clampf(hp.x + cos(ang) * dist, -lim, lim), 0.0, clampf(hp.z + sin(ang) * dist, -lim, lim))
 	var tp := _tall_tree(c, 28.0)
 	if tp != Vector3.INF:

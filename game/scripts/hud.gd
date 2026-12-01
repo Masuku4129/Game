@@ -285,7 +285,7 @@ func _process(delta: float) -> void:
 			b.caption = ("Убрать" if h else IT_name(id))
 			b.queue_redraw()
 	var hid: String = t.held
-	hand_btn.visible = free and hid != "" and hid != "log" and not t.is_long(hid)
+	hand_btn.visible = free and hid != "" and hid != "log" and not t.is_long(hid) and not belt_btns.has(hid)
 	if hand_btn.visible and hand_btn.icon_id != hid:
 		hand_btn.icon_id = hid
 		hand_btn.queue_redraw()

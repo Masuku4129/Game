@@ -26,6 +26,10 @@ var n_clump := FastNoiseLite.new()
 var n_p: Array = []        # шумы пятен пород
 var n_under := FastNoiseLite.new()
 var n_litter := FastNoiseLite.new()
+const WCh := preload("res://scripts/world_chunk.gd")
+## gen_ver >= 4: окно рельефа чанка (world_chunk.terrain_tile) — поля среды берутся из него, а не из height()/zone()
+## (в ~10 раз дешевле; кеш _env при смене окна сбрасывается, поэтому результат чанка не зависит от порядка загрузки).
+var tile: Dictionary = {}
 var _h_sorted := PackedFloat32Array()
 var _h_wet_ref := 6.0
 var _grid := {}            # разрежение: клетка 4 м -> [Vector3(x, z, r)]
@@ -67,6 +71,26 @@ func setup(m: Node3D) -> void:
 
 func reset_spacing() -> void:
 	_grid.clear()
+
+## Независимая копия для чанка: общие (только читаемые) шумы и таблица высот, свои кеши и разрежение.
+func fork() -> RefCounted:
+	var e = get_script().new()
+	e.main = main
+	e.n_m = n_m; e.n_age = n_age; e.n_clump = n_clump; e.n_p = n_p; e.n_under = n_under; e.n_litter = n_litter
+	e._h_sorted = _h_sorted
+	e._h_wet_ref = _h_wet_ref
+	return e
+
+func set_tile(t: Dictionary) -> void:
+	tile = t
+	_env.clear()
+	_grid.clear()
+
+func _hy(x: float, z: float) -> float:
+	return WCh.th(tile, x, z) if not tile.is_empty() else main.height(x, z)
+
+func _zn(x: float, z: float) -> int:
+	return WCh.tzone(tile, x, z) if not tile.is_empty() else main.zone(x, z)
 
 ## Перцентиль высоты среди суши.
 func elev(y: float) -> float:
@@ -132,15 +156,16 @@ func env_at(x: float, z: float) -> PackedFloat32Array:
 	return e
 
 func _compute(x: float, z: float) -> PackedFloat32Array:
-	var y: float = main.height(x, z)
-	var nrm: Vector3 = main.normal_at(x, z)
+	var tl := not tile.is_empty()
+	var y: float = WCh.th(tile, x, z) if tl else main.height(x, z)
+	var nrm: Vector3 = WCh.tnrm(tile, x, z) if tl else main.normal_at(x, z)
 	var nth := clampf(-nrm.z * 7.0, -1.0, 1.0)
 	var e := elev(y)
 	var m := moisture(x, z, y, nth)
-	var fd: float = main.forest_density(x, z)
+	var fd: float = WCh.tfd(tile, x, z) if tl else main.forest_density(x, z)
 	var cn := clampf(fd * (0.78 + 0.46 * (n_clump.get_noise_2d(x, z) * 0.5 + 0.5)), 0.0, 1.0)
-	var zn: int = main.zone(x, z)
-	var hol := hollow(x, z, y)
+	var zn: int = WCh.tzone(tile, x, z) if tl else main.zone(x, z)
+	var hol := (clampf(((WCh.th(tile, x + 7.0, z) + WCh.th(tile, x - 7.0, z) + WCh.th(tile, x, z + 7.0) + WCh.th(tile, x, z - 7.0)) * 0.25 - y) / 0.9, 0.0, 1.0)) if tl else hollow(x, z, y)
 	var slope := 1.0 - nrm.y
 	var a: Array = []
 	for i in 8:
@@ -231,15 +256,15 @@ func accept(rule: String, x: float, z: float, rng: RandomNumberGenerator) -> boo
 	if not _accept(rule, x, z, rng):
 		return false
 	# границу болота проверяем точно (поля кешируются на сетке 3 м): обычных кустов и трав там нет
-	if rule in BOG_NO and main.zone(x, z) == 2:
+	if rule in BOG_NO and _zn(x, z) == 2:
 		return false
 	# поля кешируются на сетке 3 м; у воды и на полянах границы резче, поэтому проверяем точно
 	if rule.begins_with("e_t_") or rule in ["e_dead", "e_young_conifer", "e_burn_birch"]:
-		if main.height(x, z) < main.water_level(x, z) + 0.35:
+		if _hy(x, z) < main.water_level(x, z) + 0.35:
 			return false
 		if main.locations != null and main.locations.clear_k(x, z) > 0.45:
 			return false
-	elif main.height(x, z) < main.water_level(x, z) + 0.1 and rule != "e_bank_tree":
+	elif _hy(x, z) < main.water_level(x, z) + 0.1 and rule != "e_bank_tree":
 		return false
 	return true
 
