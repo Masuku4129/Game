@@ -492,6 +492,42 @@ const EDGE_DROP := 2.5       # глубже — «обрыв»: идущий о�
 var _edge_msg_t := 0.0
 
 ## Впереди по ходу шага (0,55 м от целевой точки) земля ниже ног больше чем на EDGE_DROP и это не вода.
+var _stuck_t := 0.0
+var stuck_log := ""   # причина последней блокировки (для диагностики и тестов)
+
+## Страховка от тупика: джойстик нажат, а героя не сдвинуло дольше 0,6 с — выносим на ближайшую проходимую точку.
+func _unstick(delta: float, mag: float, moved: float, want: float) -> void:
+	if mag < 0.6 or airborne or on_raft or state != "walk" or swamp_sink > 0.72 or want < 0.0001 or (tools != null and tools.busy()):
+		_stuck_t = 0.0
+		return
+	if moved > want * 0.25:
+		_stuck_t = 0.0
+		return
+	_stuck_t += delta
+	if _stuck_t < 0.6:
+		return
+	_stuck_t = 0.0
+	var best := Vector3.INF
+	var bd := 1e9
+	for r in [0.6, 1.0, 1.6, 2.4, 3.5]:
+		for k in 16:
+			var a := TAU * float(k) / 16.0
+			var q: Vector3 = position + Vector3(cos(a), 0.0, sin(a)) * float(r)
+			q.y = main.ground_at(q.x, q.z)
+			if main.blocked(q.x, q.z, 0.32, q.y) or main.ground_normal(q.x, q.z).y < 0.45:
+				continue
+			var sc: float = r + absf(q.y - position.y) * 0.5
+			if sc < bd:
+				bd = sc
+				best = q
+		if best != Vector3.INF:
+			break
+	var qn: Vector3 = main.ground_normal(position.x, position.z)
+	stuck_log = "тупик: нормаль.y=%.2f, обрыв=%s, цель=%s" % [qn.y, str(_cliff_ahead(position)), str(best)]
+	if best != Vector3.INF:
+		position = best
+		vel = Vector3.ZERO
+
 func _cliff_ahead(p: Vector3) -> bool:
 	var dv := Vector3(p.x - position.x, 0.0, p.z - position.z)
 	if dv.length() < 0.0001:
@@ -765,7 +801,7 @@ func _process_main(delta: float) -> void:
 		var exertion := 0.12 + mag * 0.34
 		swamp_sink = minf(1.3, swamp_sink + delta * swamp_depth * exertion)
 	else:
-		swamp_sink = maxf(0.0, swamp_sink - delta * 0.045)
+		swamp_sink = maxf(0.0, swamp_sink - delta * (0.5 if swamp_depth < 0.1 else 0.045))   # вышел на твёрдое — ноги быстро поднимаются из-под травы
 		if swamp_sink < 0.35:
 			swamp_escape_progress = 0.0
 	_wade_fx(delta, mag)
@@ -894,8 +930,10 @@ func _process_main(delta: float) -> void:
 				main.stamina = maxf(0.0, float(main.stamina) - 0.01)
 	else:
 		_vault_push = 0.0
+	var moved_h := Vector2(p.x - position.x, p.z - position.z).length()
 	position.x = p.x
 	position.z = p.z
+	_unstick(delta, mag, moved_h, step.length())
 	# На крутом склоне сила тяжести постепенно тянет вниз; не телепортируем героя через препятствия.
 	if sliding_eff > 0.05 and depth < 0.5 and not airborne:
 		vel += down * (2.6 + 9.2 * sliding_eff) * delta

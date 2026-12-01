@@ -50,7 +50,7 @@ func _lazy() -> bool:
 	light.light_color = Color(0.78, 0.84, 1.0)
 	light.light_energy = 0.0
 	light.shadow_enabled = false
-	light.visible = false
+	light.visible = true   # всегда включён (энергия 0): смена числа источников пересобирает шейдеры и даёт фриз
 	add_child(light)
 	layer = CanvasLayer.new()
 	layer.layer = 0   # под HUD: кнопки не перекрываются
@@ -274,12 +274,11 @@ func _process(delta: float) -> void:
 	if flash_t < 1.0:
 		flash_t += delta
 		var f := maxf(exp(-flash_t * 6.0), 0.8 * exp(-maxf(flash_t - 0.13, 0.0) * 5.0) * (1.0 if flash_t > 0.13 else 0.0)) * flash_peak
-		light.visible = f > 0.02
 		light.light_energy = f * 6.0
 		rect.visible = f > 0.02
 		rect.color.a = minf(f * 0.85, 0.8)
 		if flash_t >= 1.0:
-			light.visible = false
+			light.light_energy = 0.0
 			rect.visible = false
 	if bolt_t < 1.0:
 		bolt_t += delta

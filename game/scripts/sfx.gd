@@ -591,9 +591,48 @@ func _drip(seed_v: int) -> AudioStreamWAV:
 func get_s(n: String) -> AudioStream:
 	if synth.has(n):
 		return synth[n]
-	if not _lazy.has(n):
-		_lazy[n] = SYN.build(n)
-	return _lazy[n]
+	_mx.lock()
+	var have: bool = _lazy.has(n)
+	_mx.unlock()
+	if not have:
+		var st: AudioStream = SYN.build(n)
+		_mx.lock()
+		_lazy[n] = st
+		_mx.unlock()
+	_mx.lock()
+	var r: AudioStream = _lazy[n]
+	_mx.unlock()
+	return r
+
+var _mx := Mutex.new()
+var _pre_th: Thread
+const PREWARM := ["thunder_near", "thunder_far", "crickets", "owl", "frog0", "frog1", "frog2", "fire", "roofrain", "gulp", "crunch", "pickup",
+	"st_wood0", "st_wood1", "st_wood2", "st_ice0", "st_ice1", "st_stone0", "st_stone1", "st_leaf0", "st_leaf1", "st_water0", "st_water1",
+	"an_hoof0", "an_hoof1", "an_paw0", "an_paw1", "an_heavy0", "an_heavy1", "an_light",
+	"v_wolf", "v_bear", "v_tiger", "v_boar", "v_bark", "v_call", "v_fox", "v_lynx", "v_chirp", "b_breath", "b_flap"]
+
+## Фоновая синтезация звуков заранее: иначе первый гром или падение дерева синтезируются в кадре и дают фриз.
+func prewarm_async() -> void:
+	if _pre_th != null:
+		return
+	_pre_th = Thread.new()
+	_pre_th.start(func() -> void:
+		for n in PREWARM:
+			_mx.lock()
+			var have: bool = _lazy.has(n) or synth.has(n)
+			_mx.unlock()
+			if have:
+				continue
+			var st: AudioStream = SYN.build(n)
+			if st != null:
+				_mx.lock()
+				_lazy[n] = st
+				_mx.unlock()
+	)
+
+func _exit_tree() -> void:
+	if _pre_th != null and _pre_th.is_started():
+		_pre_th.wait_to_finish()
 
 ## Звук в точке мира (бобры, деревья, звери, действия).
 func play_at(name_s: String, p: Vector3, db: float, pitch: float = 1.0) -> void:

@@ -270,6 +270,10 @@ func _ready() -> void:
 		pf.set("main", self)
 		add_child(pf)
 	boot_ui.queue_free()
+	if sfx != null and sfx.has_method("prewarm_async"):
+		sfx.prewarm_async()
+	if weather != null and weather.get("storm") != null:
+		weather.storm._lazy()   # прогрев: свет/слои молнии создаются при загрузке, а не в момент первого удара
 	boot_done = true
 
 
@@ -2508,7 +2512,7 @@ func _scatter_all(progress_label: Label = null) -> void:
 						mmi.visibility_range_end = r[3] * (1.0 if is_tree else veg_range_k)
 						if not is_tree:
 							mmi.set_meta("vr0", float(r[3]))   # исходная дальность: настройки качества пересчитывают её
-						mmi.visibility_range_end_margin = 14.0
+						mmi.visibility_range_end_margin = 22.0
 						mmi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
 						mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON if r[4] else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 						add_child(mmi)
