@@ -1,6 +1,7 @@
 shader_type spatial;
 render_mode cull_disabled;
 #include "res://shaders/paint/paint.gdshaderinc"
+#include "res://shaders/paint/atmo.gdshaderinc"
 #include "res://shaders/fade.gdshaderinc"
 // Постройки: тёсаное дерево, торцы брёвен, побелка и глина, снег, ткань, мех.
 // Цвет — вершинный (COLOR.rgb в sRGB), COLOR.a — 1 снаружи (ложится снег), 0 внутри.
@@ -54,6 +55,9 @@ void fragment() {
 	}
 	// снег на верхних гранях снаружи
 	base = mix(base, vec3(0.86, 0.9, 0.96), smoothstep(0.55, 0.85, n.y + (s - 0.5) * 0.3) * snow * COLOR.a);
+	if (frost_k > 0.0) {
+		base = frost_col(base, n.y + 0.1, s, COLOR.a * (1.0 - snow));
+	}
 	base *= 1.0 - wet * 0.25 * COLOR.a;
 	ALBEDO = cartoon(base);
 	NORMAL = normalize((VIEW_MATRIX * vec4(n, 0.0)).xyz);

@@ -7,6 +7,7 @@ extends Node3D
 const IT = preload("res://scripts/items.gd")
 const IM = preload("res://scripts/item_models.gd")
 const GEO = preload("res://scripts/build_geo.gd")
+const GEO_CAMP = preload("res://scripts/build_geo_camp.gd")
 const ST = preload("res://scripts/structures.gd")
 const CAB = preload("res://scripts/cabin.gd")
 const AM = preload("res://scripts/animal_model.gd")
@@ -15,13 +16,17 @@ const SIZE := 192
 
 var pv
 var geo
+var geo_camp
 var im
 var cam := Camera3D.new()
+var key := DirectionalLight3D.new()    # свет от камеры: тёмная кора и краска не уходят в чёрное
 var jobs: Array = []    # [id, Callable -> Node3D, yaw, pitch]
 var ji := 0
 var wait := 0
 var cur: Node3D
 var dir := ""
+var thin_axis := -1     # --- icons: длинный предмет (копьё, лук): ось и крен кадра ---
+var tight := false
 
 func _ready() -> void:
 	dir = OS.get_environment("ICON_DIR")
@@ -29,6 +34,7 @@ func _ready() -> void:
 		dir = OS.get_environment("SHOTS")
 	pv = load("res://scripts/pveg.gd").new()
 	geo = GEO.new(pv)
+	geo_camp = GEO_CAMP.new(pv)
 	im = IM.new(pv)
 	get_viewport().transparent_bg = true
 	for c in get_parent().get_children():
@@ -45,6 +51,9 @@ func _ready() -> void:
 	fill.light_energy = 0.35
 	fill.rotation_degrees = Vector3(-20, 150, 0)
 	add_child(fill)
+	key.light_energy = 0.7
+	key.light_color = Color(1.0, 0.96, 0.9)
+	add_child(key)
 	for id: String in IT.DEF:
 		jobs.append([id, im.make.bind(id), 35.0, 38.0])
 	for k: String in ST.ORDER:
@@ -82,6 +91,34 @@ func _building(k: String) -> Node3D:
 			c.add_child(geo.cabin(GEO.NC, 1.0, []))
 			c.add_child(geo.stove())
 			return c
+		# --- хозяйственные постройки (build_geo_camp.gd) ---
+		"drying_rack":
+			var r: Node3D = geo_camp.drying_rack()
+			for ld: String in ["load_meat", "load_fish", "load_hide"]:
+				var lo := r.get_node_or_null(ld)
+				if lo != null:
+					lo.visible = true
+			return r
+		"smokehouse":
+			return geo_camp.smokehouse()
+		"clay_oven":
+			return geo_camp.clay_oven()
+		"cellar":
+			return geo_camp.cellar()
+		"fence":
+			return geo_camp.fence()
+		"well":
+			return geo_camp.well()
+		"garden_bed":
+			var gb: Node3D = geo_camp.garden_bed()
+			var gpl := gb.get_node_or_null("plants") as MeshInstance3D
+			if gpl != null:
+				gpl.mesh = geo_camp.plant_mesh("turnip", 3, 6)
+			return gb
+		"snare":
+			return geo_camp.snare()
+		"deadfall":
+			return geo_camp.deadfall()
 	return Node3D.new()
 
 func _animal(k: String) -> Node3D:
@@ -136,6 +173,93 @@ func _howto(k: String) -> Node3D:
 			p.position = Vector3(0.9, 0, 0.6)
 			p.scale = Vector3.ONE * 2.0
 			n.add_child(p)
+		"h_traps":
+			n.add_child(_building("snare"))
+			var bt: Node3D = im.make("berry")
+			bt.position = Vector3(0.9, 0, 0.5)
+			n.add_child(bt)
+		"h_icefish":
+			var ip: Node3D = im.make("ice_pick")
+			n.add_child(ip)
+			var fr: Node3D = im.make("fishing_rod")
+			fr.position = Vector3(0.1, 0, 0.5)
+			n.add_child(fr)
+			var fi: Node3D = im.make("fish_raw")
+			fi.position = Vector3(0.5, 0, 0.9)
+			n.add_child(fi)
+		"h_preserve":
+			var rk: Node3D = _building("drying_rack")
+			n.add_child(rk)
+			var md: Node3D = im.make("meat_dried")
+			md.position = Vector3(1.4, 0, 0.6)
+			n.add_child(md)
+		"h_carve":
+			var bn: Node3D = im.make("bone")
+			n.add_child(bn)
+			var ft: Node3D = im.make("fat")
+			ft.position = Vector3(0.3, 0, 0.3)
+			n.add_child(ft)
+			var kn2: Node3D = im.make("knife")
+			kn2.position = Vector3(-0.2, 0, 0.35)
+			n.add_child(kn2)
+		"h_storm":
+			n.add_child(geo.lean_to())
+			var sb: Node3D = im.make("branch")
+			sb.position = Vector3(1.2, 0, 0.8)
+			n.add_child(sb)
+		"h_wildfire":
+			n.add_child(geo.campfire())
+			var wj: Node3D = im.make("jug")
+			wj.position = Vector3(0.9, 0, 0.6)
+			wj.scale = Vector3.ONE * 2.0
+			n.add_child(wj)
+		"h_events":
+			var el: Node3D = im.make("log")
+			n.add_child(el)
+			var ek: Node3D = im.make("knife")
+			ek.position = Vector3(0.3, 0.0, 0.5)
+			n.add_child(ek)
+		"h_health":
+			var bd: Node3D = im.make("bandage")
+			n.add_child(bd)
+			var pl: Node3D = im.make("plantain")
+			pl.position = Vector3(0.3, 0, 0.3)
+			n.add_child(pl)
+			var ct: Node3D = im.make("chamomile_tea")
+			ct.position = Vector3(-0.25, 0, 0.3)
+			ct.scale = Vector3.ONE * 2.0
+			n.add_child(ct)
+		"h_herbs":
+			for hi in 3:
+				var hb: Node3D = im.make(["plantain", "chamomile", "hypericum"][hi])
+				hb.position = Vector3(-0.3 + 0.3 * hi, 0, 0.1 * (hi % 2))
+				n.add_child(hb)
+			var yr: Node3D = im.make("yarrow")
+			yr.position = Vector3(0.0, 0, 0.4)
+			n.add_child(yr)
+		"h_garden":
+			var gbed: Node3D = _building("garden_bed")
+			n.add_child(gbed)
+			var gs: Node3D = im.make("seed_carrot")
+			gs.position = Vector3(1.5, 0, 0.9)
+			gs.scale = Vector3.ONE * 1.5
+			n.add_child(gs)
+			var gt: Node3D = im.make("turnip")
+			gt.position = Vector3(-1.4, 0, 0.9)
+			gt.scale = Vector3.ONE * 1.5
+			n.add_child(gt)
+		"h_stock":
+			n.add_child(_building("cellar"))
+			var sk1: Node3D = im.make("cabbage")
+			sk1.position = Vector3(1.4, 0, 0.8)
+			n.add_child(sk1)
+			var sk2: Node3D = im.make("dried_berry")
+			sk2.position = Vector3(1.1, 0, 1.4)
+			sk2.scale = Vector3.ONE * 1.6
+			n.add_child(sk2)
+			var sk3: Node3D = im.make("soaked_lingon")
+			sk3.position = Vector3(1.8, 0, 1.3)
+			n.add_child(sk3)
 		"h_warm":
 			n.add_child(geo.lean_to())
 			var f: Node3D = geo.campfire()
@@ -159,6 +283,61 @@ func _aabb(n: Node) -> AABB:
 			out = out.merge(bb)
 	return out
 
+## Длинные тонкие вещи (копьё, лук, удочка): утолщаем поперёк оси, чтобы значок читался,
+## кадр кренится так, чтобы вещь шла по диагонали, затем обрезка по рамке (_fit_tight).
+const THIN := ["bog_pole", "branch", "axe", "spear", "shovel", "bow", "arrow", "rifle", "handle", "ladle", "fishing_rod", "torch", "ice_pick"]
+const TIGHT_ONLY := ["b_snare", "b_deadfall"]
+
+func _prepare_thin(id: String) -> void:
+	thin_axis = -1
+	tight = id in THIN or id in TIGHT_ONLY
+	if id not in THIN:
+		return
+	var bb := _aabb(cur)
+	var sz := bb.size
+	var ax := 0
+	if sz.y > sz[ax]:
+		ax = 1
+	if sz.z > sz[ax]:
+		ax = 2
+	thin_axis = ax
+	var k := 2.6
+	var sc := Vector3(k, k, k)
+	sc[ax] = 1.0
+	cur.scale = sc
+
+func _roll_diagonal(c: Vector3, bb: AABB) -> void:
+	var dirv := Vector3.ZERO
+	dirv[thin_axis] = 1.0
+	var half := bb.size[thin_axis] * 0.5
+	var best := 0.0
+	var best_err := 1e9
+	for roll: float in [0.0, 0.4, 0.8, 1.2, 1.6, 2.0, 2.4, 2.8, -0.4, -0.8, -1.2, -1.6, -2.0, -2.4, -2.8]:
+		cam.look_at(c, Vector3.UP)
+		cam.rotate_object_local(Vector3(0, 0, 1), roll)
+		var a := cam.unproject_position(c - dirv * half)
+		var b := cam.unproject_position(c + dirv * half)
+		var d := b - a
+		var ang := absf(atan2(d.y, d.x))    # хотим ±45° / ±135° — диагональ
+		var err := minf(absf(ang - PI * 0.25), absf(ang - PI * 0.75))
+		if err < best_err:
+			best_err = err
+			best = roll
+	cam.look_at(c, Vector3.UP)
+	cam.rotate_object_local(Vector3(0, 0, 1), best)
+
+## Обрезка по непрозрачной рамке и вписывание в квадрат с полями.
+func _fit_tight(img: Image) -> Image:
+	var r := img.get_used_rect()
+	if r.size.x < 2 or r.size.y < 2:
+		return img
+	var m := int(float(maxi(r.size.x, r.size.y)) * 0.05) + 1
+	var side := maxi(r.size.x, r.size.y) + m * 2
+	var out := Image.create(side, side, false, Image.FORMAT_RGBA8)
+	out.fill(Color(0, 0, 0, 0))
+	out.blit_rect(img.get_region(r), Rect2i(Vector2i.ZERO, r.size), Vector2i((side - r.size.x) / 2, (side - r.size.y) / 2))
+	return out
+
 func _process(_d: float) -> void:
 	if ji >= jobs.size():
 		print("icons done ", jobs.size())
@@ -170,6 +349,7 @@ func _process(_d: float) -> void:
 			cur.queue_free()
 		cur = (j[1] as Callable).call()
 		add_child(cur)
+		_prepare_thin(String(j[0]))
 		for p in cur.find_children("*", "GPUParticles3D", true, false):
 			(p as GPUParticles3D).visible = false
 		for l in cur.find_children("*", "OmniLight3D", true, false):
@@ -185,6 +365,9 @@ func _process(_d: float) -> void:
 		cam.near = maxf(0.01, d - r * 2.0)
 		cam.far = d + r * 3.0
 		cam.look_at(c, Vector3.UP)
+		if thin_axis >= 0:
+			_roll_diagonal(c, bb)
+		key.global_transform = Transform3D(Basis.looking_at(c - cam.position + Vector3(0.0, -0.35, 0.0), Vector3.UP), Vector3.ZERO)
 	wait += 1
 	if wait < 5:
 		return
@@ -193,6 +376,8 @@ func _process(_d: float) -> void:
 	var h := img.get_height()
 	var w := img.get_width()
 	var sq := img.get_region(Rect2i((w - h) / 2, 0, h, h))
+	if tight:
+		sq = _fit_tight(sq)
 	sq.resize(SIZE, SIZE, Image.INTERPOLATE_LANCZOS)
 	sq.save_png(dir + "/" + String(j[0]) + ".png")
 	ji += 1

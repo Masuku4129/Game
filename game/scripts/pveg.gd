@@ -17,32 +17,32 @@ func _init() -> void:
 	var fol := load("res://shaders/paint/foliage.gdshader")
 	var brk := load("res://shaders/paint/bark.gdshader")
 	for f in [
-		["spruce", Color(0.10, 0.22, 0.13), Color(0.29, 0.46, 0.25), Color(0.50, 0.66, 0.37), 0.0],
-		["pine", Color(0.12, 0.24, 0.13), Color(0.33, 0.51, 0.26), Color(0.57, 0.72, 0.40), 0.35],
-		["birch", Color(0.12, 0.23, 0.09), Color(0.34, 0.48, 0.16), Color(0.69, 0.78, 0.31), 1.0],
-		["leaf", Color(0.11, 0.22, 0.045), Color(0.29, 0.46, 0.09), Color(0.66, 0.76, 0.22), 1.0],
-		["bush", Color(0.045, 0.12, 0.035), Color(0.19, 0.34, 0.085), Color(0.47, 0.63, 0.18), 0.8],
-		["larch", Color(0.20, 0.29, 0.08), Color(0.48, 0.60, 0.18), Color(0.84, 0.82, 0.36), 1.0],
-		["fir", Color(0.06, 0.14, 0.10), Color(0.18, 0.32, 0.18), Color(0.39, 0.55, 0.29), 0.0],
-		["cedar", Color(0.07, 0.15, 0.08), Color(0.2, 0.35, 0.16), Color(0.42, 0.59, 0.29), 0.0],
-		["willow", Color(0.13, 0.2, 0.09), Color(0.35, 0.48, 0.22), Color(0.69, 0.75, 0.44), 0.9],
-		["rowan", Color(0.13, 0.18, 0.055), Color(0.39, 0.48, 0.12), Color(0.76, 0.75, 0.24), 1.0],
+		["spruce", Color(0.14, 0.25, 0.19), Color(0.26, 0.41, 0.29), Color(0.42, 0.56, 0.4), 0],
+		["pine", Color(0.15, 0.25, 0.15), Color(0.28, 0.42, 0.24), Color(0.45, 0.56, 0.32), 0.04],
+		["birch", Color(0.11, 0.21, 0.08), Color(0.26, 0.4, 0.15), Color(0.46, 0.58, 0.2), 1],
+		["leaf", Color(0.07, 0.16, 0.06), Color(0.2, 0.34, 0.11), Color(0.42, 0.55, 0.2), 1],
+		["bush", Color(0.1, 0.19, 0.08), Color(0.21, 0.34, 0.13), Color(0.33, 0.47, 0.14), 0.8],
+		["larch", Color(0.12, 0.22, 0.09), Color(0.29, 0.43, 0.17), Color(0.48, 0.6, 0.26), 1],
+		["fir", Color(0.13, 0.23, 0.18), Color(0.23, 0.38, 0.27), Color(0.38, 0.52, 0.37), 0],
+		["cedar", Color(0.14, 0.24, 0.17), Color(0.26, 0.4, 0.26), Color(0.4, 0.54, 0.36), 0],
+		["willow", Color(0.1, 0.17, 0.07), Color(0.28, 0.4, 0.16), Color(0.52, 0.62, 0.32), 0.9],
+		["rowan", Color(0.1, 0.16, 0.05), Color(0.3, 0.4, 0.11), Color(0.55, 0.62, 0.2), 1],
 		["juniper", Color(0.08, 0.15, 0.11), Color(0.2, 0.32, 0.22), Color(0.42, 0.52, 0.34), 0.0],
-		["fern", Color(0.1, 0.2, 0.08), Color(0.25, 0.42, 0.14), Color(0.5, 0.62, 0.22), 1.0],
+		["fern", Color(0.07, 0.16, 0.06), Color(0.19, 0.34, 0.1), Color(0.4, 0.52, 0.18), 1],
 		["berry", Color(0.3, 0.03, 0.04), Color(0.6, 0.08, 0.08), Color(0.85, 0.25, 0.2), 0.0],
 		["cap_red", Color(0.45, 0.06, 0.04), Color(0.72, 0.14, 0.08), Color(0.9, 0.35, 0.2), 0.0],
 		["cap_brown", Color(0.25, 0.14, 0.07), Color(0.45, 0.28, 0.14), Color(0.62, 0.45, 0.26), 0.0],
 		["anthill", Color(0.18, 0.12, 0.07), Color(0.34, 0.24, 0.14), Color(0.5, 0.38, 0.22), 0.0],
-		["alder", Color(0.055, 0.13, 0.045), Color(0.24, 0.38, 0.095), Color(0.56, 0.68, 0.2), 0.9],
-		["rose", Color(0.1, 0.18, 0.08), Color(0.24, 0.36, 0.14), Color(0.48, 0.56, 0.24), 0.9],
-		["cherry", Color(0.09, 0.16, 0.055), Color(0.31, 0.43, 0.11), Color(0.62, 0.72, 0.22), 1.0],
+		["alder", Color(0.1, 0.18, 0.08), Color(0.22, 0.34, 0.12), Color(0.34, 0.46, 0.17), 0.25],
+		["rose", Color(0.08, 0.15, 0.06), Color(0.2, 0.31, 0.11), Color(0.4, 0.48, 0.2), 0.9],
+		["cherry", Color(0.07, 0.14, 0.05), Color(0.24, 0.36, 0.1), Color(0.5, 0.6, 0.2), 1],
 		["bilberry", Color(0.06, 0.14, 0.08), Color(0.14, 0.27, 0.13), Color(0.3, 0.42, 0.2), 0.6],
-		["moss", Color(0.18, 0.26, 0.08), Color(0.38, 0.48, 0.14), Color(0.6, 0.66, 0.26), 0.3],
+		["moss", Color(0.14, 0.22, 0.07), Color(0.3, 0.42, 0.12), Color(0.5, 0.58, 0.22), 0.3],
 		["fireweed", Color(0.38, 0.08, 0.24), Color(0.68, 0.22, 0.46), Color(0.88, 0.5, 0.7), 0.0],
 		["horsetail", Color(0.1, 0.2, 0.08), Color(0.24, 0.4, 0.14), Color(0.46, 0.58, 0.24), 0.5],
 		["lichen", Color(0.4, 0.42, 0.32), Color(0.62, 0.64, 0.5), Color(0.8, 0.8, 0.66), 0.0],
-		["raspberry", Color(0.09, 0.18, 0.08), Color(0.24, 0.38, 0.15), Color(0.5, 0.6, 0.27), 0.9],
-		["currant", Color(0.07, 0.16, 0.07), Color(0.2, 0.34, 0.13), Color(0.42, 0.54, 0.22), 0.9],
+		["raspberry", Color(0.08, 0.16, 0.07), Color(0.2, 0.33, 0.12), Color(0.42, 0.52, 0.2), 0.9],
+		["currant", Color(0.06, 0.14, 0.06), Color(0.17, 0.3, 0.1), Color(0.36, 0.48, 0.18), 0.9],
 		["ledum", Color(0.08, 0.13, 0.07), Color(0.18, 0.26, 0.13), Color(0.36, 0.42, 0.24), 0.2],
 		["ernik", Color(0.12, 0.17, 0.07), Color(0.3, 0.38, 0.14), Color(0.55, 0.58, 0.24), 1.0],
 		["sphag", Color(0.3, 0.12, 0.08), Color(0.55, 0.3, 0.16), Color(0.7, 0.55, 0.3), 0.0],
@@ -56,8 +56,14 @@ func _init() -> void:
 		var m := ShaderMaterial.new()
 		m.shader = fol
 		m.set_shader_parameter("col_dark", f[1])
-		m.set_shader_parameter("col_mid", f[2])
-		m.set_shader_parameter("col_light", f[3])
+		var c_mid: Color = f[2]
+		var c_light: Color = f[3]
+		# лиственные и кустарники: ярко-салатовый приглушаем к оливковому, как у живых листьев
+		if f[0] in ["bush", "leaf", "alder", "rose", "cherry", "willow", "rowan", "raspberry", "currant", "birch", "ernik"]:
+			c_mid = c_mid.lerp(Color(0.26, 0.34, 0.15), 0.08)
+			c_light = c_light.lerp(Color(0.46, 0.52, 0.26), 0.1)
+		m.set_shader_parameter("col_mid", c_mid)
+		m.set_shader_parameter("col_light", c_light)
 		m.set_shader_parameter("autumn_k", f[4])
 		mats[f[0]] = m
 	for b in [["cut", Color(0.78, 0.64, 0.44), Color(0.6, 0.46, 0.3), 0.0], ["stem", Color(0.9, 0.86, 0.76), Color(0.75, 0.7, 0.6), 0.0], ["log", Color(0.42, 0.34, 0.26), Color(0.24, 0.19, 0.15), 0.0], ["bark", Color(0.36, 0.27, 0.2), Color(0.2, 0.15, 0.11), 0.0], ["bark_pine", Color(0.52, 0.36, 0.24), Color(0.32, 0.22, 0.16), 0.0], ["bark_birch", Color(0.9, 0.88, 0.82), Color(0.72, 0.7, 0.66), 1.0], ["bark_dead", Color(0.48, 0.44, 0.38), Color(0.3, 0.27, 0.24), 0.0], ["bark_aspen", Color(0.66, 0.67, 0.6), Color(0.44, 0.45, 0.4), 0.0], ["burnt", Color(0.16, 0.14, 0.13), Color(0.07, 0.06, 0.06), 0.0], ["roots", Color(0.36, 0.27, 0.18), Color(0.2, 0.14, 0.09), 0.0]]:
@@ -81,20 +87,41 @@ func _init() -> void:
 	tf.shader = load("res://shaders/paint/grasscard.gdshader")
 	tf.set_shader_parameter("strokes_tex", _grass_tex())
 	mats["tuft"] = tf
+	# осень: у каждой породы свой приглушённый цвет (жёлтое золото берёз, оранжево-красная осина,
+	# бурый багрянец кустарников, ровная жёлтая лиственница; ольха остаётся тёмной)
+	for a in [["birch", Color(0.74, 0.58, 0.16), 0.10], ["leaf", Color(0.72, 0.42, 0.12), 0.5], ["larch", Color(0.74, 0.58, 0.16), 0.0],
+			["bush", Color(0.56, 0.3, 0.13), 0.7], ["rose", Color(0.58, 0.26, 0.12), 0.8], ["raspberry", Color(0.6, 0.38, 0.14), 0.45],
+			["currant", Color(0.62, 0.34, 0.14), 0.55], ["rowan", Color(0.64, 0.28, 0.12), 0.85], ["cherry", Color(0.62, 0.26, 0.14), 0.7],
+			["willow", Color(0.66, 0.6, 0.22), 0.1], ["fern", Color(0.52, 0.38, 0.14), 0.25], ["alder", Color(0.3, 0.32, 0.12), 0.0],
+			["ernik", Color(0.58, 0.34, 0.14), 0.6], ["moss", Color(0.3, 0.4, 0.12), 0.0]]:
+		mats[a[0]].set_shader_parameter("col_autumn", a[1])
+		mats[a[0]].set_shader_parameter("autumn_red", a[2])
 	# мазки листвы: те же цвета, что у сплошных крон
 	var bt := _brush_tex()
 	var lc := load("res://shaders/paint/leafcard.gdshader")
-	for k in ["spruce", "pine", "birch", "leaf", "bush", "larch", "fern", "fir", "cedar", "willow", "rowan", "juniper", "alder", "rose", "cherry", "raspberry", "currant", "ernik", "bilberry", "ledum", "moss"]:
+	for k in ["spruce", "pine", "birch", "leaf", "bush", "larch", "fern", "fir", "cedar", "willow", "rowan", "juniper", "alder", "rose", "cherry", "raspberry", "currant", "ernik", "bilberry", "ledum", "moss", "sphag", "yagel"]:
 		var m := ShaderMaterial.new()
 		m.shader = lc
 		m.set_shader_parameter("brush", bt)
-		for p in ["col_dark", "col_mid", "col_light", "autumn_k"]:
+		for p in ["col_dark", "col_mid", "col_light", "autumn_k", "col_autumn", "autumn_red"]:
 			m.set_shader_parameter(p, mats[k].get_shader_parameter(p))
 		mats[k + "_card"] = m
 	# черёмуха: белый цвет только поздней весной (blossom), летом зелёная, осенью багряная
+	# Отдельный объёмный материал для GLB-камыша. Старый reed использует
+	# grasscard.gdshader и предназначен только для UV-карточек травы; на трубчатых
+	# листьях GLB он давал неверную альфу/рисунок и мог выглядеть как пропавшая листва.
+	var reed_glb := ShaderMaterial.new()
+	reed_glb.shader = fol
+	reed_glb.set_shader_parameter("col_dark", Color(0.10, 0.22, 0.12))
+	reed_glb.set_shader_parameter("col_mid", Color(0.28, 0.46, 0.22))
+	reed_glb.set_shader_parameter("col_light", Color(0.56, 0.68, 0.34))
+	reed_glb.set_shader_parameter("autumn_k", 0.25)
+	mats["reed_glb"] = reed_glb
+	# Черёмуха: белый цвет только поздней весной (blossom), летом зелёная, осенью багряная
 	for k in ["cherry", "cherry_card"]:
-		mats[k].set_shader_parameter("bloom_k", 1.0)
-		mats[k].set_shader_parameter("col_autumn", Color(0.75, 0.28, 0.16))
+		mats[k].set_shader_parameter("bloom_k", 0.3)
+		mats[k].set_shader_parameter("col_bloom", Vector3(0.9, 0.86, 0.76))
+		mats[k].set_shader_parameter("col_autumn", Color(0.62, 0.26, 0.14))
 	# лиственница желтеет ровно, без багрянца
 	for k in ["larch", "larch_card"]:
 		mats[k].set_shader_parameter("autumn_red", 0.0)
@@ -477,8 +504,11 @@ func rock(seed_v: int) -> Array:
 	var pts: Array = []
 	for p in verts:
 		var q: Vector3 = p
-		var n := 1.0 + 0.18 * sin(q.x * 2.3 + off) * sin(q.z * 1.9 + off) + R(-0.05, 0.05)
-		var w := _chisel(q * n, cuts) * sc
+		# крупная неровность + слабая слоистость по высоте (как у настоящего валуна)
+		var n := 1.0 + 0.16 * sin(q.x * 2.3 + off) * sin(q.z * 1.9 + off) + 0.04 * sin(q.y * 9.0 + off) + R(-0.03, 0.03)
+		var w := _chisel(q * n, cuts)
+		# срезы дают грани, затем слегка «сглаживаем» острые углы к сфере — не пластмассовый многогранник
+		w = w.lerp(q * n * 0.82, 0.25) * sc
 		if w.y < -0.1:
 			w.y = -0.1 + (w.y + 0.1) * 0.3
 		pts.append(w)
@@ -875,9 +905,9 @@ func stlanik(seed_v: int) -> Array:
 ## Сколы камня: 7–10 случайных плоскостей срезают сферу — грани и рёбра вместо «пластилина».
 func _cuts() -> Array:
 	var out: Array = []
-	for i in rng.randi_range(7, 10):
+	for i in rng.randi_range(9, 13):
 		var n := Vector3(R(-1, 1), R(-0.3, 1), R(-1, 1)).normalized()
-		out.append([n, R(0.62, 0.85)])
+		out.append([n, R(0.66, 0.9)])
 	return out
 
 func _chisel(p: Vector3, cuts: Array) -> Vector3:
@@ -1168,6 +1198,12 @@ const MODEL_KINDS := {
 	"aspen": ["taiga_aspen.glb", 5, 1.0, "bark_aspen", "leaf"],
 	"alder": ["taiga_alder.glb", 5, 0.55, "bark", "alder"],
 	"bush": ["taiga_bush.glb", 5, 0.75, "bark", "bush"],
+	"fern": ["taiga_fern.glb", 4, 0.85, "bark", "fern"],
+	"reeds": ["taiga_reed.glb", 4, 0.8, "bark", "reed_glb"],
+	"fireweed": ["taiga_flower.glb", 4, 0.9, "bark", "fireweed"],
+	"moss": ["taiga_moss.glb", 4, 0.85, "bark", "moss"],
+	"mushroom": ["taiga_mushroom.glb", 4, 0.9, "bark", "cap_red"],
+	"flower": ["taiga_flower.glb", 4, 0.9, "bark", "fireweed"],
 	"stump": ["taiga_stump.glb", 3, 1.0, "log", "moss"],
 	"rock": ["taiga_rock.glb", 6, 1.0, "rock", "moss"],
 	"pebble": ["taiga_rock.glb", 4, 0.42, "rock", "moss"],
@@ -1180,6 +1216,43 @@ const MODEL_KINDS := {
 	"windfall": ["taiga_fallen_log.glb", 5, 1.2, "log", "moss"],
 }
 
+## Сезонные копии материалов: у каждого сезонного вида (цветы, грибы, папоротники) свои материалы,
+## чтобы uniform show_k прятал только его экземпляры, а не всю кору/листву с таким же материалом.
+var season_mats := {}   # вид -> [ShaderMaterial]
+var _season_clone := {}
+
+func seasonalize(kind: String, vars: Array) -> void:
+	if not season_mats.has(kind):
+		season_mats[kind] = []
+	for v in vars:
+		var m: Mesh = v[0]
+		for si in m.get_surface_count():
+			var src: Material = m.surface_get_material(si)
+			if src == null or not (src is ShaderMaterial):
+				continue
+			var key := kind + "#" + str(src.get_instance_id())
+			if not _season_clone.has(key):
+				var c := _clone_mat(src as ShaderMaterial)
+				_season_clone[key] = c
+				season_mats[kind].append(c)
+				fade_list.append(c)
+			(m as ArrayMesh).surface_set_material(si, _season_clone[key])
+
+## Копия материала с параметрами. ShaderMaterial.duplicate() в Godot 4.3 сбрасывает параметры шейдера
+## (у копии и у оригинала): сезонные виды (папоротник, цветы, кипрей, грибы) теряли свои цвета и
+## рисовались цветами шейдера по умолчанию — оранжево-жёлтыми осенью. Параметры переносим вручную.
+func _clone_mat(src: ShaderMaterial) -> ShaderMaterial:
+	var c := ShaderMaterial.new()
+	c.shader = src.shader
+	for u: Dictionary in src.shader.get_shader_uniform_list():
+		var un := String(u["name"])
+		var v: Variant = src.get_shader_parameter(un)
+		if v != null:
+			c.set_shader_parameter(un, v)
+	c.render_priority = src.render_priority
+	c.next_pass = src.next_pass
+	return c
+
 ## Варианты породы из GLB: [[ArrayMesh, высота], ...] или [] если породы нет в таблице.
 func model_variants(kind: String) -> Array:
 	if not MODEL_KINDS.has(kind):
@@ -1187,7 +1260,12 @@ func model_variants(kind: String) -> Array:
 	var spec: Array = MODEL_KINDS[kind]
 	var out := []
 	for i in int(spec[1]):
-		var v := model(spec[0], 7000 + i * 31 + kind.hash() % 97, float(spec[2]), spec[3], spec[4])
+		var ratio := 1.0
+		if lod:
+			ratio = LOD_FAR_RATIO.get(kind, 0.3)
+		elif REDUCE.has(kind):
+			ratio = float(REDUCE[kind])
+		var v := model(spec[0], 7000 + i * 31 + kind.hash() % 97, float(spec[2]), spec[3], spec[4], ratio)
 		if v.is_empty():
 			return []
 		# Keep the legacy placement/collision metadata contract while geometry comes from GLB.
@@ -1209,7 +1287,65 @@ func _collect_meshes(n: Node, out: Array) -> void:
 
 ## Одна модель: свой масштаб, наклон и скрутка на вариант; материал по имени меша
 ## (bark / foliage / cut / rock). COLOR.r — оттенок «от тени к свету», COLOR.g — осенняя доля.
-func model(file: String, seed_v: int, base_scale: float, bark_mat: String, foliage_mat: String) -> Array:
+## Доля треугольников дальней LOD-версии деревьев (дальше NEAR_R) и упрощение мелкой растительности,
+## у которой GLB слишком детальный для вида сверху (папоротник ~10 тыс. треугольников).
+const LOD_FAR_RATIO := {"spruce": 0.22, "fir": 0.22, "pine": 0.3, "cedar": 0.28, "larch": 0.24, "birch": 0.22, "aspen": 0.22, "alder": 0.3, "bush": 0.3, "fern": 0.3}
+const REDUCE := {"fern": 0.4, "bush": 0.55, "alder": 0.6, "moss": 0.6, "fireweed": 0.6, "flower": 0.6, "mushroom": 0.6, "reeds": 0.7}
+
+## Упрощение поверхности (meshoptimizer через SurfaceTool.generate_lod): вершины сначала сращиваются
+## по положению с усреднением нормалей, иначе плоские грани не имеют общих рёбер и не схлопываются.
+func _simplify(arr: Array, ratio: float) -> Array:
+	var verts: PackedVector3Array = arr[Mesh.ARRAY_VERTEX]
+	var idx: PackedInt32Array = arr[Mesh.ARRAY_INDEX] if arr[Mesh.ARRAY_INDEX] != null else PackedInt32Array()
+	if idx.is_empty() or ratio >= 0.99:
+		return arr
+	var nrm: PackedVector3Array = arr[Mesh.ARRAY_NORMAL]
+	var col: PackedColorArray = arr[Mesh.ARRAY_COLOR]
+	var uv: PackedVector2Array = arr[Mesh.ARRAY_TEX_UV] if arr[Mesh.ARRAY_TEX_UV] != null else PackedVector2Array()
+	var remap := {}
+	var nv := PackedVector3Array()
+	var nn := PackedVector3Array()
+	var nc := PackedColorArray()
+	var nu := PackedVector2Array()
+	var map_i := PackedInt32Array()
+	map_i.resize(verts.size())
+	for i in verts.size():
+		var p := verts[i]
+		var key := Vector3i(roundi(p.x * 400.0), roundi(p.y * 400.0), roundi(p.z * 400.0))
+		if remap.has(key):
+			var j: int = remap[key]
+			nn[j] += nrm[i]
+			map_i[i] = j
+		else:
+			remap[key] = nv.size()
+			map_i[i] = nv.size()
+			nv.append(p)
+			nn.append(nrm[i])
+			nc.append(col[i])
+			if not uv.is_empty():
+				nu.append(uv[i])
+	for i in nn.size():
+		nn[i] = nn[i].normalized()
+	var ni := PackedInt32Array()
+	ni.resize(idx.size())
+	for i in idx.size():
+		ni[i] = map_i[idx[i]]
+	var out := []
+	out.resize(Mesh.ARRAY_MAX)
+	out[Mesh.ARRAY_VERTEX] = nv
+	out[Mesh.ARRAY_NORMAL] = nn
+	out[Mesh.ARRAY_COLOR] = nc
+	if not uv.is_empty():
+		out[Mesh.ARRAY_TEX_UV] = nu
+	out[Mesh.ARRAY_INDEX] = ni
+	var st := SurfaceTool.new()
+	st.create_from_arrays(out)
+	var li: PackedInt32Array = st.generate_lod(0.35, maxi(int(float(ni.size()) * ratio) / 3 * 3, 3))
+	if li.size() >= 3 and li.size() < ni.size():
+		out[Mesh.ARRAY_INDEX] = li
+	return out
+
+func model(file: String, seed_v: int, base_scale: float, bark_mat: String, foliage_mat: String, ratio: float = 1.0) -> Array:
 	var packed := load(MODEL_DIR + file) as PackedScene
 	if packed == null:
 		push_warning("GLB model missing: " + file)
@@ -1244,7 +1380,11 @@ func model(file: String, seed_v: int, base_scale: float, bark_mat: String, folia
 				q = Vector3(q.x * sx, q.y * sy, q.z * sx)
 				verts[i] = q
 				s_top = maxf(s_top, q.y)
-				nrm[i] = (xf.basis * nrm[i]).normalized()
+				# Нормаль должна пройти обратное транспонирование всей деформации:
+				# исходный GLB transform → индивидуальная скрутка → наклон → масштаб.
+				var deform := Basis(Vector3(sx, 0, 0), Vector3(lean.x * sy, sy, lean.y * sy), Vector3(0, 0, sx))
+				var full_basis := deform * Basis(Vector3.UP, ang) * xf.basis
+				nrm[i] = (full_basis.inverse().transposed() * nrm[i]).normalized()
 			top = maxf(top, s_top)
 			for i in verts.size():
 				var shade := clampf(0.45 + 0.35 * nrm[i].y + 0.3 * (verts[i].y / maxf(s_top, 0.1)) + R(-0.06, 0.06), 0.25, 1.0)
@@ -1253,6 +1393,8 @@ func model(file: String, seed_v: int, base_scale: float, bark_mat: String, folia
 			arr[Mesh.ARRAY_NORMAL] = nrm
 			arr[Mesh.ARRAY_COLOR] = col
 			arr[Mesh.ARRAY_TANGENT] = null
+			if ratio < 0.99 and not nm.begins_with("rock"):
+				arr = _simplify(arr, ratio)
 			out.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr)
 			var key := bark_mat
 			if nm.begins_with("foliage"):

@@ -18,19 +18,53 @@ var reason := ""
 var _drag_id := -1
 var _press_pos := Vector2.ZERO
 var _press_t := 0
-var _ok_mat := StandardMaterial3D.new()
-var _bad_mat := StandardMaterial3D.new()
+var _ok_mat: ShaderMaterial
+var _bad_mat: ShaderMaterial
 var _tree_r := 0.3
 var _check_t := 0.0
 
+## Призрак: полупрозрачная заливка, яркий контур по краю силуэта (френель) и мягкое мерцание.
+## Зелёный — можно ставить, красный — нельзя. Второй проход рисует тонкую обводку.
+const GHOST_SHADER := "shader_type spatial;
+render_mode unshaded, cull_disabled, blend_mix, depth_draw_always;
+uniform vec4 col : source_color = vec4(0.45, 0.95, 0.45, 0.3);
+uniform float speed = 3.0;
+void fragment() {
+	float fr = pow(1.0 - clamp(abs(dot(normalize(NORMAL), normalize(VIEW))), 0.0, 1.0), 2.0);
+	float p = 0.5 + 0.5 * sin(TIME * speed);
+	ALBEDO = mix(col.rgb, vec3(1.0), fr * 0.4);
+	ALPHA = clamp(col.a * (0.8 + 0.3 * p) + fr * 0.45, 0.0, 0.7);
+}"
+const OUTLINE_SHADER := "shader_type spatial;
+render_mode unshaded, cull_front, blend_mix, depth_draw_never;
+uniform vec4 col : source_color = vec4(0.5, 1.0, 0.5, 0.9);
+uniform float speed = 3.0;
+void vertex() {
+	VERTEX += NORMAL * 0.04;
+}
+void fragment() {
+	float p = 0.5 + 0.5 * sin(TIME * speed);
+	ALBEDO = col.rgb;
+	ALPHA = col.a * (0.65 + 0.35 * p);
+}"
+
+func _ghost_mat(c: Color, edge: Color) -> ShaderMaterial:
+	var sh := Shader.new()
+	sh.code = GHOST_SHADER
+	var m := ShaderMaterial.new()
+	m.shader = sh
+	m.set_shader_parameter("col", c)
+	var osh := Shader.new()
+	osh.code = OUTLINE_SHADER
+	var om := ShaderMaterial.new()
+	om.shader = osh
+	om.set_shader_parameter("col", edge)
+	m.next_pass = om
+	return m
+
 func _ready() -> void:
-	for m: StandardMaterial3D in [_ok_mat, _bad_mat]:
-		m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-		m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-		m.cull_mode = BaseMaterial3D.CULL_DISABLED
-		m.no_depth_test = false
-	_ok_mat.albedo_color = Color(0.45, 0.95, 0.45, 0.42)
-	_bad_mat.albedo_color = Color(1.0, 0.3, 0.25, 0.45)
+	_ok_mat = _ghost_mat(Color(0.45, 0.95, 0.45, 0.24), Color(0.55, 1.0, 0.55, 0.9))
+	_bad_mat = _ghost_mat(Color(1.0, 0.3, 0.25, 0.26), Color(1.0, 0.4, 0.3, 0.95))
 
 func start() -> void:
 	active = true
@@ -47,26 +81,26 @@ func select(k: String) -> void:
 	kind = k
 	if k == "":
 		return
-	var g = camp.geo
-	match k:
-		"campfire":
-			ghost = g.campfire()
-		"leanto":
-			ghost = g.lean_to()
-		"tree_shelter":
-			ghost = g.tree_shelter()
-		"snow_shelter":
-			ghost = g.snow_shelter()
-		"cache":
-			ghost = g.cache()
-		"chop_block":
-			ghost = g.chop_block()
-		"cabin":
-			ghost = g.cabin(GEO.NC, 1.0, [])
+	if k == "cabin":
+		ghost = camp.geo.cabin(GEO.NC, 1.0, [])
+	else:
+		ghost = camp.make_node(k)
+		# силок: призрак без добычи; огонь и дым в призраке не нужны
+		for nm: String in ["caught", "flames", "light", "smoke", "load_meat", "load_fish", "load_hide"]:
+			var nn: Node = ghost.get_node_or_null(nm)
+			if nn != null:
+				nn.queue_free()
 	GEO.ghostify(ghost, _ok_mat)
 	add_child(ghost)
 	var hero: Node3D = main.hero
 	var fwd := Vector3(sin(hero.body.rotation.y), 0, cos(hero.body.rotation.y))
+	# призрак — «вглубь» экрана от героя, а не к камере: иначе его закрывает полоса карточек внизу
+	var cam: Camera3D = get_viewport().get_camera_3d()
+	if cam != null:
+		var cf := -cam.global_transform.basis.z
+		cf.y = 0.0
+		if cf.length() > 0.1:
+			fwd = cf.normalized()
 	var d := 5.5 if k == "cabin" else 3.0
 	gpos = hero.position + fwd * d
 	gyaw = atan2(fwd.x, fwd.z) + PI
@@ -140,15 +174,21 @@ func _validate() -> Array:
 	if Vector2(gpos.x - main.hero.position.x, gpos.z - main.hero.position.z).length() > 30.0:
 		return [false, "Слишком далеко"]
 	var d: Dictionary = camp.DEFS[kind]
-	if kind != "cabin" and not camp.can_pay(d["cost"]):
+	if kind != "cabin" and not (kind in camp.SITE_TYPES and not bool(main.get("creative_mode"))) and not camp.can_pay(d["cost"]):
 		return [false, "Не хватает припасов"]
 	if kind == "tree_shelter" and not bool(get_meta("tree", false)):
 		return [false, "Нужно дерево рядом"]
+	if kind == "well" and not _near_water(gpos, 32.0):
+		return [false, "Колодец копают у воды"]
 	if kind == "snow_shelter":
 		if not camp.has_shovel():
 			return [false, "Нужна лопата"]
 		if main.feet == null or main.feet.snow_depth(gpos.x, gpos.z) < 0.25:
 			return [false, "Мало снега — нужен сугроб"]
+	if kind == "garden_bed":
+		var gr := _garden_ground()
+		if gr != "":
+			return [false, gr]
 	var circles: Array = camp.world_circles(kind, gpos, gyaw)
 	var hmin := 1e9
 	var hmax := -1e9
@@ -173,10 +213,42 @@ func _validate() -> Array:
 			return [false, "Место занято"]
 		if camp.overlaps(c.x, c.y, c.z):
 			return [false, "Мешает другая постройка"]
-	var lim := 0.9 if kind == "cabin" else 0.6
+	var lim := 0.9 if kind == "cabin" else (0.3 if kind == "garden_bed" else 0.6)
 	if hmax - hmin > lim:
 		return [false, "Слишком круто"]
 	return [true, ""]
+
+## Грядка: нужна лопата и сухая, ровная, не скальная земля на свету (не болото, не топь, не снег, не чаща).
+func _garden_ground() -> String:
+	if not camp.has_shovel():
+		return "Нужна лопата"
+	var pts: Array = [Vector2(gpos.x, gpos.z)]
+	for c: Vector3 in camp.world_circles(kind, gpos, gyaw):
+		pts.append(Vector2(c.x, c.y))
+	for q: Vector2 in pts:
+		if main.zone(q.x, q.y) == 2 or main.swamp_depth_at(q.x, q.y) > 0.05 or main.wet_k(q.x, q.y, main.height(q.x, q.y)) > 0.1:
+			return "Болото: земля не держит"
+		if main.cliff_k(q.x, q.y) > 0.35:
+			return "Голая скала: грядку не вскопать"
+		if main.feet != null and main.feet.snow_depth(q.x, q.y) > 0.12:
+			return "Под снегом: сперва расчистите"
+		if main.forest_density(q.x, q.y) > 0.78:
+			return "Чаща: мало света для грядки"
+	if float(main.weather.ice) > 0.6 and float(main.weather.temp) < -3.0:
+		return "Земля промёрзла"
+	return ""
+
+## Есть ли вода (река, озеро, сырая низина) не дальше r метров.
+func _near_water(p: Vector3, r: float) -> bool:
+	if main.river_dist(p.x, p.z) < r * 0.6 or main.lake_k(p.x, p.z) > 0.05:
+		return true
+	for k in 12:
+		var a := TAU * k / 12.0
+		for d in [r * 0.4, r * 0.8]:
+			var q := Vector2(p.x + cos(a) * d, p.z + sin(a) * d)
+			if main.height(q.x, q.y) < main.water_level(q.x, q.y) - 0.05:
+				return true
+	return false
 
 ## Поставить (если можно). Возвращает true при успехе.
 func confirm() -> bool:
@@ -185,14 +257,20 @@ func confirm() -> bool:
 		main._say(reason)
 		return false
 	var d: Dictionary = camp.DEFS[kind]
-	if kind != "cabin":
+	var as_site: bool = kind in camp.SITE_TYPES and not bool(main.get("creative_mode"))
+	if kind != "cabin" and not as_site:
 		camp.pay(d["cost"])
-	camp.place(kind, gpos, gyaw)
-	main._say(("Заложена стройка: " if kind == "cabin" else "Построено: ") + String(d["name"]).to_lower())
+	var placed: Dictionary = camp.place(kind, gpos, gyaw, {"stage": "site", "have": {}} if as_site else {})
+	# В творческом режиме изба должна появляться готовой, а не оставаться площадкой.
+	if kind == "cabin" and bool(main.get("creative_mode")):
+		camp.start_building(placed)
+	main._say(("Построено: " if (kind != "cabin" and not as_site) or bool(main.get("creative_mode")) else "Заложена стройка: ") + String(d["name"]).to_lower())
 	var k := kind
 	select("")
-	if k == "cabin":
+	if k == "cabin" and not bool(main.get("creative_mode")):
 		main._say("Вносите брёвна, мох, глину, доски и камни на стройку")
+	elif as_site:
+		main._say("Подойдите к площадке и откройте «Стройка»: туда кладут материалы из рюкзака")
 	return true
 
 # ---------- касания ----------

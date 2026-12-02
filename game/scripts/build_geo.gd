@@ -38,6 +38,13 @@ func _init(p) -> void:
 		m.set_shader_parameter("mode", k[1])
 		m.set_shader_parameter("no_fade", k[2])
 		mats[k[0]] = m
+	# внутри избы снег и мокрость не ложатся: у мебели, печи и пола свои материалы, погода их не трогает
+	for k2: Array in [["wood", 1, true], ["end", 2, true], ["paint", 0, true], ["facet", 3, false]]:
+		var mi2 := ShaderMaterial.new()
+		mi2.shader = BUILD_SH
+		mi2.set_shader_parameter("mode", k2[1])
+		mi2.set_shader_parameter("no_fade", k2[2])
+		mats[String(k2[0]) + "_in"] = mi2
 	mats["facet"].set_shader_parameter("stroke_k", 0.08)
 	mats["facet_n"].set_shader_parameter("stroke_k", 0.12)
 	var st := ShaderMaterial.new()
@@ -47,6 +54,9 @@ func _init(p) -> void:
 	var fur := ShaderMaterial.new()
 	fur.shader = load("res://shaders/paint/fur.gdshader")
 	mats["fur"] = fur
+	var fur_in := ShaderMaterial.new()
+	fur_in.shader = load("res://shaders/paint/fur.gdshader")
+	mats["fur_in"] = fur_in
 	mats["bark"] = pv.mats["bark"]
 	mats["spruce"] = pv.mats["fir"]
 	mats["spruce_card"] = pv.mats["fir_card"]
@@ -65,7 +75,12 @@ func weather_mats() -> Array:
 
 # ---------- сборка меша ----------
 
+const _INDOOR_KEYS := ["wood", "end", "paint", "facet", "fur"]
+var _indoor := false   # true — строим мебель и печь: поверхности без снега
+
 func S(key: String) -> SurfaceTool:
+	if _indoor and key in _INDOOR_KEYS:
+		key += "_in"
 	if not _st.has(key):
 		var st := SurfaceTool.new()
 		st.begin(Mesh.PRIMITIVE_TRIANGLES)
@@ -817,8 +832,8 @@ func _shovel(p: Vector3, yaw: float) -> void:
 
 # ---------- изба ----------
 
-const CW := 4.0       # сруб по осям брёвен, X
-const CD := 4.4       # сруб по осям брёвен, Z
+const CW := 5.4       # сруб по осям брёвен, X (было 4,0 — снаружи изба выглядела сараем рядом с героем)
+const CD := 6.0       # сруб по осям брёвен, Z (было 4,4)
 const LR := 0.135     # радиус бревна
 const CH := 0.215     # шаг венца
 const NC := 11        # венцов
@@ -853,8 +868,7 @@ func cabin(crowns: int, roof: float, gh: Array) -> Node3D:
 	for i in pads.size():
 		var p: Vector2 = pads[i]
 		var g: float = gh[mini(i, gh.size() - 1)] if gh.size() > 0 else 0.0
-		var hh := maxf(Y0 - g + 0.05, 0.15)
-		stone(Vector3(p.x, g - 0.1, p.y), Vector3(0.4, hh * 0.62, 0.36), rng.randf() * TAU, 0.4)
+		_footing(Vector3(p.x, g, p.y), 0.4, 0.36, 0.6)
 	emit(root, "pads")
 	var built := mini(crowns, NC)
 	# два прохода: всё, кроме верха передней стены, и верх передней стены (прячется в интерьере)
@@ -893,7 +907,8 @@ func cabin(crowns: int, roof: float, gh: Array) -> Node3D:
 	if built > 0:
 		_floor()
 		# крыльцо: бревно-ступень и площадка из доски
-		logp(Vector3(-0.55, 0.16, hz + 0.45), Vector3(0.55, 0.16, hz + 0.45), 0.15, 0.15, C_LOG)
+		var sty := clampf(_gnd(gh, 0.0, hz + 0.45) + 0.16, -0.6, 0.3)    # ступень лежит на земле, а не висит на склоне
+		logp(Vector3(-0.55, sty, hz + 0.45), Vector3(0.55, sty, hz + 0.45), 0.15, 0.15, C_LOG)
 		box("wood", Transform3D(Basis(), Vector3(0, floor_y() - 0.07, hz + 0.22)), Vector3(1.1, 0.06, 0.45), C_PLANK)
 		emit(root, "floor")
 	if built >= NC and roof > 0.0:
@@ -909,7 +924,223 @@ func cabin(crowns: int, roof: float, gh: Array) -> Node3D:
 		rl.position = Vector3(0.6, top_y() - 0.2, 0.5)
 		rl.visible = false
 		root.add_child(rl)
+	_cabin_extras(root, built, roof, gh)
 	return root
+
+
+# ---------- избы: цоколь, крыльцо с навесом, ставни, дровник, бочка, фонарь, окна, ковёр, травы ----------
+
+static var _halo_sh: Shader = null
+
+## Мягкое свечение-ореол вокруг источника света (всегда повёрнут к камере).
+func _halo(parent: Node3D, nm: String, pos: Vector3, size: float, col: Color, k: float) -> MeshInstance3D:
+	if _halo_sh == null:
+		_halo_sh = Shader.new()
+		_halo_sh.code = "shader_type spatial;\nrender_mode unshaded, blend_add, cull_disabled, depth_draw_never;\nuniform vec3 col;\nuniform float k;\nvoid vertex() {\n\tMODELVIEW_MATRIX = VIEW_MATRIX * mat4(INV_VIEW_MATRIX[0], INV_VIEW_MATRIX[1], INV_VIEW_MATRIX[2], MODEL_MATRIX[3]);\n}\nvoid fragment() {\n\tfloat d = clamp(length(UV - 0.5) * 2.0, 0.0, 1.0);\n\tfloat a = pow(1.0 - d, 2.4);\n\tALBEDO = col * a * k;\n}\n"
+	var mi := MeshInstance3D.new()
+	mi.name = nm
+	var q := QuadMesh.new()
+	q.size = Vector2(size, size)
+	mi.mesh = q
+	var m := ShaderMaterial.new()
+	m.shader = _halo_sh
+	m.set_shader_parameter("col", Vector3(col.r, col.g, col.b))
+	m.set_shader_parameter("k", k)
+	mi.material_override = m
+	mi.position = pos
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	parent.add_child(mi)
+	return mi
+
+func _mat_glow(c: Color, e: float) -> StandardMaterial3D:
+	var m := StandardMaterial3D.new()
+	m.albedo_color = c * 0.3
+	m.emission_enabled = true
+	m.emission = c
+	m.emission_energy_multiplier = e
+	m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	m.cull_mode = BaseMaterial3D.CULL_DISABLED   # стекло и огни видны с обеих сторон, порядок обхода не важен
+	return m
+
+func _glow_quad(parent: Node3D, nm: String, a: Vector3, b: Vector3, c: Vector3, d: Vector3, col: Color, e: float) -> MeshInstance3D:
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	for v: Vector3 in [a, b, c, a, c, d]:
+		st.add_vertex(v)
+	st.generate_normals()
+	var mi := MeshInstance3D.new()
+	mi.name = nm
+	mi.mesh = st.commit()
+	mi.material_override = _mat_glow(col, e)
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	parent.add_child(mi)
+	return mi
+
+## Высота земли под точкой (x, z) в осях избы: билинейно по четырём углам (gh[0..3]:
+## (-hx,-hz), (hx,-hz), (-hx,hz), (hx,hz)); за пределами — продолжение склона.
+func _gnd(gh: Array, x: float, z: float) -> float:
+	if gh.size() < 4:
+		return 0.0
+	var u := x / CW + 0.5
+	var v := z / CD + 0.5
+	var g := float(gh[0]) * (1.0 - u) * (1.0 - v) + float(gh[1]) * u * (1.0 - v) + float(gh[2]) * (1.0 - u) * v + float(gh[3]) * u * v
+	return clampf(g, -1.6, 1.0)
+
+const FOOT_DIG := 0.65    # на сколько цоколь уходит под землю (не парит на склоне)
+
+## Камень цоколя: низ на FOOT_DIG ниже земли g, верх чуть выше низа венца (Y0), под бревном.
+func _footing(c: Vector3, sx: float, sz: float, shade: float) -> void:
+	var top := Y0 + 0.32    # ссечки камня срезают верх: берём с запасом, края не рваные
+	var h := maxf(top - (c.y - FOOT_DIG), 0.3)       # полная высота камня
+	var sy := h / 1.44                               # у камня: низ ≈ c.y - 0.09·sy, верх ≈ c.y + 1.35·sy
+	stone(Vector3(c.x, c.y - FOOT_DIG + 0.09 * sy, c.z), Vector3(sx, sy, sz), rng.randf() * TAU, shade)
+
+func _cabin_extras(root: Node3D, built: int, roof: float, gh: Array) -> void:
+	var hx := CW * 0.5
+	var hz := CD * 0.5
+	# цоколь: полевой камень по периметру между угловыми опорами, на высоте земли у ближайшего угла
+	if built > 0:
+		var corners := [Vector2(-hx, -hz), Vector2(hx, -hz), Vector2(hx, hz), Vector2(-hx, hz)]
+		for i in 4:
+			var a: Vector2 = corners[i]
+			var b: Vector2 = corners[(i + 1) % 4]
+			var n := int(a.distance_to(b) / 0.2)
+			for j in range(0, n + 1):
+				var t := float(j) / n
+				var p := a.lerp(b, t)
+				_footing(Vector3(p.x, _gnd(gh, p.x, p.y), p.y), 0.34 + rng.randf() * 0.06, 0.3 + rng.randf() * 0.06, 0.5 + rng.randf() * 0.3)
+		emit(root, "plinth")
+	if built < NC or roof < 1.0:
+		return
+	var fy := floor_y()
+	var ytop := top_y() + LR
+	# навес над крыльцом: две стойки, скат из плашек, раскосы; прячется в разрезе (cut)
+	var pz := hz + 1.3
+	for sx: float in [-1.0, 1.0]:
+		logp(Vector3(sx * 1.0, _gnd(gh, sx * 1.0, pz) - 0.35, pz), Vector3(sx * 1.0, 2.3, pz), 0.07, 0.065, C_LOG * 0.95, "wood", true, 8)
+		plank("wood", Vector3(sx * 1.0, 1.95, pz), Vector3(sx * 0.65, 2.3, hz + 0.45), Vector3(1, 0, 0), 0.07, 0.07, C_PLANK * 0.8)
+	logp(Vector3(-1.15, 2.32, pz), Vector3(1.15, 2.32, pz), 0.08, 0.08, C_LOG, "wood", true, 8)
+	for k in 7:
+		var x := -1.3 + k * 0.435
+		var c := C_ROOF * rng.randf_range(0.8, 1.05)
+		plank("wood_f", Vector3(x, 2.78, hz + 0.02), Vector3(x, 2.4, pz + 0.18), Vector3(1, 0, 0), 0.42, 0.04, c)
+		plank("wood_f", Vector3(x + 0.12, 2.74, hz + 0.1), Vector3(x + 0.12, 2.36, pz + 0.32), Vector3(1, 0, 0), 0.2, 0.025, c * 0.9)
+	# скамья у стены справа от двери и колода-подставка слева
+	box("wood", Transform3D(Basis(), Vector3(1.55, 0.44, hz + 0.32)), Vector3(1.0, 0.05, 0.3), C_PLANK * 0.9)
+	for sx2: float in [1.15, 1.95]:
+		var gl := minf(_gnd(gh, sx2, hz + 0.32), 0.0) - 0.05    # ножки скамьи уходят до земли
+		box("wood", Transform3D(Basis(), Vector3(sx2, (0.42 + gl) * 0.5, hz + 0.32)), Vector3(0.06, 0.42 - gl, 0.26), C_PLANK * 0.75)
+	emit(root, "porch").set_meta("cut", true)
+	# фонарь у двери (кованый, со стеклом): светится ночью
+	var lp := Vector3(0.62, 2.0, pz)
+	logp(Vector3(0.62, 2.32, pz), lp + Vector3(0, 0.12, 0), 0.006, 0.006, C_IRON, "paint", false, 4, 0.0)
+	box("paint", Transform3D(Basis(), lp + Vector3(0, 0.1, 0)), Vector3(0.14, 0.03, 0.14), C_IRON)
+	box("paint", Transform3D(Basis(), lp + Vector3(0, -0.12, 0)), Vector3(0.12, 0.03, 0.12), C_IRON)
+	for cx: float in [-0.05, 0.05]:
+		for cz: float in [-0.05, 0.05]:
+			box("paint", Transform3D(Basis(), lp + Vector3(cx, -0.01, cz)), Vector3(0.012, 0.2, 0.012), C_IRON)
+	emit(root, "lantern_frame").set_meta("cut", true)
+	var lg := MeshInstance3D.new()
+	lg.name = "lantern_glow"
+	var sm := SphereMesh.new()
+	sm.radius = 0.075
+	sm.height = 0.15
+	sm.radial_segments = 8
+	sm.rings = 4
+	lg.mesh = sm
+	lg.material_override = _mat_glow(Color(1.0, 0.68, 0.3), 3.2)
+	lg.position = lp + Vector3(0, -0.02, 0)
+	lg.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	root.add_child(lg)
+	_halo(root, "lantern_halo", lp + Vector3(0, -0.02, 0.05), 1.5, Color(1.0, 0.62, 0.26), 0.9)
+	var pl := OmniLight3D.new()
+	pl.name = "porch_light"
+	pl.light_color = Color(1.0, 0.66, 0.32)
+	pl.omni_range = 8.0
+	pl.light_energy = 2.2
+	pl.position = lp + Vector3(0, -0.05, 0.1)
+	root.add_child(pl)
+	# ставни у окна (на стене +X): крашеные, чуть приоткрыты; наличник «кокошник» уже есть
+	var y_lo := Y0 + LR + 6.0 * CH - LR + 0.02
+	var y_hi := Y0 + LR + 7.0 * CH + LR - 0.02
+	var xs := hx + LR + 0.06
+	for sz3: float in [-1.0, 1.0]:
+		var sh := Transform3D(Basis(Vector3.UP, sz3 * 0.35), Vector3(xs + 0.04, (y_lo + y_hi) * 0.5, sz3 * (WIN.x + 0.2)))
+		box("paint", sh, Vector3(0.035, y_hi - y_lo + 0.04, 0.26), Color(0.2, 0.34, 0.33))
+		box("paint", Transform3D(sh.basis, sh.origin + sh.basis * Vector3(0.025, 0, 0)), Vector3(0.012, 0.05, 0.22), Color(0.82, 0.74, 0.55))
+		box("paint", Transform3D(sh.basis, sh.origin + sh.basis * Vector3(0.025, 0.2, 0)), Vector3(0.012, 0.05, 0.22), Color(0.82, 0.74, 0.55))
+	# дровник вдоль левой стены: поленья торцом к стене, внахлёст со стеной
+	var wx := -hx - 0.55
+	for row in 7:
+		var cnt := 13 - int(row / 2)
+		for col in cnt:
+			var z := -0.3 + col * 0.17 + rng.randf_range(-0.01, 0.01)
+			var y := 0.1 + row * 0.115 + rng.randf_range(-0.01, 0.01) + _gnd(gh, wx, z)
+			logp(Vector3(wx - 0.27, y, z), Vector3(wx + 0.27, y, z), 0.062, 0.062, C_LOG * rng.randf_range(0.75, 1.1), "wood", true, 7, 0.1)
+	# навес над дровами: две жерди и тёс
+	box("wood_f", Transform3D(Basis(Vector3.FORWARD, 0.15), Vector3(wx - 0.05, 1.2 + _gnd(gh, wx, 0.8), 0.8)), Vector3(0.9, 0.04, 2.5), C_ROOF * 0.85)
+	emit(root, "woodpile")
+	# бочка у крыльца
+	var bp := Vector3(1.75, _gnd(gh, 1.75, hz + 0.95), hz + 0.95)
+	lathe("paint", bp, [Vector2(0.22, 0.0), Vector2(0.27, 0.2), Vector2(0.29, 0.45), Vector2(0.27, 0.7), Vector2(0.22, 0.9), Vector2(0.0, 0.9)], Color(0.4, 0.28, 0.17), 12)
+	for hy: float in [0.12, 0.45, 0.78]:
+		lathe("paint", bp, [Vector2(0.27 + hy * 0.0, hy - 0.02), Vector2(0.3, hy), Vector2(0.27, hy + 0.02)], C_IRON, 12)
+	emit(root, "barrel")
+	# окна ночью: тёплый свет из слюды и оконных пазов; включается снаружи, пока в избе тепло
+	var wy := (y_lo + y_hi) * 0.5
+	var ww := WIN.x - 0.05
+	var wh := (y_hi - y_lo) * 0.5 - 0.05
+	var gx := hx + 0.015
+	var gm := _glow_quad(root, "window_glow", Vector3(gx, wy - wh, -ww), Vector3(gx, wy - wh, ww), Vector3(gx, wy + wh, ww), Vector3(gx, wy + wh, -ww), Color(1.0, 0.62, 0.28), 1.7)
+	var wl := OmniLight3D.new()
+	wl.name = "window_light"
+	wl.light_color = Color(1.0, 0.6, 0.28)
+	wl.omni_range = 7.0
+	wl.light_energy = 1.6
+	wl.position = Vector3(gx + 0.9, wy - 0.1, 0.0)
+	root.add_child(wl)
+	var wh_ := _halo(root, "window_halo", Vector3(gx + 0.03, wy, 0.0), 2.6, Color(1.0, 0.58, 0.24), 0.55)
+	wh_.rotation = Vector3.ZERO
+	# убранство внутри: ковёр, травы под потолком, занавески
+	_interior_decor(root)
+
+func _interior_decor(root: Node3D) -> void:
+	_indoor = true
+	var ih := inner_half()
+	var fy := floor_y()
+	# домотканый ковёр-дорожка и круглый половик у печи
+	var rc := Vector3(0.2, fy + 0.008, 0.35)
+	var rb := Basis(Vector3.UP, 0.06)
+	box("paint", Transform3D(rb, rc), Vector3(1.35, 0.012, 2.3), Color(0.38, 0.14, 0.1, 0))
+	for k in 5:
+		var off := -0.9 + k * 0.45
+		box("paint", Transform3D(rb, rc + rb * Vector3(0, 0.003, off)), Vector3(1.2, 0.012, 0.09), Color(0.72, 0.6, 0.38, 0) if k % 2 == 0 else Color(0.16, 0.2, 0.18, 0))
+	box("paint", Transform3D(rb, rc + rb * Vector3(0, 0.002, 0)), Vector3(1.28, 0.012, 2.2), Color(0.46, 0.2, 0.13, 0))
+	lathe("paint", Vector3(-ih.x + 1.3, fy + 0.004, -ih.y + 2.35), [Vector2(0.55, 0.0), Vector2(0.55, 0.012), Vector2(0.0, 0.014)], Color(0.28, 0.26, 0.2, 0), 14)
+	# жердь под потолком вдоль задней стены, на ней пучки трав и гирлянда лука
+	var py := top_y() - 0.45
+	logp(Vector3(-ih.x + 0.1, py, -ih.y + 0.28), Vector3(ih.x - 0.1, py, -ih.y + 0.28), 0.03, 0.03, C_LOG * 0.9, "wood", true, 6)
+	for k in 8:
+		var x := -ih.x + 1.9 + k * 0.28
+		var kind := k % 3
+		var col := Color(0.42, 0.5, 0.24, 0) if kind == 0 else (Color(0.68, 0.58, 0.26, 0) if kind == 1 else Color(0.54, 0.36, 0.2, 0))
+		logp(Vector3(x, py, -ih.y + 0.28), Vector3(x, py - 0.12, -ih.y + 0.28), 0.004, 0.004, C_FIBER, "paint", false, 4, 0.0)
+		lathe("paint", Vector3(x, py - 0.12, -ih.y + 0.28), [Vector2(0.002, 0.0), Vector2(0.05, -0.1), Vector2(0.075, -0.3), Vector2(0.0, -0.32)], col, 7)
+	# льняные занавески по бокам окна (стена +X)
+	var xin := ih.x - 0.03
+	var y_lo := Y0 + LR + 6.0 * CH - LR
+	var y_hi := Y0 + LR + 7.0 * CH + LR
+	for sz: float in [-1.0, 1.0]:
+		for q in 4:
+			var zc := sz * (WIN.x + 0.05 + q * 0.04)
+			var sway := sin(q * 1.7) * 0.02
+			box("paint", Transform3D(Basis(), Vector3(xin - sway, (y_lo + y_hi) * 0.5 - 0.05, zc)), Vector3(0.012, (y_hi - y_lo) + 0.1, 0.045), Color(0.8, 0.72, 0.56, 0) * rng.randf_range(0.9, 1.05))
+	box("wood", Transform3D(Basis(), Vector3(xin + 0.01, y_hi + 0.1, 0)), Vector3(0.03, 0.03, WIN.x * 2.0 + 0.45), C_PLANK * 0.7)
+	# оклад иконы-образа в красном углу: полочка и лампадка
+	box("wood", Transform3D(Basis(), Vector3(-ih.x + 0.1, top_y() - 0.9, ih.y - 0.35)), Vector3(0.18, 0.03, 0.4), C_PLANK * 0.85)
+	var emit_name := "decor"
+	emit(root, emit_name)
+	_indoor = false
 
 ## Бревно с проёмом: два отрезка с торцами у краёв проёма. axis 0 — X, 2 — Z.
 func _log_split(a: Vector3, b: Vector3, lo: float, hi: float, col: Color, axis: int) -> void:
@@ -1016,25 +1247,36 @@ func _roof(k: float) -> void:
 	logp(Vector3(0, ridge_y - 0.12, -zl), Vector3(0, ridge_y - 0.12, zl), 0.11, 0.1, C_LOG * 0.95)
 	if k < 0.55:
 		return
-	# тёс: от конька к свесу, нижний ряд с зазорами, верхний закрывает зазоры
+	# тёс: плашки внахлёст рядами от свеса к коньку, верхний ряд лежит поверх нижнего;
+	# ряды смещены на полплашки, часть плашек позеленела от мха (больше на теневом скате)
 	var slope_len := sqrt((hx + EAVE) * (hx + EAVE) + ROOF_H * ROOF_H) + 0.05
-	var nboard := int((zl * 2.0 + 0.2) / 0.24)
+	var ncol := int((zl * 2.0 + 0.2) / 0.19)
+	var rows := int(ceil(slope_len / 0.3))
+	var row_h := slope_len / float(rows)
 	var cover := clampf((k - 0.55) / 0.35, 0.0, 1.0)
 	for sx: float in [-1.0, 1.0]:
 		var top := Vector3(sx * 0.02, ridge_y, 0)
 		var dn := Vector3(sx * (hx + EAVE), -ROOF_H, 0).normalized()
 		var nrm := Vector3(sx * ROOF_H, hx + EAVE, 0).normalized()
-		for layer in 2:
-			for b in nboard:
-				if float(b) / nboard > cover * 1.05:
+		var mossy := 0.3 if sx > 0.0 else 0.12
+		for r in rows:
+			var s_low := (r + 1) * row_h       # нижний край ряда, расстояние от конька
+			for b in ncol:
+				if float(b) / ncol > cover * 1.05:
 					continue
-				var z := -zl - 0.1 + 0.24 * (b + 0.5 + 0.5 * layer)
+				var z := -zl - 0.1 + 0.19 * (b + 0.5 + 0.5 * (r % 2))
 				if z > zl + 0.1:
 					continue
-				var len_k := slope_len + rng.randf_range(-0.06, 0.04)
-				var a := top + Vector3(0, 0, z) + nrm * (0.03 + layer * 0.035)
-				var e := a + dn * len_k
-				plank("wood_f", a, e, Vector3(0, 0, 1), 0.2 if layer == 0 else 0.15, 0.03, C_ROOF * rng.randf_range(0.85, 1.08))
+				var lenp := row_h * 2.1 + rng.randf_range(-0.03, 0.03)
+				var low_pt := top + dn * (s_low + rng.randf_range(-0.02, 0.02)) + Vector3(0, 0, z) + nrm * 0.045
+				var up_pt := low_pt - dn * lenp - nrm * 0.03
+				var tone := rng.randf_range(0.78, 1.1)
+				var col := C_ROOF * tone
+				if rng.randf() < mossy * float(r) / float(rows):
+					col = C_MOSS * rng.randf_range(0.7, 1.0)
+				elif rng.randf() < 0.18:
+					col = C_LOG * rng.randf_range(0.75, 0.95)   # свежая плашка потемнее, другого тона
+				plank("wood_f", up_pt, low_pt, Vector3(0, 0, 1), 0.176, 0.022, col)
 	if k < 0.95:
 		return
 	# охлупень: толстое бревно на коньке
@@ -1063,24 +1305,25 @@ static func chimney_top() -> Vector3:
 
 ## Русская печь в заднем левом углу: опечек, побелённое тело, шесток, устье аркой,
 ## печурки, лежанка, труба до потолка. Возвращает узел: "body", "mouth_fire" (пламя в устье).
-func stove() -> Node3D:
+func stove(at: Vector2 = Vector2(INF, INF), floor_h: float = INF) -> Node3D:
 	rng.seed = 1001
+	_indoor = true
 	var root := Node3D.new()
-	var fy := floor_y()
+	var fy := floor_y() if floor_h == INF else floor_h
 	var ih := inner_half()
-	var x0 := -ih.x + 0.02
+	var x0 := (-ih.x + 0.02) if at.x == INF else at.x
 	var x1 := x0 + 1.35
-	var z0 := -ih.y + 0.02
+	var z0 := (-ih.y + 0.02) if at.y == INF else at.y
 	var z1 := z0 + 1.65
 	var cx := (x0 + x1) * 0.5
 	var cz := (z0 + z1) * 0.5
 	# опечек — сруб из брусьев под печью
 	box("wood", Transform3D(Basis(), Vector3(cx, fy + 0.2, cz)), Vector3(x1 - x0, 0.4, z1 - z0), C_PLANK * 0.75)
 	# тело печи, слегка неровное, с выступом-карнизом
-	_lumpy_box(Vector3(cx, fy + 0.4, cz), Vector3(x1 - x0 - 0.04, 1.05, z1 - z0 - 0.04), C_PLASTER)
-	_lumpy_box(Vector3(cx, fy + 1.45, cz), Vector3(x1 - x0 + 0.04, 0.08, z1 - z0 + 0.04), C_PLASTER * 0.97)
+	_lumpy_box(Vector3(cx, fy + 0.4, cz), Vector3(x1 - x0 - 0.04, 1.05, z1 - z0 - 0.04), (C_PLASTER * 0.78))
+	_lumpy_box(Vector3(cx, fy + 1.45, cz), Vector3(x1 - x0 + 0.04, 0.08, z1 - z0 + 0.04), (C_PLASTER * 0.78) * 0.97)
 	# шесток перед устьем (смотрит в +Z)
-	_lumpy_box(Vector3(cx, fy + 0.4, z1 - 0.02), Vector3(x1 - x0 - 0.1, 0.45, 0.35), C_PLASTER)
+	_lumpy_box(Vector3(cx, fy + 0.4, z1 - 0.02), Vector3(x1 - x0 - 0.1, 0.45, 0.35), (C_PLASTER * 0.78))
 	# устье: тёмная арка в лицевой стене над шестком
 	var mz := z1 - 0.02 + 0.001
 	var mc := Vector3(cx, fy + 0.86, mz)
@@ -1103,12 +1346,16 @@ func stove() -> Node3D:
 		var nc := Vector3(x1 - 0.02 + 0.001, fy + 1.05, z0 + 0.45 + k2 * 0.5)
 		quad("paint", nc + Vector3(0, -0.1, -0.1), nc + Vector3(0, -0.1, 0.1), nc + Vector3(0, 0.1, 0.1), nc + Vector3(0, 0.1, -0.1), Color(0.3, 0.28, 0.25, 0))
 	# труба до потолка
-	_lumpy_box(Vector3(cx + 0.25, fy + 1.49, z0 + 0.35), Vector3(0.5, 2.2, 0.5), C_PLASTER * 0.98)
+	_lumpy_box(Vector3(cx + 0.25, fy + 1.49, z0 + 0.35), Vector3(0.5, 2.2, 0.5), (C_PLASTER * 0.78) * 0.98)
+	# медный чайник и чугунок на печи
+	lathe("paint", Vector3(cx - 0.18, fy + 1.53, cz + 0.2), [Vector2(0.0, 0.0), Vector2(0.11, 0.0), Vector2(0.14, 0.07), Vector2(0.13, 0.16), Vector2(0.08, 0.2), Vector2(0.04, 0.22), Vector2(0.0, 0.22)], Color(0.62, 0.36, 0.2, 0), 12)
+	lathe("paint", Vector3(cx + 0.28, fy + 1.53, cz + 0.35), [Vector2(0.0, 0.0), Vector2(0.14, 0.0), Vector2(0.17, 0.1), Vector2(0.15, 0.16), Vector2(0.0, 0.15)], C_IRON, 12)
 	# дрова у печи
 	for k3 in 5:
 		var y := fy + 0.05 + (k3 / 3) * 0.1
 		_split_wood(Vector3(x1 + 0.12 + (k3 % 3) * 0.12, y, z1 - 0.1), Vector3(x1 + 0.12 + (k3 % 3) * 0.12, y, z1 - 0.55), 0.045)
 	emit(root, "body")
+	_indoor = false
 	# огонь в устье
 	var fl := MeshInstance3D.new()
 	fl.name = "mouth_fire"
@@ -1130,7 +1377,7 @@ func stove() -> Node3D:
 	lt.name = "light"
 	lt.light_color = Color(1.0, 0.6, 0.3)
 	lt.omni_range = 4.5
-	lt.light_energy = 1.4
+	lt.light_energy = 0.8
 	lt.position = Vector3(cx, fy + 1.0, mz + 0.4)
 	root.add_child(lt)
 	return root
@@ -1176,6 +1423,7 @@ func _lumpy_box(base_c: Vector3, size: Vector3, col: Color) -> void:
 ## Мебель: начало — середина основания на полу, лицом в +Z.
 func furniture(kind: String) -> Node3D:
 	rng.seed = kind.hash()
+	_indoor = true
 	var root := Node3D.new()
 	match kind:
 		"bed":
@@ -1187,8 +1435,17 @@ func furniture(kind: String) -> Node3D:
 				box("wood", Transform3D(Basis(), Vector3(sx2, 0.36, 0)), Vector3(0.05, 0.12, 2.0), C_PLANK * 0.85)
 			for k in 8:
 				box("wood", Transform3D(Basis(), Vector3(0, 0.425, -0.94 + k * 0.27)), Vector3(0.98, 0.035, 0.25), C_PLANK * rng.randf_range(0.85, 1.0))
-			_fur_blanket(Vector3(0, 0.45, 0.2), Vector2(0.96, 1.4))
-			_lumpy_box(Vector3(0, 0.45, -0.75), Vector3(0.6, 0.12, 0.32), C_LINEN)
+			# изголовье со стойками-шишками, соломенный тюфяк, шерстяное одеяло в полоску, льняная подушка
+			for sx3: float in [-0.46, 0.46]:
+				box("wood", Transform3D(Basis(), Vector3(sx3, 0.5, -1.0)), Vector3(0.09, 1.0, 0.09), C_PLANK * 0.78)
+				lathe("wood", Vector3(sx3, 1.0, -1.0), [Vector2(0.0, 0.0), Vector2(0.05, 0.02), Vector2(0.055, 0.07), Vector2(0.03, 0.12), Vector2(0.0, 0.13)], C_PLANK * 0.85, 8)
+			box("wood", Transform3D(Basis(), Vector3(0, 0.62, -1.0)), Vector3(0.84, 0.16, 0.035), C_PLANK * 0.9)
+			box("wood", Transform3D(Basis(), Vector3(0, 0.84, -1.0)), Vector3(0.84, 0.14, 0.035), C_PLANK * 0.86)
+			_lumpy_box(Vector3(0, 0.45, 0.0), Vector3(0.92, 0.1, 1.92), C_FIBER)
+			_fur_blanket(Vector3(0, 0.52, 0.28), Vector2(0.98, 1.35))
+			for k5 in 4:
+				box("paint", Transform3D(Basis(), Vector3(0, 0.575 + sin(k5) * 0.0, 0.0 + k5 * 0.22)), Vector3(0.99, 0.012, 0.07), Color(0.62, 0.5, 0.3, 0) if k5 % 2 == 0 else Color(0.2, 0.26, 0.24, 0))
+			_lumpy_box(Vector3(0, 0.56, -0.7), Vector3(0.6, 0.14, 0.34), C_LINEN)
 		"table":
 			for k in 3:
 				box("wood", Transform3D(Basis(), Vector3(-0.27 + k * 0.27, 0.74, 0)), Vector3(0.26, 0.05, 1.25), C_PLANK * rng.randf_range(0.88, 1.02))
@@ -1200,6 +1457,11 @@ func furniture(kind: String) -> Node3D:
 			box("wood", Transform3D(Basis(), Vector3(0, 0.36, 0)), Vector3(0.06, 0.06, 1.0), C_PLANK * 0.75)
 			# на столе: миска, кружка-туесок
 			lathe("paint", Vector3(0.1, 0.765, 0.25), [Vector2(0.05, 0), Vector2(0.1, 0.04), Vector2(0.11, 0.06), Vector2(0.09, 0.055), Vector2(0.0, 0.02)], Color(0.55, 0.38, 0.22))
+			# каравай на доске и свеча в глиняном подсвечнике
+			box("wood", Transform3D(Basis(Vector3.UP, 0.4), Vector3(-0.12, 0.775, 0.4)), Vector3(0.26, 0.02, 0.2), C_PLANK * 0.75)
+			lathe("paint", Vector3(-0.12, 0.785, 0.4), [Vector2(0.0, 0.0), Vector2(0.09, 0.015), Vector2(0.1, 0.05), Vector2(0.07, 0.085), Vector2(0.0, 0.095)], Color(0.7, 0.5, 0.26))
+			lathe("paint", Vector3(0.2, 0.765, -0.45), [Vector2(0.05, 0.0), Vector2(0.03, 0.02), Vector2(0.03, 0.05), Vector2(0.0, 0.05)], Color(0.4, 0.26, 0.18))
+			lathe("paint", Vector3(0.2, 0.815, -0.45), [Vector2(0.018, 0.0), Vector2(0.018, 0.12), Vector2(0.0, 0.12)], Color(0.88, 0.84, 0.7))
 			lathe("paint", Vector3(-0.15, 0.765, -0.3), [Vector2(0.045, 0), Vector2(0.045, 0.11), Vector2(0.04, 0.11), Vector2(0.0, 0.01)], Color(0.85, 0.78, 0.62))
 		"bench":
 			box("wood", Transform3D(Basis(), Vector3(0, 0.44, 0)), Vector3(0.34, 0.06, 1.5), C_PLANK * rng.randf_range(0.9, 1.02))
@@ -1266,6 +1528,27 @@ func furniture(kind: String) -> Node3D:
 				var c2 := Vector3(rng.randf_range(-0.4, 0.4), 0.01, rng.randf_range(-0.7, 0.7))
 				box("wood", Transform3D(Basis(Vector3.UP, rng.randf() * TAU), c2), Vector3(0.05, 0.012, 0.12), C_END)
 	emit(root, "mesh")
+	_indoor = false
+	if kind == "table":
+		var cf := MeshInstance3D.new()
+		cf.name = "candle_flame"
+		var fm := SphereMesh.new()
+		fm.radius = 0.016
+		fm.height = 0.05
+		fm.radial_segments = 6
+		fm.rings = 3
+		cf.mesh = fm
+		cf.material_override = _mat_glow(Color(1.0, 0.72, 0.3), 3.0)
+		cf.position = Vector3(0.2, 0.96, -0.45)
+		cf.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		root.add_child(cf)
+		var cl := OmniLight3D.new()
+		cl.name = "candle_light"
+		cl.light_color = Color(1.0, 0.68, 0.34)
+		cl.omni_range = 2.8
+		cl.light_energy = 0.55
+		cl.position = Vector3(0.2, 1.0, -0.45)
+		root.add_child(cl)
 	return root
 
 func _fur_blanket(c: Vector3, sz: Vector2) -> void:
@@ -1360,4 +1643,209 @@ func site_stock(have: Dictionary) -> Node3D:
 		stone(Vector3(-CW * 0.5 - 1.2 + cos(a3) * d3, -0.04 + (k5 / 8) * 0.1, -CD * 0.5 - 0.8 + sin(a3) * d3), Vector3(0.12, 0.09, 0.1), rng.randf() * TAU)
 	if _st.size() > 0:
 		emit(root, "stock")
+	return root
+
+
+## Склад малой площадки: жерди связкой, лапник кучей, береста рулонами, дрова, лыко, хворост — то, чего нет в складе избы.
+func site_stock_small(have: Dictionary) -> Node3D:
+	rng.seed = 1777
+	var root := Node3D.new()
+	for k in mini(int(have.get("branch", 0)), 8):
+		var x := -0.9 + k * 0.06
+		logp(Vector3(x, 0.05 + (k % 2) * 0.06, -1.1), Vector3(x + 0.05, 0.1 + (k % 2) * 0.05, 0.9), 0.035, 0.03, Color(0.42, 0.33, 0.22) * rng.randf_range(0.85, 1.05), "bark")
+	for k2 in mini(int(have.get("spruce_twigs", 0)), 12):
+		stone_like("paint", Vector3(0.9 + rng.randf_range(-0.28, 0.28), 0.06 + (k2 / 4) * 0.07, -0.5 + rng.randf_range(-0.28, 0.28)), Vector3(0.3, 0.07, 0.22), Basis(Vector3.UP, rng.randf() * TAU), Color(0.14, 0.3, 0.17) * rng.randf_range(0.85, 1.15))
+	for k3 in mini(int(have.get("bark", 0)), 6):
+		stone_like("paint", Vector3(-0.3 + k3 * 0.11, 0.06, 1.15), Vector3(0.1, 0.07, 0.3), Basis(Vector3.UP, 0.3 * k3), Color(0.82, 0.76, 0.62))
+	for k4 in mini(int(have.get("firewood", 0)), 6):
+		logp(Vector3(0.5 + (k4 % 3) * 0.12, 0.06 + (k4 / 3) * 0.11, 1.1), Vector3(0.5 + (k4 % 3) * 0.12, 0.06 + (k4 / 3) * 0.11, 1.5), 0.06, 0.06, Color(0.52, 0.4, 0.26), "bark")
+	if int(have.get("fiber", 0)) > 0 or int(have.get("rope", 0)) > 0:
+		stone_like("paint", Vector3(-1.2, 0.07, 0.6), Vector3(0.2, 0.1, 0.2), Basis(), Color(0.7, 0.62, 0.4))
+	for k5 in mini(int(have.get("twig", 0)), 6):
+		logp(Vector3(-1.1 + k5 * 0.05, 0.04, -0.2), Vector3(-0.95 + k5 * 0.05, 0.05, 0.3), 0.015, 0.012, Color(0.38, 0.3, 0.2), "bark")
+	if _st.size() > 0:
+		emit(root, "stock")
+	return root
+
+# ---------- ИЗБА ИЗНУТРИ: отдельная локация (две комнаты), вход через экран загрузки ----------
+## Местные координаты: центр избы, пол на y = 0. Задняя комната (спальня) z < IN_PZ, передняя (печь, стол) z > IN_PZ.
+const IN_X := 4.8
+const IN_Z := 3.6
+const IN_PZ := -0.5     # перегородка
+const IN_PD := 0.7      # полуширина проёма в перегородке
+const IN_DOOR := 0.55   # полуширина входной двери
+const IN_ROWS := 10     # венцов в стене
+const IN_STEP := 0.25
+
+## Ряд брёвен стены от a до b (по XZ) с проёмами: gaps — [t0, t1, y0, y1] вдоль стены.
+func _log_wall(a: Vector2, b: Vector2, rows: int, gaps: Array) -> void:
+	var L := a.distance_to(b)
+	var dir := (b - a) / L
+	for r in rows:
+		var y := LR + r * IN_STEP
+		var segs: Array = [[0.0, L]]
+		for g: Array in gaps:
+			if y + LR > float(g[2]) and y - LR < float(g[3]):
+				var nsegs: Array = []
+				for sg: Array in segs:
+					if float(g[1]) <= float(sg[0]) or float(g[0]) >= float(sg[1]):
+						nsegs.append(sg)
+						continue
+					if float(g[0]) > float(sg[0]):
+						nsegs.append([sg[0], g[0]])
+					if float(g[1]) < float(sg[1]):
+						nsegs.append([g[1], sg[1]])
+				segs = nsegs
+		var col := C_LOG * rng.randf_range(0.9, 1.08)
+		for sg: Array in segs:
+			var p0 := a + dir * float(sg[0])
+			var p1 := a + dir * float(sg[1])
+			if float(sg[1]) - float(sg[0]) < 0.05:
+				continue
+			logp(Vector3(p0.x, y, p0.y), Vector3(p1.x, y, p1.y), LR, LR, col, "wood", true, 7, 0.05)
+
+func _bx(c: Vector3, size: Vector3, key: String, col: Color) -> void:
+	box(key, Transform3D(Basis(), c), size, col)
+
+## Окно в стене: рама, переплёт, подоконник; стекло светится дневным светом (материал — в glass).
+func _window_in(root: Node3D, c: Vector3, along: Vector3, inward: Vector3, glass: Array, wall: Array) -> void:
+	var w := 1.0
+	var h := 0.8
+	var a := along.abs()
+	var d := inward.abs()
+	var frame := C_LOG * 0.75
+	_bx(c + Vector3(0, h * 0.5 + 0.04, 0), a * (w + 0.2) + d * 0.1 + Vector3(0, 0.08, 0), "wood", frame)
+	_bx(c - Vector3(0, h * 0.5 + 0.04, 0), a * (w + 0.2) + d * 0.1 + Vector3(0, 0.08, 0), "wood", frame)
+	for sg: float in [-1.0, 1.0]:
+		_bx(c + along * sg * (w * 0.5 + 0.04), a * 0.08 + d * 0.1 + Vector3(0, h, 0), "wood", frame)
+	_bx(c, a * 0.04 + d * 0.06 + Vector3(0, h, 0), "wood", frame)
+	_bx(c, a * w + d * 0.06 + Vector3(0, 0.04, 0), "wood", frame)
+	_bx(c - Vector3(0, h * 0.5 + 0.1, 0) + inward * 0.1, a * (w + 0.35) + d * 0.22 + Vector3(0, 0.04, 0), "wood", C_PLANK * 0.85)
+	var g := c - inward * 0.02
+	var up := Vector3(0, h * 0.5, 0)
+	var al := along * w * 0.5
+	var mi := _glow_quad(root, "glass", g - al - up, g + al - up, g + al + up, g - al + up, Color(0.62, 0.72, 0.85), 0.8)
+	glass.append(mi.material_override)
+	mi.set_meta("nrm", wall[0])
+	mi.set_meta("dist", wall[1])
+	# льняные занавески
+	for sg: float in [-1.0, 1.0]:
+		for q in 4:
+			var cc := c + along * sg * (w * 0.5 + 0.12 + q * 0.04) + inward * 0.1 + Vector3(0, 0.12, 0)
+			_bx(cc, a * 0.04 + d * 0.015 + Vector3(0, h + 0.5, 0), "paint", Color(0.8, 0.72, 0.56, 0) * rng.randf_range(0.9, 1.05))
+	_bx(c + Vector3(0, h * 0.5 + 0.3, 0) + inward * 0.1, a * (w + 0.6) + d * 0.03 + Vector3(0, 0.03, 0), "wood", C_PLANK * 0.7)
+
+func _wall_lamp(root: Node3D, p: Vector3, inward: Vector3, col: Color, energy: float, rng_m: float, wall: Array) -> void:
+	_bx(p, Vector3(0.12, 0.2, 0.12) if absf(inward.x) < 0.5 else Vector3(0.12, 0.2, 0.12), "wood", C_IRON)
+	var gm := MeshInstance3D.new()
+	var sp := SphereMesh.new()
+	sp.radius = 0.07
+	sp.height = 0.14
+	sp.radial_segments = 8
+	sp.rings = 4
+	gm.mesh = sp
+	gm.material_override = _mat_glow(col, 2.0)
+	gm.position = p + inward * 0.02 + Vector3(0, 0.02, 0)
+	gm.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	gm.name = "lamp_glow"
+	gm.set_meta("nrm", wall[0])
+	gm.set_meta("dist", wall[1])
+	root.add_child(gm)
+	var lt := OmniLight3D.new()
+	lt.name = "lamp_light"
+	lt.light_color = col
+	lt.omni_range = rng_m
+	lt.light_energy = energy
+	lt.position = p + inward * 0.35
+	root.add_child(lt)
+
+## Внутренность избы: пол, четыре стены-«кукольный домик» (прячутся со стороны камеры), низкая перегородка
+## с проёмом, окна, дверь, ковры, травы, лампы. Узел с метой "glass" — список материалов стекла.
+func interior() -> Node3D:
+	rng.seed = 777
+	_indoor = true
+	var root := Node3D.new()
+	var glass: Array = []
+	# пол: широкие доски вдоль Z
+	var n := int(ceil(IN_X * 2.0 / 0.26))
+	var bw := IN_X * 2.0 / n
+	for k in n:
+		var x := -IN_X + bw * (k + 0.5)
+		box("wood", Transform3D(Basis(), Vector3(x, -0.04, 0)), Vector3(bw - 0.008, 0.08, IN_Z * 2.0 + 0.3), Color(C_PLANK.lerp(Color(0.5, 0.45, 0.4), 0.45) * rng.randf_range(0.72, 0.88), 0.0))
+	# ковры, половик
+	var rugs: Array = [[Vector3(0.9, 0.0, 1.8), 2.6, 1.7, Color(0.4, 0.16, 0.11, 0)], [Vector3(-1.6, 0.0, -2.0), 2.2, 1.5, Color(0.17, 0.24, 0.27, 0)]]
+	for rg: Array in rugs:
+		var rc: Vector3 = rg[0]
+		var rb := Basis(Vector3.UP, 0.05)
+		box("paint", Transform3D(rb, rc + Vector3(0, 0.008, 0)), Vector3(float(rg[1]), 0.014, float(rg[2])), rg[3])
+		for k in 5:
+			var ox := -float(rg[1]) * 0.5 + 0.2 + k * (float(rg[1]) - 0.4) / 4.0
+			box("paint", Transform3D(rb, rc + rb * Vector3(ox, 0.016, 0)), Vector3(0.07, 0.006, float(rg[2]) - 0.1), Color(0.7, 0.58, 0.36, 0) if k % 2 == 0 else Color(0.12, 0.16, 0.14, 0))
+	emit(root, "floor")
+	# --- задняя стена: жердь с травами и луком ---
+	_log_wall(Vector2(-IN_X, -IN_Z), Vector2(IN_X, -IN_Z), IN_ROWS, [])
+	var py := 2.05
+	logp(Vector3(-IN_X + 0.4, py, -IN_Z + 0.3), Vector3(IN_X - 0.4, py, -IN_Z + 0.3), 0.03, 0.03, C_LOG * 0.9, "wood", true, 6)
+	for k in 14:
+		var x := -IN_X + 0.9 + k * 0.6
+		var kind := k % 3
+		var col := Color(0.42, 0.5, 0.24, 0) if kind == 0 else (Color(0.68, 0.58, 0.26, 0) if kind == 1 else Color(0.54, 0.36, 0.2, 0))
+		logp(Vector3(x, py, -IN_Z + 0.3), Vector3(x, py - 0.12, -IN_Z + 0.3), 0.004, 0.004, C_FIBER, "paint", false, 4, 0.0)
+		lathe("paint", Vector3(x, py - 0.12, -IN_Z + 0.3), [Vector2(0.002, 0.0), Vector2(0.05, -0.1), Vector2(0.075, -0.3), Vector2(0.0, -0.32)], col, 7)
+	var wb := emit(root, "wall_back")
+	wb.set_meta("nrm", Vector3(0, 0, -1))
+	wb.set_meta("dist", IN_Z)
+	# --- левая стена: два окна, лампы ---
+	_log_wall(Vector2(-IN_X, -IN_Z), Vector2(-IN_X, IN_Z), IN_ROWS, [[1.1, 2.1, 0.95, 1.8], [5.6, 6.6, 0.95, 1.8]])
+	var nl := [Vector3(-1, 0, 0), IN_X]
+	_window_in(root, Vector3(-IN_X + 0.16, 1.4, -IN_Z + 1.6), Vector3(0, 0, 1), Vector3(1, 0, 0), glass, nl)
+	_window_in(root, Vector3(-IN_X + 0.16, 1.4, IN_Z - 1.1), Vector3(0, 0, 1), Vector3(1, 0, 0), glass, nl)
+	_wall_lamp(root, Vector3(-IN_X + 0.2, 1.75, 0.9), Vector3(1, 0, 0), Color(1.0, 0.72, 0.4), 0.6, 6.0, nl)
+	_wall_lamp(root, Vector3(-IN_X + 0.2, 1.75, -2.8), Vector3(1, 0, 0), Color(1.0, 0.7, 0.4), 0.55, 5.5, nl)
+	var wl := emit(root, "wall_left")
+	wl.set_meta("nrm", nl[0])
+	wl.set_meta("dist", IN_X)
+	# --- правая стена ---
+	_log_wall(Vector2(IN_X, -IN_Z), Vector2(IN_X, IN_Z), IN_ROWS, [[1.1, 2.1, 0.95, 1.8], [5.6, 6.6, 0.95, 1.8]])
+	var nr := [Vector3(1, 0, 0), IN_X]
+	_window_in(root, Vector3(IN_X - 0.16, 1.4, -IN_Z + 1.6), Vector3(0, 0, 1), Vector3(-1, 0, 0), glass, nr)
+	_window_in(root, Vector3(IN_X - 0.16, 1.4, IN_Z - 1.1), Vector3(0, 0, 1), Vector3(-1, 0, 0), glass, nr)
+	_wall_lamp(root, Vector3(IN_X - 0.2, 1.75, 0.9), Vector3(-1, 0, 0), Color(1.0, 0.72, 0.4), 0.6, 6.0, nr)
+	_wall_lamp(root, Vector3(IN_X - 0.2, 1.75, -2.8), Vector3(-1, 0, 0), Color(1.0, 0.7, 0.4), 0.55, 5.5, nr)
+	var wr := emit(root, "wall_right")
+	wr.set_meta("nrm", nr[0])
+	wr.set_meta("dist", IN_X)
+	# --- передняя стена: дверь, окно, вешалка, полки ---
+	_log_wall(Vector2(-IN_X, IN_Z), Vector2(IN_X, IN_Z), IN_ROWS, [[IN_X - IN_DOOR - 0.05, IN_X + IN_DOOR + 0.05, 0.0, 2.05], [1.9, 2.9, 0.95, 1.8]])
+	var nf := [Vector3(0, 0, 1), IN_Z]
+	_window_in(root, Vector3(-IN_X + 2.4, 1.4, IN_Z - 0.16), Vector3(1, 0, 0), Vector3(0, 0, -1), glass, nf)
+	_bx(Vector3(0, 1.0, IN_Z - 0.04), Vector3(IN_DOOR * 2.0, 2.0, 0.07), "wood", C_PLANK * 0.7)
+	for yy: float in [0.4, 1.6]:
+		_bx(Vector3(0, yy, IN_Z - 0.09), Vector3(IN_DOOR * 2.0 - 0.06, 0.1, 0.03), "paint", C_IRON)
+	_bx(Vector3(-0.3, 1.0, IN_Z - 0.12), Vector3(0.05, 0.14, 0.04), "paint", C_IRON)
+	for sg: float in [-1.0, 1.0]:
+		_bx(Vector3(sg * (IN_DOOR + 0.06), 1.05, IN_Z - 0.04), Vector3(0.1, 2.1, 0.14), "wood", C_PLANK * 0.6)
+	_bx(Vector3(0, 2.1, IN_Z - 0.04), Vector3(IN_DOOR * 2.0 + 0.22, 0.1, 0.14), "wood", C_PLANK * 0.6)
+	for k in 4:
+		_bx(Vector3(-0.95 + k * 0.17, 1.65, IN_Z - 0.22), Vector3(0.04, 0.04, 0.14), "wood", C_LOG * 0.7)
+	for sy: float in [0.95, 1.5]:
+		_bx(Vector3(2.6, sy, IN_Z - 0.3), Vector3(1.8, 0.04, 0.26), "wood", C_PLANK * 0.8)
+	var wf := emit(root, "wall_front")
+	wf.set_meta("nrm", nf[0])
+	wf.set_meta("dist", IN_Z)
+	# --- перегородка: низкая стенка из брёвен, проём-арка со столбами и перемычкой (видна всегда) ---
+	_log_wall(Vector2(-IN_X, IN_PZ), Vector2(IN_X, IN_PZ), 5, [[IN_X - IN_PD, IN_X + IN_PD, 0.0, 9.0]])
+	for sg: float in [-1.0, 1.0]:
+		logp(Vector3(sg * IN_PD, 0.0, IN_PZ), Vector3(sg * IN_PD, 2.2, IN_PZ), 0.11, 0.1, C_LOG * 0.95, "wood", true, 7, 0.04)
+	logp(Vector3(-IN_PD - 0.2, 2.1, IN_PZ), Vector3(IN_PD + 0.2, 2.1, IN_PZ), 0.09, 0.09, C_LOG * 0.9, "wood", true, 7, 0.04)
+	emit(root, "wall_mid")
+	var rl := OmniLight3D.new()
+	rl.name = "room_light"
+	rl.light_color = Color(1.0, 0.82, 0.6)
+	rl.omni_range = 9.0
+	rl.light_energy = 0.5
+	rl.position = Vector3(0, 2.4, 0.6)
+	root.add_child(rl)
+	root.set_meta("glass", glass)
+	_indoor = false
 	return root

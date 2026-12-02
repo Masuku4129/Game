@@ -3,23 +3,36 @@ vec3 lin(vec3 c) { return pow(c, vec3(2.2)); }
 vec3 cartoon(vec3 c) {
 	float l = dot(c, vec3(0.3, 0.55, 0.15));
 	c = max(mix(vec3(l), c, 1.22), vec3(0.0));
-	return mix(c, floor(c * 6.0 + 0.5) / 6.0, 0.55);
+	// Постеризация в гамма-пространстве: в линейном floor() обнулял всё тёмное (<0,08) — тени листвы и земли
+	// проваливались в чёрное. Здесь темнота сохраняет оттенок.
+	vec3 g = pow(c, vec3(0.4545));
+	g = mix(g, floor(g * 7.0 + 0.5) / 7.0, 0.5);
+	// подъём теней: тёмная зелень листвы и камня имела альбедо ~0,01 и после экспозиции давала чёрные пятна
+	return pow(g, vec3(2.2)) * 0.82 + vec3(0.022, 0.03, 0.022);
 }
 // Живописный свет: мягкая «ступень» света вместо физически точного затухания,
 // тени уходят в холодный цвет, освещённые стороны — в тёплый.
-uniform vec3 shade_cool = vec3(0.55, 0.62, 0.85);
+uniform vec3 shade_cool = vec3(0.60, 0.68, 0.88);
 uniform float ramp_lo = -0.05;
 uniform float ramp_hi = 0.45;
-uniform float shadow_fill = 0.5;
+uniform float shadow_fill = 0.95;
+uniform float ramp_soft = 0.0;   // 0 — резкие ступени (мультяшно), 1 — плавный переход (сугробы читаются объёмом)
 
 void light() {
 	float ndl = dot(NORMAL, LIGHT);
 	// мультяшный свет: три ступени (тень / полутень / свет) с узким переходом — дёшево и читаемо
-	float band = smoothstep(ramp_lo - 0.02, ramp_lo + 0.05, ndl) * 0.55 + smoothstep(ramp_hi - 0.04, ramp_hi + 0.04, ndl) * 0.45;
-	float t = band * mix(0.3, 1.0, smoothstep(0.3, 0.65, ATTENUATION));
-	// тень не проваливается в черноту: холодная подсветка от неба (shadow_fill)
-	vec3 c = mix(lin(shade_cool) * shadow_fill, vec3(1.0, 0.95, 0.85), t);
-	DIFFUSE_LIGHT += c * LIGHT_COLOR / PI;
+	float band = smoothstep(ramp_lo - 0.02 - 0.2 * ramp_soft, ramp_lo + 0.05 + 0.2 * ramp_soft, ndl) * 0.55 + smoothstep(ramp_hi - 0.04 - 0.3 * ramp_soft, ramp_hi + 0.04 + 0.3 * ramp_soft, ndl) * 0.45;
+	if (!LIGHT_IS_DIRECTIONAL) {
+		// факел, лампа, костёр: свет только с расстоянием (ATTENUATION), без холодной подсветки теней.
+		// Раньше она добавлялась всей земле в радиусе света без затухания — ночью снег вокруг героя
+		// выгорал плоским кругом, а «пятно» факела не зависело от расстояния.
+		DIFFUSE_LIGHT += vec3(1.0, 0.97, 0.9) * band * ATTENUATION * LIGHT_COLOR / PI;
+	} else {
+		float t = band * mix(0.3, 1.0, smoothstep(0.3, 0.65, ATTENUATION));
+		// тень не проваливается в черноту: холодная подсветка от неба (shadow_fill)
+		vec3 c = mix(lin(shade_cool) * shadow_fill, vec3(1.0, 0.95, 0.85), t);
+		DIFFUSE_LIGHT += c * LIGHT_COLOR / PI;
+	}
 }
 
 // Мазки: вытянутый шум для живописной неровности цвета.
@@ -46,7 +59,7 @@ float whash3(vec3 p) { p = mod(p, 1024.0); p = fract(p * 0.1031); p += dot(p, p.
 uniform float autumn_red = 0.55;
 vec3 autumn_col(vec3 base, float g, float r) {
 	vec3 a = lin(base);
-	a = mix(a, lin(vec3(0.86, 0.72, 0.26)), (1.0 - smoothstep(0.0, 0.35, r)) * 0.5);
-	a = mix(a, lin(vec3(0.72, 0.3, 0.14)), smoothstep(0.6, 1.0, r) * autumn_red);
+	a = mix(a, lin(vec3(0.78, 0.66, 0.24)), (1.0 - smoothstep(0.0, 0.35, r)) * 0.5);
+	a = mix(a, lin(vec3(0.6, 0.26, 0.13)), smoothstep(0.6, 1.0, r) * autumn_red);
 	return a * mix(0.62, 1.05, g);
 }

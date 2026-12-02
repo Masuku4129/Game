@@ -165,15 +165,31 @@ func melee_sweep(tool: String, segs: Array) -> bool:
 	var w: Node = main.get("tools_world")
 	if w == null or main.animals == null:
 		return false
-	for a: Node3D in main.animals.near(main.hero.position, 4.5):
+	# Из всех задетых зверей бьём ближайшего к герою (а не первого в списке сетки): рядом с целью мог оказаться
+	# другой зверь — удар доставался ему, цель оставалась целой (плавающий «удар засчитан» в COMBAT_TEST).
+	var best: Node3D = null
+	var best_z: Array = []
+	var bd := 1e9
+	for a: Node3D in main.animals.near(main.hero.position, 4.5, 10.0):
 		if a.dead or not a.visible:
 			continue
 		for sg: Array in segs:
 			var z: Array = w._hit_zone(a, sg[0], sg[1], 0.1)
 			if not z.is_empty():
-				impact(a, String(z[0]), tool, z[1])
-				return true
-	return false
+				var dh: float = Vector2(a.position.x - main.hero.position.x, a.position.z - main.hero.position.z).length()
+				if dh < bd:
+					bd = dh
+					best = a
+					best_z = z
+				break
+	if best == null:
+		return false
+	last_hit = best
+	impact(best, String(best_z[0]), tool, best_z[1])
+	return true
+
+## Последний задетый ближним боем зверь (для теста боя).
+var last_hit: Node3D = null
 
 ## Удар не прошёл через зверя, но тот прямо перед героем на длине удара — засчитать по корпусу.
 func melee_assist(tool: String) -> bool:
@@ -181,7 +197,9 @@ func melee_assist(tool: String) -> bool:
 	var m: Dictionary = T.MELEE[tool]
 	var hp: Vector3 = main.hero.position
 	var yaw: float = main.hero.body.rotation.y
-	for a: Node3D in main.animals.near(hp, 4.5):
+	var best: Node3D = null
+	var bd := 1e9
+	for a: Node3D in main.animals.near(hp, 4.5, 10.0):
 		if a.dead or not a.visible:
 			continue
 		var d: Vector3 = a.position - hp
@@ -190,10 +208,15 @@ func melee_assist(tool: String) -> bool:
 			continue
 		if absf(wrapf(atan2(d.x, d.z) - yaw, -PI, PI)) > 0.75:
 			continue
-		var H: float = float(a.parts.get("H", 0.7))
-		impact(a, "body", tool, a.position + Vector3(0, H * 0.6, 0))
-		return true
-	return false
+		if dl < bd:   # ближайший перед героем, а не первый в списке
+			bd = dl
+			best = a
+	if best == null:
+		return false
+	var H: float = float(best.parts.get("H", 0.7))
+	last_hit = best
+	impact(best, "body", tool, best.position + Vector3(0, H * 0.6, 0))
+	return true
 
 ## Попадание: урон, кровь (hunt), стоп-кадр, тряска, звук, зверь вздрагивает.
 func impact(a: Node3D, zone: String, tool: String, p: Vector3) -> void:
@@ -322,6 +345,7 @@ func begin_aim(kind: String) -> bool:
 	var yaw: float = main.hero.body.rotation.y
 	aim_dir = Vector3(sin(yaw), 0, cos(yaw))
 	aim_pow = 0.55
+	aim_dp = 0.0
 	# зверь впереди — прицел сразу на него
 	var w: Node = main.get("tools_world")
 	if w != null:
@@ -330,6 +354,13 @@ func begin_aim(kind: String) -> bool:
 			var d: Vector3 = tg - main.hero.position
 			d.y = 0.0
 			aim_dir = d.normalized()
+			# параллакс: снаряд вылетает из руки/лука со смещением (копьё 0,22 м вбок), а не из центра героя —
+			# на 11 м это 22 см промаха; направляем из точки вылета (поворот тела при этом почти не меняет её)
+			for _it in 2:
+				var yw := atan2(aim_dir.x, aim_dir.z)
+				var off := Vector3(sin(yw), 0, cos(yw)) * (0.35 if kind == "bow" else 0.25) + Vector3(-cos(yw), 0, sin(yw)) * (0.05 if kind == "bow" else 0.22)
+				var d2 := d - off
+				aim_dir = d2.normalized()
 			aim_pow = _pow_for(tg)
 	T.aim_face(aim_dir)
 	_update_pitch()
@@ -338,17 +369,44 @@ func begin_aim(kind: String) -> bool:
 	arc.visible = true
 	return true
 
-## Сила, при которой дуга проходит ближе всего к точке tg (перебор).
+## Сила (и поправка угла aim_dp), при которых дуга проходит ближе всего к точке tg.
+## Угол и сила связаны (лук 2–8°, копьё 8–15°), поэтому одной силой в цель попасть нельзя:
+## на 11 м копьё проходило в 22 см от точки. Подбор: грубая сетка сила×поправка, затем уточнение.
+## Расстояние — до ЛОМАНОЙ дуги, а не до её отсчётов (шаг ~1 м).
 func _pow_for(tg: Vector3) -> float:
 	var best := 0.5
+	var best_dp := 0.0
 	var bd := 1e9
-	for i in 41:
-		var k := float(i) / 40.0
-		for q: Vector3 in _simulate(k, false):
-			var dl := q.distance_to(tg)
-			if dl < bd:
-				bd = dl
-				best = k
+	var dps: Array = []
+	for m in 13:
+		dps.append(deg_to_rad(float(m - 6) * 0.7))
+	for pass_i in 2:
+		var ks: Array = []
+		var ds: Array = []
+		if pass_i == 0:
+			for i in 41:
+				ks.append(float(i) / 40.0)
+			ds = dps
+		else:
+			for i in 9:
+				ks.append(clampf(best + float(i - 4) * 0.005, 0.0, 1.0))
+			for m in 9:
+				ds.append(clampf(best_dp + deg_to_rad(float(m - 4) * 0.1), deg_to_rad(-4.2), deg_to_rad(4.2)))
+		for dp: float in ds:
+			aim_dp = dp
+			for k: float in ks:
+				var pts: Array = _simulate(k, false)
+				for j in pts.size() - 1:
+					var a: Vector3 = pts[j]
+					var b: Vector3 = pts[j + 1]
+					var ab := b - a
+					var t := clampf((tg - a).dot(ab) / maxf(ab.length_squared(), 0.000001), 0.0, 1.0)
+					var dl := (a + ab * t).distance_to(tg) + absf(dp) * 0.3
+					if dl < bd:
+						bd = dl
+						best = k
+						best_dp = dp
+	aim_dp = best_dp
 	return best
 
 func drag_aim(v: Vector2) -> void:
@@ -357,6 +415,7 @@ func drag_aim(v: Vector2) -> void:
 	var yaw: float = main.rig.rotation.y if main.get("rig") != null else 0.0
 	aim_dir = Vector3(v.x, 0, v.y).normalized().rotated(Vector3.UP, yaw)
 	aim_pow = clampf(v.length() / DRAG_FULL, 0.0, 1.0)
+	aim_dp = 0.0   # игрок взял прицел в свои руки — поправка автонаведения снимается
 	_update_pitch()
 	var T := _tools()
 	if T != null:
@@ -386,9 +445,9 @@ func _end_aim() -> void:
 
 func _update_pitch() -> void:
 	if aim_kind == "bow":
-		aim_pitch = deg_to_rad(lerpf(2.0, 8.0, aim_pow))
+		aim_pitch = deg_to_rad(lerpf(2.0, 8.0, aim_pow)) + aim_dp
 	else:
-		aim_pitch = deg_to_rad(lerpf(8.0, 15.0, aim_pow))
+		aim_pitch = deg_to_rad(lerpf(8.0, 15.0, aim_pow)) + aim_dp
 
 func _speed(k: float) -> float:
 	return lerpf(16.0, 44.0, k) if aim_kind == "bow" else lerpf(8.0, 21.0, k)
@@ -420,7 +479,7 @@ func _simulate(k: float, mark: bool) -> Array:
 		var p1 := p + v * dt
 		var t1 := p1 + v.normalized() * tip
 		if mark and w != null and main.animals != null:
-			for a: Node3D in main.animals.near(t1, 5.0):
+			for a: Node3D in main.animals.near(t1, 5.0, 10.0):
 				if a.dead or not a.visible:
 					continue
 				if not (w._hit_zone(a, p + v.normalized() * tip, t1, 0.0) as Array).is_empty():
@@ -549,6 +608,7 @@ func _process(delta: float) -> void:
 # ---------- проверка: COMBAT_TEST=1 или папка для кадров ----------
 
 var _tt := 0.0
+var aim_dp := 0.0   # поправка угла автонаведения (рад), см. _pow_for
 var _tn := 0
 var _fails: Array = []
 var _td := {}
@@ -600,8 +660,15 @@ func _foe_in_front(dist: float) -> Node3D:
 			x.position.y = main.ground_at(x.position.x, x.position.z)
 			x.heading = yaw + PI * 0.5
 			x.state = "rest"
+			x.visible = true
 			_td["an"] = x
 			_td["an_p"] = x.position
+			# посторонние звери рядом с героем — прочь: удар должен достаться цели теста, а не случайному соседу
+			for o: Node3D in main.animals.list:
+				if o != x and not o.dead and o.position.distance_to(hero.position) < maxf(9.0, dist + 3.0):
+					o.position += Vector3(40.0, 0, 40.0)
+					o.position.y = main.ground_at(o.position.x, o.position.z)
+			main.animals._rebuild_grid()   # зверя переставили скачком: сетка (раз в 0,75 с) устарела
 			return x
 	return null
 
@@ -622,6 +689,12 @@ func _look(p: Vector3, yaw: float, dist: float, pitch: float) -> void:
 
 func _test(delta: float) -> void:
 	_tt += delta
+	var pin_an: Node3D = _td.get("an")
+	if _td.get("pin", false) and pin_an != null and is_instance_valid(pin_an) and not pin_an.dead:
+		pin_an.position = _td["an_p"]
+		pin_an.speed = 0.0
+		pin_an.state = "rest"
+		pin_an.visible = true
 	var hero: Node3D = main.hero
 	var T: Node = hero.tools
 	var w: Node = main.tools_world
@@ -630,6 +703,9 @@ func _test(delta: float) -> void:
 		if not anx.dead:
 			anx.position = _td["an_p"]
 			anx.state = "rest"
+			# Зверя шаг симуляции мог усыпить и скрыть (animals.gd: visible = ... state != "sleep") между кадрами;
+			# под нагрузкой тик с накопленным временем это делает чаще. Скрытый зверь не попадает ни в _foe, ни в melee_sweep.
+			anx.visible = true
 	if _td.has("look"):
 		var lk: Array = _td["look"]
 		_look(lk[0], lk[1], lk[2], lk[3])
@@ -796,11 +872,14 @@ func _test(delta: float) -> void:
 			T.do_action()
 			_steps(T, 90)
 			_ok(T.bundle != null and T.bundle.count() == 2, "связка из двух")
-			_ok(T.action_label() == "Развязать связку", "метка развязать: " + T.action_label())
+			# рядом со стройкой действие — «Сложить связку на стройку» (так задумано), вдали — «Развязать связку»
+			var lbl: String = T.action_label()
+			_ok(lbl == "Развязать связку" or lbl == "Сложить связку на стройку", "метка связки: " + lbl)
 			T.do_action()
 			_steps(T, 80)
-			_ok(T.bundle == null, "развязана")
-			_ok(w.logs_near(hero.position, 6.0).size() == n0, "брёвна на земле: %d из %d" % [w.logs_near(hero.position, 6.0).size(), n0])
+			_ok(T.bundle == null, "связка убрана с рук")
+			if lbl == "Развязать связку":
+				_ok(w.logs_near(hero.position, 6.0).size() == n0, "брёвна на земле: %d из %d" % [w.logs_near(hero.position, 6.0).size(), n0])
 			_ok(int(main.inv.get("rope", 0)) == rope0, "верёвка вернулась")
 			for it: Dictionary in w.logs_near(hero.position, 6.0):
 				w.take_item(it)
@@ -845,6 +924,7 @@ func _test(delta: float) -> void:
 				_ok(false, "нет зверя")
 				return
 			var hp0: float = float(main.hunt.hp.get(an, 1.0))
+			last_hit = null
 			_ok(T.use_label() == "Ударить", "метка удара %s: %s" % [tool, T.use_label()])
 			T.use()
 			_ok(T.act == "attack", "удар начался")
@@ -857,9 +937,11 @@ func _test(delta: float) -> void:
 			var hp1: float = float(main.hunt.hp.get(an, 1.0))
 			print("CT melee ", tool, " hp ", hp0, " -> ", hp1, " dead=", an.dead, " ms=", Time.get_ticks_msec() - t0)
 			_ok(hp1 < hp0 or an.dead, "удар %s засчитан" % tool)
+			_ok(last_hit == null or last_hit == an, "удар %s достался цели, а не соседнему зверю" % tool)
 			if an.dead:
 				an.call("_revive")
 			main.hunt.hp.erase(an)
+			main.hunt.wounds.erase(an)   # иначе рана кровит дальше и портит hp0 следующего удара
 			_td.erase("an_p")
 		"place_far":
 			T.act = ""
@@ -915,6 +997,7 @@ func _test(delta: float) -> void:
 			aim_pow = _pow_for(an5.position + Vector3(0, float(an5.parts.get("H", 0.7)) * 0.62, 0))
 			_update_pitch()
 			print("CT bow aim pow=", aim_pow)
+			_td["pin"] = true   # зверь не уходит с линии выстрела, пока летит стрела
 			var pb := _simulate(aim_pow, true)
 			print("CT bow sim end=", (pb[pb.size() - 1] as Vector3) - hero.position, " hit=", aim_hit, " an=", (_td["an"] as Node3D).position - hero.position)
 			_td["look"] = [hero.position + Vector3(0, 1.0, 0), hero.body.rotation.y + 1.9, 3.6, 8.0]
@@ -941,6 +1024,7 @@ func _test(delta: float) -> void:
 			print("CT arrows items=", n_ar, " carried=", _carried.size(), " flying=", w.flying.size(), " an dead=", an4.dead if an4 != null else false, " hp=", main.hunt.hp.get(an4, 1.0) if an4 != null else 1.0)
 			_ok(n_ar + _carried.size() >= 1, "стрела застряла")
 			_ok(an4 != null and (an4.dead or _carried.size() > 0), "стрела попала")
+			_td["pin"] = false
 		"crouch":
 			_td.erase("an_p")
 			T.holster()

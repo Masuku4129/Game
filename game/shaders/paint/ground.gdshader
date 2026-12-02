@@ -1,19 +1,20 @@
 shader_type spatial;
 render_mode cull_disabled;
 #include "res://shaders/paint/paint.gdshaderinc"
+#include "res://shaders/paint/atmo.gdshaderinc"
 // Земля, написанная пятнами: луг, лесная подстилка, камень на склонах, галька у воды.
 // Снег — настоящий слой: поверхность поднята на глубину снега (сугробы неравномерны,
 // карта field_tex). Грязь — тёмная мокрая почва, в которую проваливаются.
 // Рядом с героем лежит мелкая сетка-«заплатка» (COLOR.a = 0): она повторяет землю и снег
 // точно так же, но ещё и продавлена следами из track_tex (вмятины, ямы, траншеи).
 // Крупная земля под заплаткой опущена, чтобы не мешать.
-uniform vec3 meadow = vec3(0.30, 0.38, 0.20);
-uniform vec3 meadow2 = vec3(0.42, 0.46, 0.24);
-uniform vec3 forest = vec3(0.20, 0.24, 0.16);
-uniform vec3 litter = vec3(0.36, 0.29, 0.20);
-uniform vec3 stone = vec3(0.42, 0.40, 0.36);
-uniform vec3 bed = vec3(0.46, 0.42, 0.3);
-uniform vec3 mud_col = vec3(0.24, 0.16, 0.1);
+uniform vec3 meadow = vec3(0.26, 0.33, 0.18);
+uniform vec3 meadow2 = vec3(0.32, 0.37, 0.19);
+uniform vec3 forest = vec3(0.19, 0.23, 0.15);
+uniform vec3 litter = vec3(0.32, 0.26, 0.18);
+uniform vec3 stone = vec3(0.37, 0.36, 0.32);
+uniform vec3 bed = vec3(0.40, 0.37, 0.27);
+uniform vec3 mud_col = vec3(0.20, 0.14, 0.09);
 uniform float water_y = -2.0;
 uniform float snow = 0.0;
 uniform float wet = 0.0;
@@ -28,6 +29,9 @@ uniform float mud_m = 0.0;    // глубина грязи (м) при гряз�
 // следы: r — глубина (×1.25 м), g — отметка «часов засыпания» (0..255)
 uniform sampler2D track_tex : filter_linear, repeat_enable;
 uniform sampler2D track_near : filter_nearest, repeat_enable;
+// гарь после лесного пожара (wildfire.gd): r — обугленность, g — заросль кипреем; 4 м на пиксель
+uniform sampler2D burn_map : filter_linear, hint_default_black;
+uniform float burn_size = 512.0;
 uniform float track_span = 40.0;
 uniform float track_clock = 0.0;
 uniform float track_life = 200.0;
@@ -144,7 +148,8 @@ void fragment() {
 	float s = vnoise(wp.xz * 0.5) * 0.65 + vnoise(wp.xz * 1.7 + 3.0) * 0.35;
 	float fine = vnoise(wp.xz * 1.3);
 	float paint_detail = vnoise(wp.xz * 0.55) * 0.82 + fine * 0.18;
-	vec3 c = mix(lin(meadow), lin(meadow2), smoothstep(0.35, 0.75, big + (s - 0.5) * 0.5));
+	// луг: плавное широкое изменение оттенка вместо резких пятен
+	vec3 c = mix(lin(meadow), lin(meadow2), smoothstep(0.2, 0.9, big + (s - 0.5) * 0.18));
 	float fd = v_fd;  // густота леса
 	vec3 fl = mix(lin(forest), lin(litter), smoothstep(0.4, 0.7, s + big * 0.3 - 0.2));
 	c = mix(c, fl, smoothstep(0.35, 0.65, fd + (s - 0.5) * 0.3));
@@ -159,30 +164,61 @@ void fragment() {
 		c = mix(c, cliff, smoothstep(0.5, 0.7, slope));
 	}
 	// особые участки: гарь, болото, курумник, бурелом (края рваные от шума)
-	float ze = (s - 0.5) * 0.5 + (big - 0.5) * 0.3;
+	float ze = (s - 0.5) * 0.26 + (big - 0.5) * 0.16;
 	float kb = smoothstep(0.35, 0.65, zw.x + ze);
 	float kg = smoothstep(0.35, 0.65, zw.y + ze);
-	float kr = smoothstep(0.35, 0.65, zw.z + ze);
+	float swd = clamp(zw.z, 0.0, 1.0);   // реальная глубина трясины (main.swamp_depth_at / 1.45): цвет совпадает с опасностью
 	float kw = smoothstep(0.35, 0.65, zw.w + ze);
-	vec3 ash = mix(lin(vec3(0.13, 0.11, 0.1)), lin(vec3(0.42, 0.4, 0.36)), smoothstep(0.4, 0.8, fine + s * 0.4 - 0.2));
-	ash = mix(ash, lin(vec3(0.36, 0.42, 0.16)), smoothstep(0.55, 0.8, big) * 0.6);
-	c = mix(c, ash, kb);
-	// Болото: не одно зелёное пятно, а торф, моховые островки и мокрые окна.
-	float bog_macro = vnoise(wp.xz * 0.11 + vec2(17.0, -9.0));
-	float bog_moss = smoothstep(0.42, 0.72, vnoise(wp.xz * 0.22 + vec2(-4.0, 13.0)));
-	float bog_peat = smoothstep(0.36, 0.68, vnoise(wp.xz * 0.19 + vec2(8.0, 21.0)));
-	vec3 bog = mix(lin(vec3(0.34, 0.39, 0.17)), lin(vec3(0.20, 0.27, 0.12)), smoothstep(0.3, 0.7, s));
-	bog = mix(bog, lin(vec3(0.43, 0.34, 0.20)), bog_peat * 0.62);
-	bog = mix(bog, lin(vec3(0.48, 0.53, 0.25)), bog_moss * 0.72);
-	bog = mix(bog, lin(vec3(0.08, 0.13, 0.10)), smoothstep(0.64, 0.78, big + bog_macro * 0.25) * 0.7);
-	// irregular, shallow standing-water pockets, edged by dark saturated peat
-	float bog_water_mask = smoothstep(0.66, 0.82, vnoise(wp.xz * 0.16 + vec2(29.0, 4.0))) * (1.0 - bog_moss * 0.7);
-	float bog_water = bog_water_mask * kg * (0.25 + wet * 0.75);
-	bog = mix(bog, lin(vec3(0.10, 0.19, 0.20)), bog_water * 0.9);
-	c = mix(c, bog, kg);
-	vec3 kur = lin(vec3(0.45, 0.44, 0.4)) * (0.7 + fine * 0.4);
-	kur = mix(kur, lin(vec3(0.68, 0.7, 0.56)), smoothstep(0.6, 0.85, s) * 0.6);
-	c = mix(c, kur, kr * 0.85);
+	// гарь: обугленная земля, пепел лишь слегка высветляет её (раньше — контрастные чёрно-белые пятна)
+	// (участки считаются только там, где их доля не нулевая: вне гари/болота результат тот же, а ~15 шумов на пиксель не нужны)
+	if (kb > 0.0) {
+		vec3 ash = mix(lin(vec3(0.10, 0.09, 0.08)), lin(vec3(0.19, 0.18, 0.16)), smoothstep(0.25, 0.85, big * 0.7 + s * 0.3));
+		ash = mix(ash, lin(vec3(0.16, 0.20, 0.09)), smoothstep(0.6, 0.9, big) * 0.25);
+		c = mix(c, ash, kb);
+	}
+	// свежая гарь после пожара: уголь и пепел; через дни — молодая поросль, потом розовый кипрей
+	vec2 bm = texture(burn_map, (wp.xz + burn_size * 0.5) / burn_size).rg;
+	float bch = smoothstep(0.3, 0.6, bm.r + (s - 0.5) * 0.45);
+	if (bch > 0.001) {
+		vec3 coal = mix(lin(vec3(0.05, 0.045, 0.04)), lin(vec3(0.2, 0.19, 0.18)), smoothstep(0.55, 0.8, vnoise(wp.xz * 1.9 + 7.0)) * 0.8);
+		float grow = smoothstep(0.12, 0.7, bm.g + (s - 0.5) * 0.3);
+		float bloom = smoothstep(0.55, 0.72, vnoise(wp.xz * 1.3 + 3.0)) * smoothstep(0.5, 0.95, bm.g);
+		vec3 bc2 = mix(coal, lin(vec3(0.22, 0.34, 0.12)) * (0.85 + fine * 0.3), grow * 0.85);
+		bc2 = mix(bc2, lin(vec3(0.7, 0.26, 0.5)), bloom * 0.7);
+		c = mix(c, bc2, bch);
+	}
+	float bog_water = 0.0;
+	if (kg > 0.0) {
+		// Болото: не одно зелёное пятно, а торф, моховые островки и мокрые окна.
+		float bog_macro = vnoise(wp.xz * 0.11 + vec2(17.0, -9.0));
+		float bog_moss = smoothstep(0.42, 0.72, vnoise(wp.xz * 0.22 + vec2(-4.0, 13.0)));
+		float bog_peat = smoothstep(0.36, 0.68, vnoise(wp.xz * 0.19 + vec2(8.0, 21.0)));
+		vec3 bog = mix(lin(vec3(0.34, 0.39, 0.17)), lin(vec3(0.20, 0.27, 0.12)), smoothstep(0.3, 0.7, s));
+		bog = mix(bog, lin(vec3(0.43, 0.34, 0.20)), bog_peat * 0.62);
+		bog = mix(bog, lin(vec3(0.48, 0.53, 0.25)), bog_moss * 0.72);
+		bog = mix(bog, lin(vec3(0.08, 0.13, 0.10)), smoothstep(0.64, 0.78, big + bog_macro * 0.25) * 0.7);
+		// irregular, shallow standing-water pockets, edged by dark saturated peat
+		float bog_water_mask = smoothstep(0.5, 0.7, vnoise(wp.xz * 0.16 + vec2(29.0, 4.0))) * (1.0 - bog_moss * 0.7);
+		bog_water = bog_water_mask * kg * (0.25 + wet * 0.75) * (1.0 - smoothstep(0.08, 0.2, swd));
+		bog = mix(bog, lin(vec3(0.10, 0.19, 0.20)), bog_water * 0.9);
+		// кочки: плотные моховые бугры там, где болото держит; топкий торф темнеет; «окна» — открытая чёрная вода
+		float safe_k = 1.0 - smoothstep(0.08, 0.2, swd);
+		float hum = smoothstep(0.52, 0.72, vnoise(wp.xz * 0.9 + vec2(3.0, 8.0)) * 0.7 + vnoise(wp.xz * 2.3) * 0.3);
+		bog = mix(bog, lin(vec3(0.50, 0.57, 0.24)) * (0.9 + fine * 0.2), hum * safe_k * 0.85);
+		bog = mix(bog, lin(vec3(0.17, 0.12, 0.07)), smoothstep(0.15, 0.4, swd) * 0.75);
+		float bog_win = smoothstep(0.42, 0.56, swd + (bog_macro - 0.5) * 0.14);
+		bog = mix(bog, lin(vec3(0.045, 0.095, 0.085)), bog_win * 0.96);
+		// пузыри газа поднимаются в топи и лопаются кольцами
+		vec2 bq = wp.xz * 1.15;
+		vec2 bcell = floor(bq);
+		vec2 bfr = fract(bq) - 0.5;
+		float bph = fract(TIME * 0.35 + h21(bcell));
+		float bon = step(0.7, h21(bcell + 7.7)) * smoothstep(0.3, 0.5, swd);
+		float bring = smoothstep(0.045, 0.0, abs(length(bfr) - bph * 0.42)) * (1.0 - bph) * bon;
+		bog = mix(bog, lin(vec3(0.62, 0.72, 0.6)), bring * 0.8);
+		bog_water = max(bog_water, bog_win);
+		c = mix(c, bog, kg);
+	}
 	c = mix(c, lin(litter) * (0.8 + fine * 0.3), kw * 0.6);
 	// дно и берег: песок с округлыми камешками (только у воды)
 	float sh = smoothstep(water_y + 0.5, water_y - 0.1, wp.y);
@@ -196,9 +232,10 @@ void fragment() {
 		c = mix(c, bc * (0.9 + fine * 0.2), sh);
 	}
 	// Широкие цветовые пятна + мягкая постеризация: мультяшная палитра без мелкого шума.
-	c *= 0.9 + paint_detail * 0.16;
-	vec3 poster = floor(c * 7.0 + 0.5) / 7.0;
-	c = mix(c, poster, 0.40);
+	c *= 0.93 + paint_detail * 0.10;
+	vec3 cg = sqrt(max(c, vec3(0.0)));  // уровни считаем в гамме, иначе тёмная земля округляется в чёрный
+	vec3 poster = pow(floor(cg * 12.0 + 0.5) / 12.0, vec3(2.0));
+	c = mix(c, poster, 0.22);
 	// build: натоптанная тропа и расчищенная площадка — вытертая трава, утоптанная земля
 	float worn = smoothstep(0.25, 0.65, v_wear + (s - 0.5) * 0.25);
 	c = mix(c, lin(vec3(0.36, 0.29, 0.2)) * (0.85 + fine * 0.3), worn * 0.8);
@@ -240,7 +277,17 @@ void fragment() {
 	vec3 mudt = c * (1.0 - smoothstep(0.0, 0.15, t) * 0.6) * (1.0 - wall * 0.3);
 	c = mix(mudt, sc, cover);
 	c *= 1.0 - wet * 0.25 * (1.0 - cover);
-	ALBEDO = c;
+	// роса темнит землю, иней белит её пятнами (тропа и следы героя иней не держат), лужи и грязь подёргиваются ледком
+	float bare = 1.0 - cover;
+	if (dew_k > 0.0) {
+		c *= 1.0 - dew_k * 0.1 * bare;
+	}
+	if (frost_k > 0.0) {
+		float fm = smoothstep(0.3, 0.7, s * 0.6 + fine * 0.4 + frost_k * 0.3) * frost_k * bare * (1.0 - worn * 0.7);
+		c = mix(c, vec3(0.34, 0.38, 0.44) * (0.9 + fine * 0.15), fm * 0.6);
+		c = mix(c, vec3(0.42, 0.52, 0.6), max(puddle, mudv * 0.5) * frost_k * bare * 0.6);
+	}
+	ALBEDO = c * 0.88 + vec3(0.018, 0.024, 0.017);   // подъём теней: лесная подстилка не должна уходить в чёрное
 	float gloss = max(wet, mudv * 0.8) * (1.0 - cover);
 	float bog_gloss = bog_water * (1.0 - cover);
 	ROUGHNESS = mix(mix(1.0, 0.6, wet), 0.85, cover) - gloss * 0.2 * mudv - puddle * 0.2 - bog_gloss * 0.22;

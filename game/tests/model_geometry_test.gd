@@ -33,7 +33,10 @@ func _check_mesh(mesh: Mesh, label: String) -> bool:
 		if bounds.size.length() < 0.001:
 			push_error("%s surface %d has degenerate bounds" % [label, surface])
 			ok = false
-		var indices: PackedInt32Array = arrays[Mesh.ARRAY_INDEX]
+		# Меш без индексов (неиндексированная геометрия) отдаёт null вместо пустого массива.
+		var indices := PackedInt32Array()
+		if arrays[Mesh.ARRAY_INDEX] != null:
+			indices = arrays[Mesh.ARRAY_INDEX]
 		if not indices.is_empty():
 			for idx in indices:
 				if idx < 0 or idx >= verts.size():
@@ -85,7 +88,5 @@ func _run() -> void:
 		var data := AnimalModel.build_taiga(holder, kind, 1.0, false, false)
 		ok = data.has("rig") and data["rig"] and _check_mesh(data["mi"].mesh, "animal_%s" % kind) and ok
 		holder.queue_free()
-	p.queue_free()
-	v.queue_free()
 	print("MODEL_GEOMETRY_TEST overall=", ok)
 	quit(0 if ok else 1)

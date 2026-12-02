@@ -11,6 +11,7 @@ var mist_layers: Array = []
 var leaves: GPUParticles3D
 var splash: GPUParticles3D
 var drips: GPUParticles3D
+var shed: GPUParticles3D   # снег, осыпающийся с ветвей на ветру и в оттепель
 var _splash_mat: StandardMaterial3D
 var _leaf_img: Image
 var _leaf_tex: ImageTexture
@@ -33,6 +34,7 @@ func _ready() -> void:
 	leaves = _make_leaves()
 	splash = _make_splash()
 	drips = _make_drips()
+	shed = _make_shed()
 
 # ---------- туман ----------
 
@@ -58,7 +60,12 @@ func _make_mist() -> void:
 func _update_mist(c: Vector3) -> void:
 	var mist: float = weather.mist
 	var on := mist > 0.03
-	var col: Color = main.env.fog_light_color.lightened(0.12)
+	# цвет от света неба: ночью тёмный (туман не светится), днём чуть светлее дымки
+	var dl: float = main.day_factor
+	var col: Color = main.env.fog_light_color.lerp(Color(1, 1, 1), 0.12 * dl)
+	var sun_up: float = (1.0 - float(weather.cloud) * 0.9) * dl * (1.0 - float(weather.fogv) * 0.4)
+	var sun_c: Color = main.sun.light_color
+	var sun_v: Vector3 = main.sun.global_transform.basis.z
 	var drift := Vector2(Time.get_ticks_msec() * 0.001, Time.get_ticks_msec() * 0.0004) * (0.4 + float(weather.wind) * 0.9)
 	for i in mist_layers.size():
 		var mi: MeshInstance3D = mist_layers[i]
@@ -71,6 +78,9 @@ func _update_mist(c: Vector3) -> void:
 			m.set_shader_parameter("hmap", main.hmap_tex)
 		m.set_shader_parameter("mist", mist)
 		m.set_shader_parameter("col", col)
+		m.set_shader_parameter("sun_dir", sun_v)
+		m.set_shader_parameter("sun_col", sun_c)
+		m.set_shader_parameter("sun_k", sun_up)
 		m.set_shader_parameter("drift", drift)
 		m.set_shader_parameter("center", c)
 
@@ -343,6 +353,53 @@ func _make_drips() -> GPUParticles3D:
 	add_child(p)
 	return p
 
+func _make_shed() -> GPUParticles3D:
+	var p := GPUParticles3D.new()
+	var pm := ParticleProcessMaterial.new()
+	pm.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_BOX
+	pm.emission_box_extents = Vector3(10, 1.5, 10)
+	pm.direction = Vector3(0, -1, 0)
+	pm.spread = 14.0
+	pm.initial_velocity_min = 0.3
+	pm.initial_velocity_max = 1.6
+	pm.gravity = Vector3(0.4, -5.5, 0.2)
+	pm.scale_min = 0.5
+	pm.scale_max = 1.6
+	pm.damping_min = 0.4
+	pm.damping_max = 1.4
+	p.process_material = pm
+	var sm := SphereMesh.new()
+	sm.radius = 0.06
+	sm.height = 0.12
+	sm.radial_segments = 5
+	sm.rings = 3
+	var m := StandardMaterial3D.new()
+	m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	m.albedo_color = Color(0.93, 0.95, 1.0, 0.85)
+	m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	sm.material = m
+	p.draw_pass_1 = sm
+	p.amount = 90
+	p.lifetime = 2.2
+	p.randomness = 0.6
+	p.local_coords = false
+	p.emitting = false
+	p.visibility_aabb = AABB(Vector3(-14, -12, -14), Vector3(28, 16, 28))
+	p.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(p)
+	return p
+
+func _update_shed(hp: Vector3) -> void:
+	# осыпание: снег лежит на кронах (snow > 0.3), в лесу, и сдувается порывом или подтаивает
+	var fd: float = main.forest_density(hp.x, hp.z)
+	var crowns := smoothstep(0.3, 0.7, fd) * smoothstep(0.25, 0.65, float(weather.snow)) * (1.0 - float(weather.leaf_drop) * 0.0)
+	var shake := clampf(float(weather.gust) * 1.1 + float(weather.wind) * 0.25, 0.0, 1.0)
+	var thaw := smoothstep(-4.0, 1.0, float(weather.temp)) * (1.0 - smoothstep(1.0, 5.0, float(weather.temp)))
+	var k := crowns * clampf(shake * 0.8 + thaw * 0.7, 0.0, 1.0)
+	shed.emitting = k > 0.08
+	shed.amount_ratio = clampf(k, 0.0, 1.0)
+	shed.global_position = Vector3(hp.x, hp.y + 6.0, hp.z)
+
 func _update_rain_fx(c: Vector3, dt: float) -> void:
 	var warm: bool = float(weather.temp) >= 0.5
 	var amt := clampf(float(weather.precip) * 1.15, 0.0, 1.0) if warm else 0.0
@@ -364,9 +421,71 @@ func _update_rain_fx(c: Vector3, dt: float) -> void:
 	drips.emitting = dk > 0.05
 	drips.amount_ratio = clampf(dk * (0.5 + amt * 0.5), 0.0, 1.0)
 	drips.global_position = Vector3(hp.x, hp.y + 5.0, hp.z)
+	_update_shed(hp)
+
+# ---------- пар дыхания на морозе ----------
+
+var _breath: CPUParticles3D
+var _breath_mat: StandardMaterial3D
+
+func _update_breath() -> void:
+	var hero = main.hero
+	var cold: bool = float(weather.temp) < -3.0 and hero != null and hero.state != "dead" and not hero._in_cabin()
+	if _breath == null:
+		if not cold:
+			return
+		# короткие пуфы у лица: 4 частицы, вспышка раз в ~1,6 с (дёшево, без новых узлов потом)
+		_breath = CPUParticles3D.new()
+		_breath.amount = 4
+		_breath.lifetime = 1.6
+		_breath.explosiveness = 1.0
+		_breath.local_coords = false
+		_breath.direction = Vector3(0, 0.12, 1)
+		_breath.spread = 22.0
+		_breath.initial_velocity_min = 0.25
+		_breath.initial_velocity_max = 0.5
+		_breath.gravity = Vector3(0, 0.22, 0)
+		_breath.damping_min = 0.4
+		_breath.damping_max = 0.6
+		_breath.scale_amount_min = 0.7
+		_breath.scale_amount_max = 1.1
+		var curve := Curve.new()
+		curve.add_point(Vector2(0, 0.35))
+		curve.add_point(Vector2(1, 1.5))
+		_breath.scale_amount_curve = curve
+		var q := QuadMesh.new()
+		q.size = Vector2(0.18, 0.18)
+		_breath_mat = StandardMaterial3D.new()
+		_breath_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		_breath_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		_breath_mat.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
+		_breath_mat.vertex_color_use_as_albedo = true
+		var gt := GradientTexture2D.new()
+		gt.fill = GradientTexture2D.FILL_RADIAL
+		gt.fill_from = Vector2(0.5, 0.5)
+		gt.fill_to = Vector2(1.0, 0.5)
+		gt.width = 32
+		gt.height = 32
+		var gr := Gradient.new()
+		gr.set_color(0, Color(1, 1, 1, 0.5))
+		gr.set_color(1, Color(1, 1, 1, 0))
+		gt.gradient = gr
+		_breath_mat.albedo_texture = gt
+		q.material = _breath_mat
+		_breath.mesh = q
+		_breath.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		_breath.position = Vector3(0, 1.55, 0.22)
+		hero.body.add_child(_breath)
+	_breath.emitting = cold
+	if cold:
+		# ночью пар тусклый (не светится), днём белый
+		var lv: float = 0.25 + float(main.day_factor) * 0.75
+		_breath_mat.albedo_color = Color(lv, lv, lv, 1.0)
+		_breath.speed_scale = 1.0 + (0.5 if hero.running else 0.0)
 
 func update(c: Vector3) -> void:
 	var dt := get_process_delta_time()
 	_update_mist(c)
+	_update_breath()
 	_update_leaves(c, dt)
 	_update_rain_fx(c, dt)
