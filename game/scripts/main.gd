@@ -3096,12 +3096,21 @@ func to_save() -> Dictionary:
 	var t: Node = hero.tools
 	return {"t_hours": t_hours, "day": day_count, "map_seed": map_seed, "gen_ver": gen_ver, "fog": fog_map().to_save(), "picked": _picked.keys(), "hunger": hunger, "thirst": thirst, "warmth": warmth,
 		"stamina": stamina, "health": health, "bleed": bleed, "injuries": injuries.duplicate(),
-		"inv": inv.duplicate(), "worn": worn.duplicate(true), "skis_on": skis_on, "pos": SV.enc(hero.position), "yaw": float(hero.body.rotation.y),
+		"inv": inv.duplicate(), "worn": worn.duplicate(true), "skis_on": skis_on, "pos": SV.enc(_save_pos()), "yaw": float(hero.body.rotation.y),
 		"cam_yaw": float(rig.rotation.y), "held": String(t.held) if t != null else "",
 		"belt": (t.belt as Array).duplicate() if t != null else [], "lamp_h": _lamp_h, "torch_left": float(t.get("torch_left")) if t != null and t.get("torch_left") != null else 0.0,
 		"back": String(t.get("back")) if t != null and t.get("back") != null else "",
 		"logs": int(t.get("logs")) if t != null and t.get("logs") != null else 0,
 		"bundle": _bundle_save(t), "surv": survival.to_save() if survival != null else {}}
+
+## Позиция для сохранения: внутри избы внутренняя локация висит над миром — пишем место у двери снаружи.
+func _save_pos() -> Vector3:
+	if camp != null and camp.get("cabin_ctl") != null and camp.cabin_ctl.inside and not camp.cabin_ctl.cur.is_empty():
+		var sc: Dictionary = camp.cabin_ctl.cur
+		var p: Vector3 = camp._xf(sc) * Vector3(0, 0, camp.GEO.CD * 0.5 + 1.5)
+		p.y = height(p.x, p.z)
+		return p
+	return hero.position
 
 ## Связка брёвен на верёвке (hero_tools.bundle, log_bundle.gd): брёвна [{r, L, bark}].
 func _bundle_save(t: Node) -> Array:
