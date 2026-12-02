@@ -1349,9 +1349,36 @@ func start_building(s: Dictionary) -> void:
 	main._say("Стройка началась: венец за венцом")
 	_register(s)
 	_rebuild(s)
+	eject_hero(s)
+
+## Если герой оказался внутри контура избы (поставили площадку на нём или он зашёл на стройку) — выставить наружу.
+func eject_hero(s: Dictionary) -> void:
+	var hero = main.hero
+	if hero == null or (cabin_ctl != null and cabin_ctl.inside):
+		return
+	var xf := _xf(s)
+	var lp: Vector3 = xf.affine_inverse() * hero.position
+	const HX := 3.1
+	const HZ := 3.3
+	if absf(lp.x) >= HX or absf(lp.z) >= HZ:
+		return
+	# выбираем ближайшую сторону прямоугольника
+	var dx := HX - absf(lp.x)
+	var dz := HZ - absf(lp.z)
+	var out := lp
+	if dx < dz:
+		out.x = (HX + 0.5) * (1.0 if lp.x >= 0.0 else -1.0)
+	else:
+		out.z = (HZ + 0.5) * (1.0 if lp.z >= 0.0 else -1.0)
+	var wp: Vector3 = xf * out
+	wp.y = main.ground_at(wp.x, wp.z)
+	hero.position = wp
+	hero.vel = Vector3.ZERO
+	main._say("Вас вынесло из контура стройки")
 
 ## Изба растёт, пока герой рядом (в 20 м): ~3 игровых часа на сруб и кровлю.
 func _build_step(s: Dictionary, dh: float) -> void:
+	eject_hero(s)
 	if String(s["stage"]) != "building":
 		return
 	var hp: Vector3 = main.hero.position
