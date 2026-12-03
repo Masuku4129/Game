@@ -180,6 +180,12 @@ func _process(delta: float) -> void:
 		main.rig.rotation.y = lerp_angle(_base_yaw, _view_yaw, k)
 		main.rig.cam.h_offset = k * 0.42 * main.rig.distance * _ease(shown * 0.6 + (0.4 if stage != "" else 0.0))
 	var busy := _active or stage != ""
+	# шкала состояния остаётся видимой и поверх листа (в том числе в избе)
+	if busy:
+		main.hud.visible = true
+		main.hud.z_index = 20
+		main.hud.move_to_front()
+		main.hud.queue_redraw()
 	main.hud.bag_btn.visible = not busy and hero.state == "walk"
 	main.joy.visible = not busy
 	if sheet.visible:
@@ -310,10 +316,16 @@ func missing(id: String) -> Dictionary:
 	var out := {}
 	var rc := recipe(id)
 	for k: String in rc:
-		var have: int = count(k) - (int(main.hero.tools.equipped_count(k)) if main.hero.tools != null else 0)
+		var have: int = count(k) - (int(main.hero.tools.equipped_count(k)) if main.hero.tools != null else 0) + _store_count(k)
 		if have < int(rc[k]):
 			out[k] = int(rc[k]) - have
 	return out
+
+## В избе ремесло берёт материалы и из хранилища избы.
+func _store_count(id: String) -> int:
+	if main != null and main.camp != null and main.camp.has_method("store_count"):
+		return int(main.camp.store_count(id))
+	return 0
 
 func _tool_ok(id: String) -> bool:
 	# --- core: need [id] из items.gd — нужно иметь (нож, горшок, кружка), не тратится ---
@@ -328,7 +340,12 @@ func craft(id: String) -> bool:
 		return false
 	var rc := recipe(id)
 	for k: String in rc:
-		remove_item(k, int(rc[k]))
+		var bag := maxi(count(k) - (int(main.hero.tools.equipped_count(k)) if main.hero.tools != null else 0), 0)
+		var from_bag := mini(int(rc[k]), bag)
+		if from_bag > 0:
+			remove_item(k, from_bag)
+		if int(rc[k]) > from_bag:
+			main.camp.spend(k, int(rc[k]) - from_bag)
 	add_item(id, int(EXTRA_OUT.get(id, ITEMS.get(id, {}).get("out", 1))))  # core: out из items.gd
 	main._say("Сделано: " + _name(id).to_lower())
 	if main.sfx != null:

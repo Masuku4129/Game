@@ -814,7 +814,7 @@ func do_action() -> bool:
 			else:
 				_stow(held)
 		_face(it["node"].global_position)
-		_start("take_log", 1.1, {"item": it})
+		_start("take_log", 1.1, {"item": it, "first": held != "log"})
 	else:
 		_face(it["node"].global_position)
 		_start("take_long", 0.75, {"item": it})
@@ -1427,8 +1427,10 @@ func _pose_log(u: float) -> void:
 	var on := Transform3D(Basis(Vector3(1, 0, 0), Vector3(0, 0.08, 1).normalized(), Vector3.ZERO), cl + Vector3(-0.25, 0.15, 0.0))
 	on.basis.z = on.basis.x.cross(on.basis.y).normalized()
 	var k := 1.0
+	# первое бревно поднимается с земли на плечо; второе ложится поверх уже лежащего первого
+	var first: bool = act == "take_log" and bool(act_data.get("first", false))
 	if act == "take_log":
-		k = _ss(0.45, 0.95, u) if logs == 0 or held != "log" else 1.0
+		k = _ss(0.45, 0.95, u) if first else 1.0
 	elif act == "drop_log":
 		k = 1.0 - _ss(0.15, 0.6, u)
 	var gnd := Transform3D(Basis(Vector3(0, 1, 0), Vector3(1, 0, 0), Vector3(0, 0, -1)), Vector3(0, 0.13, 0.85))
@@ -1436,11 +1438,11 @@ func _pose_log(u: float) -> void:
 	(log_ns[0] as MeshInstance3D).transform = xf
 	var two := held == "log" and logs >= 2
 	var x2 := Transform3D(xf.basis, xf.origin + Vector3(-0.07, 0.235, 0.02))
-	if act == "take_log" and held == "log" and logs == 1:
+	if act == "take_log" and not first:
 		x2 = gnd.interpolate_with(x2, _ss(0.45, 0.95, u))
-		two = u >= 0.45
+		two = held == "log" and logs >= 2
 	(log_ns[1] as MeshInstance3D).transform = x2
-	(log_ns[1] as MeshInstance3D).visible = two or (act == "take_log" and held == "log" and logs == 1 and u >= 0.45)
+	(log_ns[1] as MeshInstance3D).visible = two
 	var w := clampf(k * 1.5, 0.0, 1.0)
 	var front := xf * Vector3(0, 0.42, 0) + Vector3(0, 0.02, 0)
 	if two:

@@ -393,9 +393,9 @@ func rack_put(s: Dictionary, out_id: String, in_id: String) -> void:
 	if not rk.is_empty():
 		main._say("Сушило занято")
 		return
-	if camp.count(in_id) <= 0:
+	if camp.avail(in_id) <= 0:
 		return
-	camp.take(in_id, 1)
+	camp.spend(in_id, 1)
 	s["rack"] = {"in": in_id, "out": out_id, "t": 0.0, "need": 4.0, "done": false}
 	main._say("На сушиле: " + IT.name_of(in_id).to_lower())
 

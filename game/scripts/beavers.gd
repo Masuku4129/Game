@@ -79,6 +79,7 @@ void fragment() {
 """
 
 var main: Node3D
+const MAX_COLONIES := 1
 var colonies: Array = []
 var strip_mat: ShaderMaterial
 var mud_mat: ShaderMaterial
@@ -119,10 +120,10 @@ func setup(start: Vector3) -> void:
 		m.set_shader_parameter("up_len", UP_LEN)
 		m.set_shader_parameter("down_len", DOWN_LEN)
 		m.set_shader_parameter("half_w", HALF_W)
-	# первая колония — в двух десятках метров ниже старта, остальные — вдоль реки
+	# одна колония — в двух десятках метров ниже старта (MAX_COLONIES = 1: на карте одна плотина)
 	var xs: Array[float] = [start.x + 22.0]
 	for cand: float in [start.x - 92.0, start.x + 122.0, start.x - 206.0, start.x + 232.0]:
-		if xs.size() < 4 and absf(cand) < 212.0:
+		if xs.size() < MAX_COLONIES and absf(cand) < 212.0:
 			xs.append(cand)
 	for x in xs:
 		_colony(x, colonies.size() == 0)

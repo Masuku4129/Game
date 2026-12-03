@@ -152,15 +152,37 @@ func station_near(st: String) -> bool:
 					return true
 	return false
 
+## Запас в хранилище избы — только когда герой внутри избы (там можно делать вещи из него).
+func store_count(id: String) -> int:
+	if cabin_ctl == null or not cabin_ctl.inside or cabin_ctl.cur.is_empty():
+		return 0
+	return int((cabin_ctl.cur["store"] as Dictionary).get(id, 0))
+
+## Сколько всего доступно для ремесла и стройки: в коробе и (в избе) в хранилище.
+func avail(id: String) -> int:
+	return count(id) + store_count(id)
+
+## Списать n штук: сперва из короба, остаток — из хранилища избы.
+func spend(id: String, n: int) -> void:
+	var from_bag := mini(n, count(id))
+	if from_bag > 0:
+		take(id, from_bag)
+	var rest := n - from_bag
+	if rest > 0 and store_count(id) > 0:
+		var st: Dictionary = cabin_ctl.cur["store"]
+		st[id] = maxi(int(st[id]) - rest, 0)
+		if int(st[id]) <= 0:
+			st.erase(id)
+
 func can_pay(cost: Dictionary) -> bool:
 	for k: String in cost:
-		if count(k) < int(cost[k]):
+		if avail(k) < int(cost[k]):
 			return false
 	return true
 
 func pay(cost: Dictionary) -> void:
 	for k: String in cost:
-		take(k, int(cost[k]))
+		spend(k, int(cost[k]))
 
 func can_carry(id: String) -> bool:
 	if main.inventory == null:
@@ -245,6 +267,7 @@ func place(type: String, pos: Vector3, yaw: float, extra: Dictionary = {}) -> Di
 		s["furn"] = []
 		s["stove_fuel"] = 0.0
 		s["stove_lit"] = false
+		s["heat"] = 0.0
 	list.append(s)
 	_clear_area(world_circles(type, pos, yaw), type != "snow_shelter")
 	_rebuild(s)
@@ -546,6 +569,8 @@ func _step(dh: float, dt: float) -> void:
 		if type == "campfire" or (type == "cabin" and String(s.get("stage", "")) == "done"):
 			_burn(s, dh)
 			_cook_step(s, dh)
+		if type == "cabin" and String(s.get("stage", "")) == "done":
+			_heat_step(s, dh)
 		if type == "cabin":
 			_build_step(s, dh)
 			cabin_ctl.rack_step(s, dh)
@@ -583,6 +608,14 @@ func _burn(s: Dictionary, dh: float) -> void:
 		main._say("Костёр прогорел" if s["type"] == "campfire" else "Печь остыла")
 		_refresh(s)
 
+## Тепло в избе (0..1) держится само по себе: растёт от печи и остывает медленно,
+## поэтому не сбрасывается, когда герой выходит из избы.
+func _heat_step(s: Dictionary, dh: float) -> void:
+	var target := power(s)
+	var h := float(s.get("heat", 0.0))
+	var rate := 2.0 if target > h else 0.3
+	s["heat"] = move_toward(h, target, rate * dh)
+
 ## Сила огня 0..1.
 func power(s: Dictionary) -> float:
 	if s["type"] == "campfire":
@@ -607,6 +640,42 @@ func _animate(s: Dictionary, _dt: float) -> void:
 			var lt2: OmniLight3D = st.get_node_or_null("light")
 			if lt2 != null:
 				lt2.light_energy = pw * (1.2 + 0.2 * sin(t * 9.0))
+		_update_woodpile(s, n)
+
+## Поленница у боковой стены избы: чем больше дров в хранилище, тем она выше (не больше 24 поленьев).
+func _update_woodpile(s: Dictionary, n: Node3D) -> void:
+	var cnt: int = int((s["store"] as Dictionary).get("firewood", 0))
+	var want := mini(int(ceil(cnt / 2.0)), 24)
+	var wp := n.get_node_or_null("woodpile") as Node3D
+	if wp != null and int(wp.get_meta("w", -1)) == want:
+		return
+	if wp != null:
+		n.remove_child(wp)
+		wp.free()
+	if want <= 0:
+		return
+	wp = Node3D.new()
+	wp.name = "woodpile"
+	wp.set_meta("w", want)
+	n.add_child(wp)
+	var mat := StandardMaterial3D.new()
+	mat.albedo_color = Color(0.74, 0.57, 0.36)
+	mat.roughness = 1.0
+	var cm := CylinderMesh.new()
+	cm.top_radius = 0.07
+	cm.bottom_radius = 0.07
+	cm.height = 0.9
+	cm.radial_segments = 8
+	cm.rings = 1
+	cm.material = mat
+	for i in want:
+		var col := i % 4
+		var layer := int(i / 4.0)
+		var mi := MeshInstance3D.new()
+		mi.mesh = cm
+		mi.rotation.x = PI * 0.5
+		mi.position = Vector3(-(GEO.CW * 0.5 + 0.4) + (col - 1.5) * 0.15 + (layer % 2) * 0.075, 0.1 + layer * 0.13, 0.4)
+		wp.add_child(mi)
 
 ## Обновить видимые части после смены состояния.
 func _refresh(s: Dictionary) -> void:
@@ -646,15 +715,34 @@ const FUEL := {"firewood": 1.5, "twig": 0.4, "bark": 0.2, "branch": 0.8}
 const FUEL_MAX := 6.0
 
 func add_fuel(s: Dictionary) -> void:
+	add_fuel_n(s, 1)
+
+## Подбросить в огонь до n штук топлива за раз (n = 99 — «сколько влезет»).
+## В избе берёт и из хранилища избы.
+func add_fuel_n(s: Dictionary, n: int) -> void:
 	var key := "fuel" if s["type"] == "campfire" else "stove_fuel"
-	for id: String in ["firewood", "branch", "twig", "bark"]:
-		if count(id) > 0 and float(s[key]) < FUEL_MAX - 0.1:
-			take(id, 1)
-			s[key] = minf(FUEL_MAX, float(s[key]) + float(FUEL[id]))
-			main._say("В огонь: %s" % IT.name_of(id).to_lower())
-			_refresh(s)
-			return
-	main._say("Нечего подбросить: нужны дрова или хворост")
+	var put := {}
+	var added := 0
+	while added < n:
+		var did := false
+		for id: String in ["firewood", "branch", "twig", "bark"]:
+			if avail(id) > 0 and float(s[key]) < FUEL_MAX - 0.1:
+				spend(id, 1)
+				s[key] = minf(FUEL_MAX, float(s[key]) + float(FUEL[id]))
+				put[id] = int(put.get(id, 0)) + 1
+				added += 1
+				did = true
+				break
+		if not did:
+			break
+	if added == 0:
+		main._say("Нечего подбросить: нужны дрова или хворост")
+		return
+	var parts := PackedStringArray()
+	for id2: String in put:
+		parts.append("%s ×%d" % [IT.name_of(id2).to_lower(), int(put[id2])])
+	main._say("В огонь: " + ", ".join(parts))
+	_refresh(s)
 
 func light(s: Dictionary) -> void:
 	var key_f := "fuel" if s["type"] == "campfire" else "stove_fuel"
@@ -700,9 +788,9 @@ func start_cook(s: Dictionary, out_id: String, in_id: String) -> void:
 	if not (s["cook"] as Dictionary).is_empty():
 		main._say("Вертел занят")
 		return
-	if count(in_id) <= 0:
+	if avail(in_id) <= 0:
 		return
-	take(in_id, 1)
+	spend(in_id, 1)
 	var need := 0.6 if in_id != "hide" else 2.0
 	s["cook"] = {"in": in_id, "out": out_id, "t": 0.0, "need": need, "done": false}
 	# запах жарева привлекает хищников (API команды охоты, если есть)
@@ -931,7 +1019,7 @@ func warm_bonus() -> float:
 			b += float(DEFS[type]["warm"])
 	var cb := _cabin_at_hero()
 	if not cb.is_empty():
-		b += 0.12 + 0.5 * power(cb)
+		b += 0.12 + 0.5 * float(cb.get("heat", 0.0))
 	return b
 
 ## Множитель ветра для героя (1 — открыто, 0 — полное укрытие).
@@ -1383,7 +1471,7 @@ func _run_test() -> void:
 # ======================================================================
 # --- core: сохранение (save.gd, раздел «camp»): постройки, хранилища, огонь и готовка,
 # стройка и изба (стадия, внесённое, мебель, печь, сушило), прочность ---
-const _SKEEP := ["store", "dur", "fuel", "lit", "cook", "stage", "have", "prog", "furn", "stove_fuel", "stove_lit", "rack"]
+const _SKEEP := ["store", "dur", "fuel", "lit", "cook", "stage", "have", "prog", "furn", "stove_fuel", "stove_lit", "rack", "heat"]
 
 func to_save() -> Dictionary:
 	var SV = preload("res://scripts/save.gd")
@@ -1411,7 +1499,7 @@ func from_save(d: Dictionary) -> void:
 		s["store"] = SV.int_dict(s.get("store", {}))
 		if s.has("have"):
 			s["have"] = SV.int_dict(s["have"])
-		for k2: String in ["dur", "fuel", "prog", "stove_fuel"]:
+		for k2: String in ["dur", "fuel", "prog", "stove_fuel", "heat"]:
 			if s.has(k2):
 				s[k2] = float(s[k2])
 		var ck: Dictionary = s.get("cook", {})
