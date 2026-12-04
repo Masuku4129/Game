@@ -889,8 +889,11 @@ func open_cook(s: Dictionary) -> void:
 			rows.append([("Снять: " + IT.name_of(String(ck["out"]))) if bool(ck["done"]) else "Снять недожаренное", true, func(): camp.take_cooked(s)])
 		for r: Array in camp.fire_recipes("smoke" if s["type"] == "smokehouse" else "fire"):
 			var n: int = camp.avail(String(r[1]))
-			var more: bool = s["type"] == "smokehouse" and not ck.is_empty() and String(ck["in"]) == String(r[1]) and not bool(ck["done"]) and int(ck.get("n", 1)) < camp.SMOKE_MAX
-			rows.append(["%s → %s   (есть %d)" % [IT.name_of(String(r[1])), IT.name_of(String(r[0])), n], n > 0 and (ck.is_empty() or more), func(): camp.start_cook(s, r[0], r[1])])
+			var room: int = camp.cook_room(s, String(r[1]))
+			rows.append(["%s → %s   (есть %d)" % [IT.name_of(String(r[1])), IT.name_of(String(r[0])), n], n > 0 and room > 0, func(): camp.start_cook_n(s, r[0], r[1], 1)])
+			var kk := mini(n, room)
+			if kk > 1:
+				rows.append(["   сразу %d шт.: %s" % [kk, IT.name_of(String(r[1]))], true, func(): camp.start_cook_n(s, r[0], r[1], 99)])
 		rows.append(["Подбросить 1 (дрова %d, хворост %d)" % [camp.avail("firewood"), camp.avail("twig")], true, func(): camp.add_fuel_n(s, 1)])
 		rows.append(["Заложить, сколько влезет", true, func(): camp.add_fuel_n(s, 99)])
 		var fuel_key := "fuel" if s["type"] in camp.FIRE_TYPES else "stove_fuel"
@@ -916,7 +919,11 @@ func open_stove(s: Dictionary) -> void:
 			rows.append([("Достать: " + IT.name_of(String(ck["out"]))) if bool(ck["done"]) else "В печи: %s — %d%%" % [IT.name_of(String(ck["in"])), int(camp.cook_k(s) * 100.0)], bool(ck["done"]), func(): camp.take_cooked(s)])
 		for r: Array in camp.fire_recipes():
 			var n: int = camp.avail(String(r[1]))
-			rows.append(["В печь: %s → %s   (есть %d)" % [IT.name_of(String(r[1])), IT.name_of(String(r[0])), n], n > 0 and ck.is_empty() and lit, func(): camp.start_cook(s, r[0], r[1])])
+			var room: int = camp.cook_room(s, String(r[1]))
+			rows.append(["В печь: %s → %s   (есть %d)" % [IT.name_of(String(r[1])), IT.name_of(String(r[0])), n], n > 0 and room > 0 and lit, func(): camp.start_cook_n(s, r[0], r[1], 1)])
+			var kk := mini(n, room)
+			if kk > 1:
+				rows.append(["   сразу %d шт.: %s" % [kk, IT.name_of(String(r[1]))], lit, func(): camp.start_cook_n(s, r[0], r[1], 99)])
 		var shed_n := int(s.get("shed", 0))
 		var shed_txt := (", в дровнике %d бр. ещё на %d ч" % [shed_n, int(shed_n * camp.LOG_FUEL)]) if shed_n > 0 else ""
 		return {"title": "Печь", "info": (("топится, дров на %.1f ч" % float(s["stove_fuel"])) if lit else "холодная") + shed_txt, "rows": rows})

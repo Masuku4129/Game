@@ -1,0 +1,87 @@
+extends SceneTree
+## Печь и костёр: закладка топлива и продуктов пачкой, материалы из хранилища избы, тепло избы.
+##   godot --headless --script res://tests/stove_batch_test.gd
+
+var fails := 0
+var main: Node3D
+
+func _initialize() -> void:
+	call_deferred("_run")
+
+func _check(ok: bool, msg: String) -> void:
+	if not ok:
+		fails += 1
+		print("FAIL: ", msg)
+
+func _run() -> void:
+	OS.set_environment("SAVE_AUTO", "new")
+	var scene: Node = load("res://scenes/main.tscn").instantiate()
+	root.add_child(scene)
+	main = scene
+	var w := 0
+	while not main.boot_done and w < 4000:
+		await process_frame
+		w += 1
+	for i in 20:
+		await process_frame
+	var camp = main.camp
+	main.creative_mode = false
+	var base: Vector3 = main.hero.position
+
+	# --- костёр: топливо пачкой и продукты пачкой ---
+	var fire: Dictionary = camp.place("campfire", base + Vector3(8, 0, 8), 0.0)
+	main.inv = {"firewood": 6, "twig": 4}
+	camp.add_fuel_n(fire, 99)
+	var used := 10 - int(main.inv.get("firewood", 0)) - int(main.inv.get("twig", 0))
+	_check(used > 1, "костёр: за раз заложено больше одного (ушло %d)" % used)
+	_check(float(fire["fuel"]) > 0.0, "костёр: топливо прибавилось")
+	var rec: Array = camp.fire_recipes("fire")
+	_check(not rec.is_empty(), "есть рецепты для огня")
+	var out_id := String(rec[0][0])
+	var in_id := String(rec[0][1])
+	main.inv = {in_id: 5}
+	camp.start_cook_n(fire, out_id, in_id, 99)
+	_check(int(fire["cook"].get("n", 0)) == int(camp.COOK_CAP["campfire"]), "костёр: на огне %d штук" % int(fire["cook"].get("n", 0)))
+	_check(int(main.inv.get(in_id, 0)) == 5 - int(camp.COOK_CAP["campfire"]), "костёр: списано ровно заложенное")
+	var left := int(main.inv.get(in_id, 0))
+	camp.start_cook_n(fire, out_id, in_id, 99)
+	_check(int(main.inv.get(in_id, 0)) == left, "костёр: сверх ёмкости не берёт")
+
+	# --- изба: печь и хранилище ---
+	var cab: Dictionary = camp.place("cabin", base + Vector3(-12, 0, 8), 0.0)
+	cab["stage"] = "done"
+	camp.cabin_ctl.inside = true
+	camp.cabin_ctl.cur = cab
+	var st: Dictionary = cab["store"]
+	main.inv = {}
+	st.clear()
+	st["firewood"] = 6
+	camp.add_fuel_n(cab, 99)
+	_check(float(cab["stove_fuel"]) > 0.0, "печь: топливо из хранилища прибавилось")
+	_check(int(st.get("firewood", 0)) < 6, "печь: дрова взяты из хранилища (осталось %d)" % int(st.get("firewood", 0)))
+	st[in_id] = 5
+	camp.start_cook_n(cab, out_id, in_id, 99)
+	_check(int(cab["cook"].get("n", 0)) == 5, "печь: пять штук разом (на печи %d)" % int(cab["cook"].get("n", 0)))
+	_check(not st.has(in_id), "печь: продукты ушли из хранилища")
+	# материалы для вещей: короб + хранилище
+	st["plank"] = 3
+	main.inv = {"plank": 1}
+	_check(camp.can_pay({"plank": 4}), "оплата: короб + хранилище хватает")
+	camp.pay({"plank": 4})
+	_check(int(main.inv.get("plank", 0)) == 0 and not st.has("plank"), "оплата: списано из короба и хранилища")
+	# тепло избы копится, остывает медленно и не сбрасывается
+	cab["stove_lit"] = true
+	cab["stove_fuel"] = 5.0
+	camp._heat_step(cab, 1.0)
+	var h1 := float(cab.get("heat", 0.0))
+	_check(h1 > 0.3, "тепло избы растёт (%.2f)" % h1)
+	cab["stove_lit"] = false
+	cab["stove_fuel"] = 0.0
+	camp._heat_step(cab, 1.0)
+	var h2 := float(cab.get("heat", 0.0))
+	_check(h2 > 0.0 and h2 < h1, "тепло остывает медленно (%.2f -> %.2f)" % [h1, h2])
+	camp.cabin_ctl.inside = false
+	_check(float(cab.get("heat", 0.0)) == h2, "тепло не сбрасывается при выходе")
+
+	print("STOVE_BATCH_TEST fails=", fails)
+	quit(1 if fails > 0 else 0)

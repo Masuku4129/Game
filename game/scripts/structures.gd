@@ -46,6 +46,7 @@ const ORDER := ["campfire", "leanto", "tree_shelter", "snow_shelter", "cache", "
 ## Типы с огнём: те же поля fuel/lit/cook, что у костра.
 const FIRE_TYPES := ["campfire", "clay_oven", "smokehouse"]
 const SMOKE_MAX := 4   # кусков в коптильне разом
+const COOK_CAP := {"campfire": 3, "clay_oven": 4, "smokehouse": 4, "cabin": 8}   # кусков на огне разом
 
 var main: Node3D
 var geo
@@ -1274,29 +1275,48 @@ func fire_recipes(station: String = "fire") -> Array:
 	return out
 
 func start_cook(s: Dictionary, out_id: String, in_id: String) -> void:
+	start_cook_n(s, out_id, in_id, 1)
+
+## Сколько кусков помещается на огне разом.
+func cook_cap(s: Dictionary) -> int:
+	return int(COOK_CAP.get(String(s["type"]), 1))
+
+## Сколько ещё кусков этого продукта можно положить: на пустой огонь — вся ёмкость,
+## к идущей (ещё не готовой) партии того же продукта — остаток, иначе 0.
+func cook_room(s: Dictionary, in_id: String) -> int:
+	var ck: Dictionary = s["cook"]
+	if ck.is_empty():
+		return cook_cap(s)
+	if String(ck["in"]) == in_id and not bool(ck["done"]):
+		return maxi(cook_cap(s) - int(ck.get("n", 1)), 0)
+	return 0
+
+## Заложить на огонь до want кусков сразу (сколько есть и сколько влезает).
+## К идущей партии добавляется свежий продукт: готовность партии усредняется.
+func start_cook_n(s: Dictionary, out_id: String, in_id: String, want: int) -> void:
 	var ck0: Dictionary = s["cook"]
-	if not ck0.is_empty():
-		# в коптильне — до 4 кусков одного вида разом (копчение долгое)
-		if s["type"] == "smokehouse" and String(ck0["in"]) == in_id and not bool(ck0["done"]) and int(ck0.get("n", 1)) < SMOKE_MAX and count(in_id) > 0:
-			var n0 := int(ck0.get("n", 1))
-			take(in_id, 1)
-			ck0["t"] = float(ck0["t"]) * float(n0) / float(n0 + 1)
-			ck0["n"] = n0 + 1
-			main._say("В коптильне: %s ×%d" % [IT.name_of(in_id).to_lower(), n0 + 1])
-			return
-		main._say("Вертел занят")
+	var room := cook_room(s, in_id)
+	if room <= 0:
+		main._say("Вертел занят" if not ck0.is_empty() else "Не помещается")
 		return
-	if avail(in_id) <= 0:
+	var k := mini(want, mini(room, avail(in_id)))
+	if k <= 0:
 		return
-	spend(in_id, 1)
-	var need := 0.6 if in_id != "hide" else 2.0
-	if s["type"] == "smokehouse":
-		need = 2.0   # копчение долгое
-	s["cook"] = {"in": in_id, "out": out_id, "t": 0.0, "need": need, "done": false, "n": 1}
-	# запах жарева привлекает хищников (API команды охоты, если есть)
-	if main.animals != null and main.animals.has_method("add_scent"):
-		main.animals.add_scent(s["pos"], 1.0, 300.0)
-	main._say("Готовится: %s" % IT.name_of(out_id).to_lower())
+	spend(in_id, k)
+	if ck0.is_empty():
+		var need := 0.6 if in_id != "hide" else 2.0
+		if s["type"] == "smokehouse":
+			need = 2.0   # копчение долгое
+		s["cook"] = {"in": in_id, "out": out_id, "t": 0.0, "need": need, "done": false, "n": k}
+		# запах жарева привлекает хищников (API команды охоты, если есть)
+		if main.animals != null and main.animals.has_method("add_scent"):
+			main.animals.add_scent(s["pos"], 1.0, 300.0)
+		main._say("Готовится: %s%s" % [IT.name_of(out_id).to_lower(), (" ×%d" % k) if k > 1 else ""])
+	else:
+		var n0 := int(ck0.get("n", 1))
+		ck0["t"] = float(ck0["t"]) * float(n0) / float(n0 + k)
+		ck0["n"] = n0 + k
+		main._say("На огне: %s ×%d" % [IT.name_of(in_id).to_lower(), n0 + k])
 	_refresh(s)
 
 func _cook_step(s: Dictionary, dh: float) -> void:
