@@ -96,6 +96,16 @@ func _run() -> void:
 	_check(sd < tow.ROPE_LEN + 0.6, "сани следуют за героем (%.1f м)" % sd)
 	_check(absf(s["node"].position.x - s["pos"].x) < 0.01, "узел саней там же, где постройка")
 	tow.release("")
+	# брёвна на санях: с плеча в хранилище и обратно на землю
+	main.inv = {"log": 2}
+	main.hero.tools.held = "log"
+	main.hero.tools.logs = 2
+	main.camp.to_store(s, "log", 2)
+	_check(int(s["store"].get("log", 0)) == 2, "два бревна с плеча погружены на сани (%d)" % int(s["store"].get("log", 0)))
+	_check(main.hero.tools.held == "" and int(main.inv.get("log", 0)) == 0, "плечо свободно после погрузки")
+	main.camp.from_store(s, "log", 1)
+	_check(int(s["store"].get("log", 0)) == 1, "бревно снято с саней")
+	_check(main.camp._near_logs().size() >= 1, "снятое бревно лежит на земле рядом")
 	# --- туша на сани ---
 	a.position = Vector3(s["pos"].x + 1.0, a.position.y, s["pos"].z)
 	tow.load_carcass(s, a)

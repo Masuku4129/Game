@@ -188,7 +188,7 @@ func store_count(id: String) -> int:
 ## Бревна на плече (held == "log") тоже считаются: для стройки они не «в руках», а материал.
 func _bag_count(id: String) -> int:
 	if id == "log":
-		return int(main.inv.get("log", 0))
+		return int(main.inv.get("log", 0)) + _near_logs().size()   # на плече + лежащие рядом (до 6 м)
 	return count(id)
 
 ## Сколько всего доступно для ремесла и стройки: в коробе (и на плече) и (в избе) в хранилище и дровнике.
@@ -200,7 +200,11 @@ func spend(id: String, n: int) -> void:
 	var from_bag := mini(n, _bag_count(id))
 	if from_bag > 0:
 		if id == "log":
-			_spend_shoulder_logs(from_bag)
+			var sh := mini(from_bag, int(main.inv.get("log", 0)))
+			if sh > 0:
+				_spend_shoulder_logs(sh)
+			if from_bag > sh:
+				take("log", from_bag - sh)   # лежащие рядом
 		else:
 			take(id, from_bag)
 	var rest := n - from_bag
@@ -1587,10 +1591,14 @@ func to_store(s: Dictionary, id: String, n: int) -> void:
 	var st: Dictionary = s["store"]
 	var moved := 0
 	for i in n:
-		if count(id) <= 0 or store_weight(s) + IT.weight_of(id) > store_cap(s) + 0.001:
+		if _bag_count(id) <= 0 or store_weight(s) + IT.weight_of(id) > store_cap(s) + 0.001:
 			break
-		var ag: Array = main.preserve.take_ages(id, 1) if main.preserve != null else []
-		if not take(id, 1):
+		var ag: Array = main.preserve.take_ages(id, 1) if main.preserve != null and id != "log" else []
+		if id == "log":
+			# бревно: сперва лежащее рядом, потом с плеча
+			if not (take("log", 1) if not _near_logs().is_empty() else _take_shoulder_log()):
+				break
+		elif not take(id, 1):
 			break
 		st[id] = int(st.get(id, 0)) + 1
 		if not ag.is_empty():
@@ -1607,11 +1615,27 @@ func to_store(s: Dictionary, id: String, n: int) -> void:
 	if moved == 0 and count(id) > 0:
 		main._say("Хранилище полно")
 
+func _take_shoulder_log() -> bool:
+	if int(main.inv.get("log", 0)) <= 0:
+		return false
+	_spend_shoulder_logs(1)
+	return true
+
 func from_store(s: Dictionary, id: String, n: int) -> void:
 	var st: Dictionary = s["store"]
 	for i in n:
 		if int(st.get(id, 0)) <= 0:
 			break
+		if id == "log":
+			# бревно из хранилища/саней ложится на землю у ног героя (на плечо берут как обычно)
+			st[id] = int(st[id]) - 1
+			if int(st[id]) <= 0:
+				st.erase(id)
+			var hp: Vector3 = main.hero.position
+			var fw := Vector3(sin(main.hero.rotation.y), 0.0, cos(main.hero.rotation.y))
+			main.tools_world.drop_log(hp + fw * 1.3 + Vector3(0, 0, 0.4 * float(i)), main.hero.rotation.y + PI * 0.5)
+			main._say("Бревно снято на землю")
+			continue
 		if not can_carry(id):
 			main._say("Короб полон")
 			break
