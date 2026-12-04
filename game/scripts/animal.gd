@@ -1109,7 +1109,7 @@ func _tick_sim(delta: float) -> void:
 			state = "flee"
 			state_t = 2.8
 			target = position + Vector3(sin(heading + PI * 0.5), 0.0, cos(heading + PI * 0.5)) * 5.0
-			position.y = main.ground_at(position.x, position.z)
+			position.y = main.stand_y(position.x, position.z)
 			tree = Vector3.ZERO
 		if state == "tree":
 			climb_h = minf(climb_h + delta * 1.45, maxf(tree_top, 2.8))
@@ -1611,7 +1611,7 @@ func kill() -> void:
 	meat = clampf(float(parts.get("L", 0.5)), 0.25, 3.0) * 60.0
 	respawn_at = float(main.t_hours) + float(main.day_count) * 24.0 + 24.0
 	var side := 1.0 if rng.randf() < 0.5 else -1.0
-	position.y = main.ground_at(position.x, position.z) + float(parts.get("H", 0.5)) * 0.22
+	position.y = main.stand_y(position.x, position.z) + float(parts.get("H", 0.5)) * 0.22
 	rotation = Vector3(0.0, heading, side * PI * 0.5)
 	if parts.has("ap"):
 		(parts["ap"] as AnimationPlayer).active = false
@@ -1719,8 +1719,8 @@ func _animate_model(delta: float) -> void:
 	# наклон по склону
 	var L: float = parts["L"]
 	var fwd := Vector3(sin(heading), 0, cos(heading))
-	var hf: float = main.ground_at(position.x + fwd.x * L * 0.4, position.z + fwd.z * L * 0.4)
-	var hb: float = main.ground_at(position.x - fwd.x * L * 0.4, position.z - fwd.z * L * 0.4)
+	var hf: float = main.stand_y(position.x + fwd.x * L * 0.4, position.z + fwd.z * L * 0.4)
+	var hb: float = main.stand_y(position.x - fwd.x * L * 0.4, position.z - fwd.z * L * 0.4)
 	var m: Node3D = parts["model"]
 	m.rotation.x = lerpf(m.rotation.x, -atan2(hf - hb, L * 0.8) * (1.0 - swim_k) - 0.18 * swim_k, minf(1.0, delta * 6.0))
 
@@ -1794,8 +1794,8 @@ func _animate(delta: float) -> void:
 			(lg["knee"] as Node3D).rotation.x = lerpf((lg["knee"] as Node3D).rotation.x, knee_target, minf(1.0, delta * 9.0))
 	# наклон тела по склону, подпрыгивание
 	var fwd := Vector3(sin(heading), 0, cos(heading))
-	var hf: float = main.ground_at(position.x + fwd.x * L * 0.4, position.z + fwd.z * L * 0.4)
-	var hb: float = main.ground_at(position.x - fwd.x * L * 0.4, position.z - fwd.z * L * 0.4)
+	var hf: float = main.stand_y(position.x + fwd.x * L * 0.4, position.z + fwd.z * L * 0.4)
+	var hb: float = main.stand_y(position.x - fwd.x * L * 0.4, position.z - fwd.z * L * 0.4)
 	var pitch := -atan2(hf - hb, L * 0.8)
 	var bob := absf(sin(phase * (1.0 if gait != "bound" else 1.0))) * H * (0.03 + r * (0.18 if gait == "bound" else 0.06)) * mv
 	body.position.y = lerpf(H + bob, H * 0.45, rest_k)
@@ -1969,8 +1969,8 @@ func _animate_rig(delta: float) -> void:
 	# туловище: подскок и качание по аллюру, изгиб хребта, наклон по склону, лёжка
 	var L: float = parts["L"]
 	var fwd := Vector3(sin(heading), 0, cos(heading))
-	var hf: float = main.ground_at(position.x + fwd.x * L * 0.4, position.z + fwd.z * L * 0.4)
-	var hb: float = main.ground_at(position.x - fwd.x * L * 0.4, position.z - fwd.z * L * 0.4)
+	var hf: float = main.stand_y(position.x + fwd.x * L * 0.4, position.z + fwd.z * L * 0.4)
+	var hb: float = main.stand_y(position.x - fwd.x * L * 0.4, position.z - fwd.z * L * 0.4)
 	var slope := -atan2(hf - hb, L * 0.8) * (1.0 - swim_k)
 	var H0: float = d["H"]
 	var fast: bool = gait != "trot" and speed > walk * 1.5 and r > 0.2

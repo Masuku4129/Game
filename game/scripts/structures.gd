@@ -33,6 +33,7 @@ const DEFS := {
 	"cellar": {"name": "Погреб", "cost": {"plank": 3, "branch": 2, "moss": 4, "pebble": 4}, "work": 4.0, "decay": 0.0006, "repair": {"moss": 2}, "cap": 80.0, "desc": "Земляной люк под дёрном. Хранилище 80 кг; звери не разоряют."},
 	"fence": {"name": "Изгородь", "cost": {"branch": 6, "fiber": 3}, "work": 0.5, "decay": 0.0015, "repair": {"branch": 1, "fiber": 1}, "desc": "Жердевое звено 3 м: огораживает лагерь, в проход не пролезть."},
 	"well": {"name": "Колодец", "cost": {"log": 4, "plank": 2, "pebble": 12, "rope": 1}, "work": 4.0, "decay": 0.0008, "repair": {"plank": 1}, "desc": "Сруб с журавлём. Копают только у воды: утоляет жажду и наполняет кувшины."},
+	"sled": {"name": "Сани", "cost": {"plank": 4, "rope": 1, "branch": 1}, "cap": 80.0, "desc": "Грузовые сани: хранилище 80 кг — брёвна, мясо, шкуры; можно погрузить тушу зверя. Таскать волоком за верёвкой, ходьба замедляется."},
 	"garden_bed": {"name": "Грядка", "cost": {"branch": 4, "fiber": 2}, "work": 1.0, "decay": 0.0008, "repair": {"branch": 1, "fiber": 1}, "desc": "Участок 2×1 м в рамке из жердей: нужна лопата и ровная сухая земля. Сеют семена с лугов, поливают; овощи лежат в погребе."},
 	"snare": {"name": "Силок", "cost": {"fiber": 3, "branch": 1, "twig": 2}, "decay": 0.01, "repair": {"fiber": 2}, "desc": "Петля на тропе: пока вас нет, ловит зайца, глухаря, белку. Наживите по дичи, присыпьте лапником, ставьте в подходящем лесу. Проверять раз в день."},
 	"deadfall": {"name": "Кулёма", "cost": {"branch": 3, "plank": 1, "fiber": 2, "twig": 2}, "decay": 0.006, "repair": {"fiber": 1, "twig": 1}, "desc": "Бревно-давилка с наживой: берёт зайца и лису, прочнее силка, но без приманки почти не ловит. Звери не крадут добычу сразу."},
@@ -44,7 +45,7 @@ const VARIANTS := {}
 const LEGACY := ["cellar"]
 const SITE_TYPES := ["leanto", "tree_shelter", "cache", "smokehouse", "clay_oven", "cellar", "well"]
 
-const ORDER := ["campfire", "leanto", "tree_shelter", "snow_shelter", "cache", "chop_block", "cabin", "drying_rack", "smokehouse", "clay_oven", "fence", "well", "garden_bed", "snare", "deadfall"]
+const ORDER := ["campfire", "leanto", "tree_shelter", "snow_shelter", "cache", "chop_block", "cabin", "drying_rack", "smokehouse", "clay_oven", "fence", "well", "sled", "garden_bed", "snare", "deadfall"]
 ## Типы с огнём: те же поля fuel/lit/cook, что у костра.
 const FIRE_TYPES := ["campfire", "clay_oven", "smokehouse"]
 const SMOKE_MAX := 4   # кусков в коптильне разом
@@ -247,6 +248,8 @@ static func footprint(type: String) -> Array:
 			return [Vector3(0, 0, 0.95), Vector3(1.0, 0, 0.3)]
 		"garden_bed":
 			return [Vector3(-0.5, 0, 0.62), Vector3(0.5, 0, 0.62)]
+		"sled":
+			return [Vector3(0, 0, 0.9), Vector3(0, 0, -0.9)]
 		"snare", "deadfall":
 			return [Vector3(0, 0, 0.5)]
 		"cabin":
@@ -319,7 +322,7 @@ func _rebuild(s: Dictionary) -> void:
 		(s["node"] as Node3D).queue_free()
 	var n: Node3D
 	match String(s["type"]):
-		"campfire", "leanto", "tree_shelter", "snow_shelter", "cache", "chop_block", "drying_rack", "smokehouse", "clay_oven", "cellar", "fence", "well", "garden_bed", "snare", "deadfall":
+		"campfire", "leanto", "tree_shelter", "snow_shelter", "cache", "chop_block", "drying_rack", "smokehouse", "clay_oven", "cellar", "fence", "well", "sled", "garden_bed", "snare", "deadfall":
 			n = _site_node(s) if small_site(s) else make_node(String(s["type"]))
 		"cabin":
 			n = Node3D.new()
@@ -392,6 +395,8 @@ func make_node(type: String) -> Node3D:
 			return geo.well()
 		"garden_bed":
 			return geo.garden_bed()
+		"sled":
+			return geo.sled()
 		"snare":
 			return geo.snare()
 		"deadfall":
@@ -1806,6 +1811,10 @@ func actions() -> Array:
 						out.append(["Положить дрова", add_fuel.bind(s)])
 			"cache":
 				out.append(["Схрон", func(): ui.open_store(s)])
+			"sled":
+				out.append(["Грузовое хранилище саней", func(): ui.open_store(s)])
+				if main.get("tow") != null:
+					out.append_array(main.tow.sled_actions(s))
 			"chop_block":
 				if _logs_here().size() > 0 and _has_axe():
 					out.append(["Тесать доски (бревно → 3)", hew_planks])
@@ -1994,6 +2003,8 @@ func _repair(s: Dictionary) -> void:
 func dismantle(s: Dictionary) -> void:
 	if not list.has(s) or String(s["type"]) == "cabin":
 		return
+	if main.get("tow") != null:
+		main.tow.forget(s)
 	var d: Dictionary = DEFS[String(s["type"])]
 	var back: Dictionary = {}
 	if small_site(s):
@@ -2260,6 +2271,8 @@ const _SKEEP := ["store", "dur", "fuel", "lit", "cook", "stage", "have", "prog",
 
 func to_save() -> Dictionary:
 	var SV = preload("res://scripts/save.gd")
+	if main.get("tow") != null:
+		main.tow.settle()   # туши с саней — на землю, верёвки отвязаны: в сохранении этого нет
 	var out: Array = []
 	for s: Dictionary in list:
 		var e := {"type": s["type"], "pos": SV.enc(s["pos"]), "yaw": float(s["yaw"])}

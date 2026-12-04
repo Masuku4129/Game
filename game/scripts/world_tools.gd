@@ -1126,7 +1126,7 @@ class FellTree extends Node3D:
 				var y := lerpf(notch + 0.15 / s, H, float(i) / 16.0)
 				var p: Vector3 = top.global_transform * Vector3(0, y, 0)
 				var radius := _r_at(y) * s * 0.88
-				var floor_y: float = main.ground_at(p.x, p.z)
+				var floor_y: float = main.stand_y(p.x, p.z)
 				clearance = minf(clearance, p.y - radius - floor_y)
 			if clearance <= 0.025:
 				chosen = previous

@@ -486,7 +486,7 @@ func _simulate(k: float, mark: bool) -> Array:
 					aim_hit = true
 					pts.append(t1)
 					return pts
-		var gy: float = main.ground_at(t1.x, t1.z)
+		var gy: float = main.stand_y(t1.x, t1.z)
 		if t1.y <= gy:
 			pts.append(Vector3(t1.x, gy, t1.z))
 			return pts
@@ -523,7 +523,7 @@ func _draw_arc() -> void:
 			arc_mesh.surface_set_color(c2)
 			arc_mesh.surface_add_vertex(q)
 	var e: Vector3 = pts[pts.size() - 1]
-	var gy: float = main.ground_at(e.x, e.z)
+	var gy: float = main.stand_y(e.x, e.z)
 	var ctr := Vector3(e.x, maxf(gy, e.y - 0.05) + 0.06, e.z)
 	for j in 28:
 		var a0 := TAU * j / 28.0
@@ -594,7 +594,7 @@ func _process(delta: float) -> void:
 			continue
 		if not is_instance_valid(an) or not an.visible or float(c[3]) > 8.0:
 			var gp := node.global_position
-			gp.y = main.ground_at(gp.x, gp.z)
+			gp.y = main.stand_y(gp.x, gp.z)
 			w._lie(node, gp, node.global_transform.basis.y, "arrow")
 			_carried.remove_at(i2)
 			continue
@@ -643,7 +643,7 @@ func _clear_yaw(dist: float) -> void:
 		var d := 1.0
 		while d < dist + 1.5:
 			var q: Vector3 = hero.position + Vector3(sin(yaw), 0, cos(yaw)) * d
-			if main.blocked(q.x, q.z, 0.3) or main.ground_at(q.x, q.z) < main.WATER_Y + 0.3 or absf(main.ground_at(q.x, q.z) - hero.position.y) > 2.0:
+			if main.blocked(q.x, q.z, 0.3) or main.stand_y(q.x, q.z) < main.WATER_Y + 0.3 or absf(main.stand_y(q.x, q.z) - hero.position.y) > 2.0:
 				ok = false
 				break
 			d += 0.5
@@ -657,7 +657,7 @@ func _foe_in_front(dist: float) -> Node3D:
 		if not x.dead and x.kind in ["roe", "deer", "boar", "moose"] and x.position.y > main.WATER_Y + 0.5:
 			var yaw: float = hero.body.rotation.y
 			x.position = hero.position + Vector3(sin(yaw), 0, cos(yaw)) * dist
-			x.position.y = main.ground_at(x.position.x, x.position.z)
+			x.position.y = main.stand_y(x.position.x, x.position.z)
 			x.heading = yaw + PI * 0.5
 			x.state = "rest"
 			x.visible = true
@@ -667,7 +667,7 @@ func _foe_in_front(dist: float) -> Node3D:
 			for o: Node3D in main.animals.list:
 				if o != x and not o.dead and o.position.distance_to(hero.position) < maxf(9.0, dist + 3.0):
 					o.position += Vector3(40.0, 0, 40.0)
-					o.position.y = main.ground_at(o.position.x, o.position.z)
+					o.position.y = main.stand_y(o.position.x, o.position.z)
 			main.animals._rebuild_grid()   # зверя переставили скачком: сетка (раз в 0,75 с) устарела
 			return x
 	return null
@@ -721,7 +721,7 @@ func _test(delta: float) -> void:
 			var c0: Vector3 = _td["drag_c"]
 			var ang := dt * 0.45
 			var np := c0 + Vector3(sin(ang), 0, cos(ang)) * 4.0
-			np.y = main.ground_at(np.x, np.z)
+			np.y = main.stand_y(np.x, np.z)
 			var dv := np - hero.position
 			hero.position = np
 			if dv.length() > 0.001:
@@ -783,7 +783,7 @@ func _test(delta: float) -> void:
 				var found := false
 				for k in 16:
 					var q: Vector3 = h0 + Vector3(sin(TAU * k / 16.0), 0, cos(TAU * k / 16.0)) * ring * 4.0
-					q.y = main.ground_at(q.x, q.z)
+					q.y = main.stand_y(q.x, q.z)
 					if main.blocked(q.x, q.z, 7.0) or q.y < main.WATER_Y + 1.0 or main.ground_normal(q.x, q.z).y < 0.95:
 						continue
 					hero.position = q
@@ -838,7 +838,7 @@ func _test(delta: float) -> void:
 			_ok(float(_td.get("drag_max", 9.0)) < bd2.ROPE + 0.25, "повод тянется: %.2f" % float(_td.get("drag_max", 9.0)))
 			var rd2 := Vector2(bd2.rear.x - bd2.front.x, bd2.rear.z - bd2.front.z).length()
 			_ok(absf(rd2 - bd2.L) < 0.05, "зад связки на длине: %.2f" % rd2)
-			var gy: float = main.ground_at(bd2.rear.x, bd2.rear.z)
+			var gy: float = main.stand_y(bd2.rear.x, bd2.rear.z)
 			_ok(absf(bd2.rear.y - gy - 0.13) < 0.05, "зад по земле: %.2f" % (bd2.rear.y - gy))
 			_td.erase("drag_t")
 			var bax: Vector3 = bd2.front - bd2.rear
@@ -849,10 +849,10 @@ func _test(delta: float) -> void:
 			if main.get("camp") != null and main.camp != null:
 				var yaw2: float = hero.body.rotation.y
 				var sp: Vector3 = hero.position + Vector3(sin(yaw2), 0, cos(yaw2)) * 4.0
-				sp.y = main.ground_at(sp.x, sp.z)
+				sp.y = main.stand_y(sp.x, sp.z)
 				var s: Dictionary = main.camp.place("cabin", sp, 0.0)
 				hero.position = sp - Vector3(sin(yaw2), 0, cos(yaw2)) * 3.0
-				hero.position.y = main.ground_at(hero.position.x, hero.position.z)
+				hero.position.y = main.stand_y(hero.position.x, hero.position.z)
 				T.bundle.step(0.016, T.rope_anchor())
 				var lb: String = T.action_label()
 				_ok(lb == "Сложить связку на стройку", "метка стройки: " + lb)
@@ -898,7 +898,7 @@ func _test(delta: float) -> void:
 				var nd: Node3D = sp2["node"]
 				var ax: Vector3 = nd.global_transform.basis.y.normalized()
 				var tipw: Vector3 = nd.global_transform * Vector3(0, 1.1, 0)
-				var gyt: float = main.ground_at(tipw.x, tipw.z)
+				var gyt: float = main.stand_y(tipw.x, tipw.z)
 				print("CT spear axis=", ax, " tip below ground=", gyt - tipw.y)
 				_ok(ax.y < -0.9 and ax.y > -0.995, "копьё острием вниз с наклоном: %.3f" % ax.y)
 				_ok(gyt - tipw.y > 0.1, "острие в земле")
@@ -957,7 +957,7 @@ func _test(delta: float) -> void:
 			for kk in [0.0, 0.5, 1.0]:
 				var pp := _simulate(kk, false)
 				var e: Vector3 = pp[pp.size() - 1]
-				print("CT sim k=", kk, " n=", pp.size(), " end=", e - hero.position, " gy=", main.ground_at(e.x, e.z), " blocked=", main.blocked(e.x, e.z, 0.0))
+				print("CT sim k=", kk, " n=", pp.size(), " end=", e - hero.position, " gy=", main.stand_y(e.x, e.z), " blocked=", main.blocked(e.x, e.z, 0.0))
 			print("CT an rel=", an2.position - hero.position if an2 != null else Vector3.ZERO, " launch=", T.launch_point("spear") - hero.position)
 			_td["look"] = [hero.position + aim_dir * 4.5, atan2(aim_dir.x, aim_dir.z) + PI + 0.9, 12.0, 45.0]
 			_td["an2"] = an2

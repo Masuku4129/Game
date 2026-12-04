@@ -741,6 +741,10 @@ func _tick_colony(c: Dictionary, delta: float) -> bool:
 	if w == null:
 		return false
 	var ph: String = c["phase"]
+	# зимой, когда вода встала, бобры сидят в хатке на запасах: брёвна на плотину не таскают
+	if ph == "rest" and main.weather != null and float(main.weather.ice) >= 0.3:
+		c["tm"] = maxf(float(c["tm"]), 15.0)
+		return false
 	match ph:
 		"rest":
 			c["tm"] = float(c["tm"]) - delta
@@ -772,7 +776,7 @@ func _tick_colony(c: Dictionary, delta: float) -> bool:
 				_send(w, goal)
 			elif float(c["go_t"]) > 45.0 and w.hero_dist() > 30.0:
 				# застрял: переносим к цели, пока никто не видит
-				w.position = Vector3(goal.x, main.ground_at(goal.x, goal.z), goal.z)
+				w.position = Vector3(goal.x, main.stand_y(goal.x, goal.z), goal.z)
 				c["go_t"] = 0.0
 		"gnaw":
 			var f: Dictionary = c["fell"]
@@ -975,7 +979,7 @@ func _start_fall(c: Dictionary, f: Dictionary) -> void:
 	var L: float = f["L"]
 	var d := L * 0.55
 	var q := pv.position + dir * d
-	var gy := maxf(main.ground_at(q.x, q.z), main.water_level(q.x, q.z) - 0.2)
+	var gy := maxf(main.stand_y(q.x, q.z), main.water_level(q.x, q.z) - 0.2)
 	var drop := pv.position.y - gy - 0.15
 	f["th_g"] = clampf(PI * 0.5 + atan2(drop, d), 1.25, 1.85)
 	main.sfx.play_at("crack", pv.position + Vector3(0, 2, 0), 8.0, rng.randf_range(0.9, 1.05))
@@ -1022,7 +1026,7 @@ func _trunk_point(f: Dictionary, k: float) -> Vector3:
 	var L: float = f["L"]
 	var dir: Vector3 = f["dir"]
 	var p: Vector3 = pv.position + dir * L * k
-	return Vector3(p.x, main.ground_at(p.x, p.z), p.z)
+	return Vector3(p.x, main.stand_y(p.x, p.z), p.z)
 
 ## Ствол разгрызен: низ ствола — чурки на земле, крона остаётся лежать (кора ниже кроны срезана).
 func _cut_logs(c: Dictionary) -> void:
@@ -1048,7 +1052,7 @@ func _cut_logs(c: Dictionary) -> void:
 	var logs: Array = []
 	for i in LOGS:
 		var p: Vector3 = pv.position + dir * (0.6 + float(i) * (cut_l - 0.4) / LOGS)
-		var gy := maxf(main.ground_at(p.x, p.z), main.water_level(p.x, p.z) - 0.1)
+		var gy := maxf(main.stand_y(p.x, p.z), main.water_level(p.x, p.z) - 0.1)
 		var lg := MeshInstance3D.new()
 		lg.mesh = lm
 		add_child(lg)
@@ -1068,8 +1072,8 @@ func _snap(name_s: String) -> void:
 ## Камера смотрит на точку p (герой отходит в сторону, чтобы не спугнуть и не заслонять).
 func _view(p: Vector3, yaw: float, dist: float, pitch: float) -> void:
 	main.rig.target = null
-	main.hero.position = Vector3(p.x + 30.0, main.ground_at(p.x + 30.0, p.z), p.z)
-	main.rig.position = Vector3(p.x, maxf(main.ground_at(p.x, p.z), main.water_level(p.x, p.z)), p.z)
+	main.hero.position = Vector3(p.x + 30.0, main.stand_y(p.x + 30.0, p.z), p.z)
+	main.rig.position = Vector3(p.x, maxf(main.stand_y(p.x, p.z), main.water_level(p.x, p.z)), p.z)
 	main.rig.rotation.y = yaw
 	main.rig.distance = dist
 	main.rig.pitch = pitch

@@ -40,7 +40,7 @@ func populate() -> void:
 	# Ambient birds are intentionally local; distant flocks are streamed later.
 	for gi in 4:
 		var c := start + Vector3(rng.randf_range(-32.0, 32.0), 0.0, rng.randf_range(-32.0, 32.0))
-		c.y = main.ground_at(c.x, c.z)
+		c.y = main.stand_y(c.x, c.z)
 		for k in rng.randi_range(3, 5):
 			var b := Bird.new()
 			b.setup(self, _near(c, 3.0), rng.randi())
@@ -331,7 +331,7 @@ func _near(c: Vector3, r: float) -> Vector3:
 func _spawn(k: String, p: Vector3, sc: float, grp: int, stable_id: String = "") -> Node3D:
 	var a := Animal.new()
 	add_child(a)
-	a.setup(k, main, self, Vector3(p.x, main.ground_at(p.x, p.z), p.z), rng.randi(), sc)
+	a.setup(k, main, self, Vector3(p.x, main.stand_y(p.x, p.z), p.z), rng.randi(), sc)
 	# Random phase spreads wildlife state updates across frames instead of a spawn burst.
 	a._acc = rng.randf_range(0.0, 0.18)
 	_spawn_serial += 1
@@ -349,7 +349,7 @@ func _spawn(k: String, p: Vector3, sc: float, grp: int, stable_id: String = "") 
 
 ## Логово: холм из земли и камня с тёмным лазом.
 func _den(p: Vector3, r: float, h: float) -> void:
-	var y: float = main.ground_at(p.x, p.z)
+	var y: float = main.stand_y(p.x, p.z)
 	var mound := MeshInstance3D.new()
 	var sm := SphereMesh.new()
 	sm.radius = r
@@ -867,7 +867,7 @@ class Bird extends Node3D:
 			w.add_child(wi)
 		for gi: GeometryInstance3D in find_children("*", "GeometryInstance3D", true, false):
 			gi.visibility_range_end = 70.0
-		position = Vector3(p.x, main.ground_at(p.x, p.z), p.z)
+		position = Vector3(p.x, main.stand_y(p.x, p.z), p.z)
 		rotation.y = rng.randf() * TAU
 		t = rng.randf_range(3.0, 12.0)
 
@@ -886,7 +886,7 @@ class Bird extends Node3D:
 					rotation.y += rng.randf_range(-1.2, 1.2)
 					var f := Vector3(sin(rotation.y), 0, cos(rotation.y)) * 0.12
 					position += f
-					position.y = main.ground_at(position.x, position.z)
+					position.y = main.stand_y(position.x, position.z)
 			else:
 				body.rotation.x = 0.0
 			var scare := 9.0 * (1.0 + float(hero.run_mag))
@@ -936,12 +936,12 @@ class Bird extends Node3D:
 		if cc != null:
 			var ca := rng.randf() * TAU
 			tp = cc.position + Vector3(cos(ca), 0, sin(ca)) * rng.randf_range(0.8, 2.0)
-			tp.y = main.ground_at(tp.x, tp.z)
+			tp.y = main.stand_y(tp.x, tp.z)
 		elif tr != Vector3.INF and rng.randf() < 0.55:
-			tp = Vector3(tr.x + 0.4, main.ground_at(tr.x, tr.z) + rng.randf_range(4.0, 7.0), tr.z)
+			tp = Vector3(tr.x + 0.4, main.stand_y(tr.x, tr.z) + rng.randf_range(4.0, 7.0), tr.z)
 			on_tree = true
 		else:
-			tp.y = maxf(main.ground_at(tp.x, tp.z), main.WATER_Y + 0.05)
+			tp.y = maxf(main.stand_y(tp.x, tp.z), main.WATER_Y + 0.05)
 		a = position
 		b = tp
 		fly_t = 0.0

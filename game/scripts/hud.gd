@@ -31,6 +31,7 @@ var safe_test := Vector4(-1, -1, -1, -1)    # тесты: вырез экран�
 # --- combat: рука, присед ---
 var hand_btn: RoundBtn
 var crouch_btn: RoundBtn
+var tow_btn: RoundBtn     # «Привязать тушу» / «Погрузить на сани» / «Отвязать»: рядом с кнопкой лыж
 var ski_btn: RoundBtn     # «Надеть лыжи» / «Снять лыжи»: в правой колонке над «Стройкой» (-560..-410) и «Рюкзаком»; не пересекается с остальными
 # --- /combat ---
 
@@ -172,6 +173,10 @@ func setup(m: Node3D) -> void:
 	crouch_btn.offset_top = -150.0
 	crouch_btn.offset_bottom = -16.0
 	crouch_btn.pressed.connect(func() -> void: main.hero.toggle_crouch())
+	tow_btn = _round("rope", "Привязать тушу", -380.0, -740.0, 120.0)
+	tow_btn.pressed.connect(func() -> void:
+		if main.get("tow") != null:
+			main.tow.press())
 	ski_btn = _round("skis", "Надеть лыжи", -236.0, -740.0, 120.0)
 	ski_btn.pressed.connect(func() -> void:
 		main.hero.toggle_skis()
@@ -290,6 +295,11 @@ func _process(delta: float) -> void:
 		crouch_btn.hot = hero.crouch
 		crouch_btn.queue_redraw()
 	# --- /combat ---
+	var tl: String = main.tow.label() if main.get("tow") != null else ""
+	tow_btn.visible = free and tl != ""
+	if tow_btn.visible and tow_btn.caption != tl:
+		tow_btn.caption = tl
+		tow_btn.queue_redraw()
 	var on_sk: bool = hero.on_skis()
 	ski_btn.visible = free and (on_sk or hero.has_skis())
 	var sl := "Снять лыжи" if on_sk else "Надеть лыжи"

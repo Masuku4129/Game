@@ -170,7 +170,7 @@ func _clock() -> float:
 func surface_y(x: float, z: float) -> float:
 	var hs: Variant = main.get("terrain_hs")
 	if hs == null:
-		return float(main.ground_at(x, z)) + 0.012
+		return float(main.stand_y(x, z)) + 0.012
 	var y := _tri_h(x, z)
 	var f: Node = main.get("feet")
 	if f != null:
@@ -180,6 +180,9 @@ func surface_y(x: float, z: float) -> float:
 	var so: float = main.solid_top(x, z)
 	if so > y - 0.03:
 		y = so + 0.005
+	# замёрзшая вода: туша, кровь и следы лежат на льду, а не на дне под ним
+	if main.weather != null and float(main.weather.ice) >= 0.85:
+		y = maxf(y, float(main.water_level(x, z)) + 0.01)
 	return y + 0.008
 
 func _tri_h(x: float, z: float) -> float:
@@ -374,6 +377,11 @@ static func carcass_extras(kind: String, meat: int) -> Dictionary:
 		out["bone"] = clampi(meat / 3, 1, 3)
 	return out
 
+## Сколько «шкур» (единиц сырья на мех) даёт шкура длиной L м: чем больше шкура, тем больше меха.
+## Лиса и косуля — 1–2, олень — 3, лось и медведь — 5–6.
+static func hide_units(L: float) -> int:
+	return clampi(int(round(L * L * 1.7)), 1, 6)
+
 func meat_count(a: Node3D) -> int:
 	var sk: float = float(a.scale_k)
 	return maxi(1, int(round(float(MEAT.get(a.kind, 2)) * clampf(sk * sk, 0.15, 1.2))))
@@ -556,7 +564,7 @@ func hero_tick(delta: float) -> void:
 		job.meat = maxf(20.0, float(e["meat0"]) * 0.35)
 		e["meat0"] = float(job.meat)
 		main.animals.add_scent(cen, 1.5, 600.0)
-		main._say("Разделано: мясо %d, шкура" % meat_count(job))
+		main._say("Разделано: мясо %d, шкура ×%d" % [meat_count(job), int(pl.get("items", {}).get("hide", 1))] if not pl.is_empty() else "Разделано")
 		job_rise = 0.0
 
 ## Время в Fixing_Kneeling для кадра работы (hero.gd _animate_model).
@@ -677,7 +685,7 @@ func _add_hide(pl: Dictionary, L: float, col: Color, belly: Color) -> void:
 	pl["L"] = L
 	pl["r"] = maxf(float(pl["r"]), L * 0.5)
 	var it: Dictionary = pl["items"]
-	it["hide"] = int(it.get("hide", 0)) + 1
+	it["hide"] = int(it.get("hide", 0)) + hide_units(L)
 
 ## Кусок мяса на кучу: на шкуре — по её середине, иначе — на земле рядом.
 func _add_meat(pl: Dictionary, n: int, id: String = "meat_raw") -> void:
@@ -1111,7 +1119,7 @@ func _tlog(s: String) -> void:
 	print("HUNT_TEST ", s)
 
 func _place(a: Node3D, p: Vector3) -> void:
-	a.position = Vector3(p.x, main.ground_at(p.x, p.z), p.z)
+	a.position = Vector3(p.x, main.stand_y(p.x, p.z), p.z)
 	a.home = a.position
 	a.far = false
 
@@ -1141,7 +1149,7 @@ func _run_test(delta: float) -> void:
 			_place(_ta, h.position + Vector3(1.2, 0, 0.0))
 			_tlog("убита: dead=%s meat=%.0f туша учтена=%s ярлык=«%s»" % [_ta.dead, float(_ta.meat), carc.has(_ta), action_label()])
 			_ta.position = h.position + Vector3(1.2, 0, 0)
-			_ta.position.y = main.ground_at(_ta.position.x, _ta.position.z) + float(_ta.parts.get("H", 0.5)) * 0.22
+			_ta.position.y = main.stand_y(_ta.position.x, _ta.position.z) + float(_ta.parts.get("H", 0.5)) * 0.22
 			_ts = 2
 			_tt = 0.0
 		2:

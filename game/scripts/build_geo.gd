@@ -455,6 +455,24 @@ func cache() -> Node3D:
 	return root
 
 ## Колода-верстак: толстый чурбак с затёсом, рядом половина бревна на двух чурках.
+## Сани: два полоза с загнутыми носами, дощатый настил, поперечины и верёвочная петля впереди.
+func sled() -> Node3D:
+	rng.seed = 717
+	var root := Node3D.new()
+	for sx: float in [-0.4, 0.4]:
+		logp(Vector3(sx, 0.07, -0.95), Vector3(sx, 0.07, 0.8), 0.07, 0.065, C_LOG, "bark", true, 8, 0.02)
+		logp(Vector3(sx, 0.07, 0.8), Vector3(sx, 0.26, 1.12), 0.065, 0.05, C_LOG, "bark", true, 8, 0.02)
+		logp(Vector3(sx, 0.07, -0.55), Vector3(sx, 0.24, -0.55), 0.04, 0.04, C_LOG, "bark")
+		logp(Vector3(sx, 0.07, 0.35), Vector3(sx, 0.24, 0.35), 0.04, 0.04, C_LOG, "bark")
+	for k in 6:
+		box("wood", Transform3D(Basis(), Vector3(0, 0.27, -0.8 + k * 0.32)), Vector3(0.98, 0.04, 0.26), C_PLANK * rng.randf_range(0.8, 0.95))
+	for sx: float in [-0.4, 0.4]:
+		box("wood", Transform3D(Basis(), Vector3(sx, 0.31, 0.0)), Vector3(0.05, 0.05, 1.75), C_PLANK * 0.7)
+	logp(Vector3(-0.4, 0.26, 1.12), Vector3(0.0, 0.34, 1.45), 0.012, 0.012, C_END * 0.8, "bark")
+	logp(Vector3(0.4, 0.26, 1.12), Vector3(0.0, 0.34, 1.45), 0.012, 0.012, C_END * 0.8, "bark")
+	emit(root, "sled")
+	return root
+
 func chop_block() -> Node3D:
 	rng.seed = 616
 	var root := Node3D.new()

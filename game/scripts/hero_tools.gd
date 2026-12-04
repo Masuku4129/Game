@@ -573,6 +573,11 @@ func free_for_rod() -> bool:
 
 ## Множитель скорости ходьбы: бревно на плече, связка волоком.
 func speed_factor() -> float:
+	var tw: Variant = hero.main.get("tow") if hero.main != null else null
+	var tk := float(tw.speed_k()) if tw != null else 1.0
+	return tk * _speed_hands()
+
+func _speed_hands() -> float:
 	if bundle != null:
 		return lerpf(0.75, 0.6, clampf(float(bundle.count() - 1) / float(BUNDLE_MAX - 1), 0.0, 1.0))
 	if held == "log":
@@ -582,7 +587,8 @@ func speed_factor() -> float:
 	return 1.0
 
 func can_run() -> bool:
-	return held != "log" and bundle == null
+	var tw: Variant = hero.main.get("tow") if hero.main != null else null
+	return held != "log" and bundle == null and not (tw != null and tw.is_towing())
 
 ## Можно ли присесть (с бревном и связкой — нет).
 func can_crouch() -> bool:

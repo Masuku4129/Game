@@ -93,6 +93,7 @@ var res_spots := {}      # клетка 8 м → [[позиция, вид]] — 
 var fallen_spots := {}   # клетка 16 м → [{kind, mm, i, xf, a, b, r}] — бурелом под топор
 var hunt  # --- hunt: туши, разделка, кровь, запах крови (hunt.gd) ---
 var camp  # --- build: лагерь и постройки (structures.gd) ---
+var tow  # --- tow: буксировка туши и саней верёвкой (tow.gd) ---
 var combat  # --- combat: удары, прицел, стрелы (combat.gd) ---
 # Player-controlled wilderness survival.
 
@@ -212,6 +213,11 @@ func _ready() -> void:
 	camp.main = self
 	add_child(camp)
 	# --- /build ---
+	# --- tow: туша и сани на верёвке (tow.gd) ---
+	tow = preload("res://scripts/tow.gd").new()
+	add_child(tow)
+	tow.setup(self)
+	# --- /tow ---
 	
 	fps_lbl = Label.new()
 	fps_lbl.anchor_left = 0.5
@@ -360,6 +366,16 @@ func solid_top(x: float, z: float) -> float:
 ## Высота опоры: земля или камень/бревно/пень сверху.
 func ground_at(x: float, z: float) -> float:
 	return maxf(height(x, z), solid_top(x, z))
+
+## Высота, на которой стоят звери, туши и вещи: как ground_at, но на замёрзшей воде — поверхность льда
+## (иначе они «проваливаются» на дно под лёд). Лёд держит при weather.ice >= 0.85, как для героя.
+func stand_y(x: float, z: float) -> float:
+	var g := ground_at(x, z)
+	if weather != null and float(weather.ice) >= 0.85:
+		var wl := water_level(x, z)
+		if g < wl:
+			return wl
+	return g
 
 ## perf: опора по сетке рельефа (для зверей — в разы быстрее ground_at, совпадает с видимой землёй).
 func ground_fast(x: float, z: float) -> float:
