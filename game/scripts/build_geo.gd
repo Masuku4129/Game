@@ -1481,6 +1481,12 @@ func furniture(kind: String) -> Node3D:
 			lathe("paint", Vector3(0.02, 1.39, 0.05), [Vector2(0.07, 0), Vector2(0.07, 0.17), Vector2(0.0, 0.17)], Color(0.86, 0.8, 0.66))
 			lathe("paint", Vector3(0, 1.39, 0.3), [Vector2(0.05, 0), Vector2(0.11, 0.05), Vector2(0.0, 0.05)], Color(0.48, 0.32, 0.18))
 			lathe("paint", Vector3(0, 1.77, -0.1), [Vector2(0.05, 0), Vector2(0.08, 0.1), Vector2(0.06, 0.18), Vector2(0.0, 0.18)], Color(0.45, 0.3, 0.2))
+		"cellar":
+			# люк в полу: рама, доски крышки, железное кольцо
+			box("wood", Transform3D(Basis(), Vector3(0, 0.02, 0)), Vector3(1.0, 0.04, 1.0), C_PLANK * 0.6)
+			for k in 4:
+				box("wood", Transform3D(Basis(), Vector3(-0.36 + k * 0.24, 0.06, 0)), Vector3(0.22, 0.04, 0.9), C_PLANK * rng.randf_range(0.8, 0.95))
+			box("paint", Transform3D(Basis(), Vector3(0, 0.1, 0.38)), Vector3(0.14, 0.03, 0.04), C_IRON * 1.4)
 		"chest":
 			for k in 3:
 				box("wood", Transform3D(Basis(), Vector3(0, 0.08 + k * 0.15, 0)), Vector3(0.9, 0.145, 0.5), C_PLANK * rng.randf_range(0.7, 0.85))

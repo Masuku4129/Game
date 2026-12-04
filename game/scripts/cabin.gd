@@ -15,9 +15,10 @@ const FURN := {
 	"shelf": {"name": "Полка", "cost": {"plank": 2}, "size": Vector2(0.32, 1.0), "desc": "Хранилище избы +15 кг."},
 	"chest": {"name": "Сундук", "cost": {"plank": 5}, "size": Vector2(0.94, 0.54), "desc": "Хранилище избы +40 кг."},
 	"rack": {"name": "Сушило", "cost": {"branch": 4, "fiber": 2}, "size": Vector2(0.7, 1.5), "desc": "Вялит мясо и рыбу, сушит шкуры — без огня."},
+	"cellar": {"name": "Люк в погреб", "cost": {"log": 2, "plank": 5}, "size": Vector2(1.0, 1.0), "desc": "Погреб под полом: хранилище избы +80 кг, еда в нём портится в 4 раза медленнее."},
 	"workbench": {"name": "Верстак", "cost": {"log": 1, "plank": 4}, "size": Vector2(0.7, 1.6), "desc": "Тесать доски из брёвен, мастерить лопату."},
 }
-const FURN_ORDER := ["bed", "table", "bench", "shelf", "chest", "rack", "workbench"]
+const FURN_ORDER := ["bed", "table", "bench", "shelf", "chest", "cellar", "rack", "workbench"]
 ## Рецепты верстака: [выход, сколько, {вход}].
 const BENCH := [["plank", 3, {"log": 1}], ["shovel", 1, {"plank": 1, "handle": 1}], ["firewood", 4, {"log": 1}]]
 
@@ -379,7 +380,16 @@ func extra_cap(s: Dictionary) -> float:
 				c += 15.0
 			"chest":
 				c += 40.0
+			"cellar":
+				c += 80.0
 	return c
+
+## Есть ли в избе люк в погреб (хранилище в подвале: еда портится медленнее).
+func has_cellar(s: Dictionary) -> bool:
+	for f: Dictionary in s.get("furn", []):
+		if String(f["kind"]) == "cellar":
+			return true
+	return false
 
 func has_furn(s: Dictionary, kind: String) -> bool:
 	for f: Dictionary in s.get("furn", []):

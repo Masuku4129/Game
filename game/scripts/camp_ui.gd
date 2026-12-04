@@ -827,7 +827,7 @@ func _refresh_panel() -> void:
 		_fill(left_box, d["left"])
 		_fill(right_box, d["right"])
 		return
-	var rows: Array = d.get("rows", [])
+	var rows: Array = _sort_rows(d.get("rows", []))
 	var sig2 := ""
 	for r: Array in rows:
 		sig2 += String(r[0]) + (str(r[1]) if r.size() > 1 else "") + ";"
@@ -837,6 +837,27 @@ func _refresh_panel() -> void:
 	for c in rows_box.get_children():
 		c.queue_free()
 	_fill(rows_box, rows)
+
+## Доступное вверх, недоступное вниз: внутри каждого блока строк (блоки разделяют подписи без кнопки);
+## порядок внутри групп сохраняется.
+func _sort_rows(rows: Array) -> Array:
+	var out: Array = []
+	var on: Array = []
+	var off: Array = []
+	for r: Array in rows:
+		if r.size() < 3:
+			out.append_array(on)
+			out.append_array(off)
+			on = []
+			off = []
+			out.append(r)
+		elif bool(r[1]):
+			on.append(r)
+		else:
+			off.append(r)
+	out.append_array(on)
+	out.append_array(off)
+	return out
 
 func _fill(box: VBoxContainer, rows: Array) -> void:
 	for r: Array in rows:
@@ -925,8 +946,8 @@ func open_stove(s: Dictionary) -> void:
 			if kk > 1:
 				rows.append(["   сразу %d шт.: %s" % [kk, IT.name_of(String(r[1]))], lit, func(): camp.start_cook_n(s, r[0], r[1], 99)])
 		var shed_n := int(s.get("shed", 0))
-		var shed_txt := (", в дровнике %d бр. ещё на %d ч" % [shed_n, int(shed_n * camp.LOG_FUEL)]) if shed_n > 0 else ""
-		return {"title": "Печь", "info": (("топится, дров на %.1f ч" % float(s["stove_fuel"])) if lit else "холодная") + shed_txt, "rows": rows})
+		var shed_txt := (", в дровнике %d бр. ещё на %d ч" % [shed_n, int(shed_n * camp.LOG_FUEL / camp.STOVE_RATE)]) if shed_n > 0 else ""
+		return {"title": "Печь", "info": (("топится, дров на %.1f ч" % (float(s["stove_fuel"]) / camp.STOVE_RATE)) if lit else "холодная") + shed_txt, "rows": rows})
 
 ## Стройка избы: внести припасы, начать стройку.
 func open_site(s: Dictionary) -> void:
@@ -962,7 +983,7 @@ func open_furn(s: Dictionary) -> void:
 			var fd: Dictionary = cc.FURN[k]
 			var cost := PackedStringArray()
 			for id: String in fd["cost"]:
-				cost.append("%s %d" % [IT.name_of(id).to_lower(), int(fd["cost"][id])])
+				cost.append("%s %d/%d" % [IT.name_of(id).to_lower(), camp.avail(id), int(fd["cost"][id])])
 			rows.append(["Поставить: %s (%s) — %s" % [fd["name"], ", ".join(cost), fd["desc"]], camp.can_pay(fd["cost"]), func():
 				close_panel()
 				_start_furn(k)])

@@ -252,6 +252,12 @@ func chop_trunk(tr: Dictionary, hits: int) -> bool:
 		tr["obj"] = g
 	var t: Node3D = tr["obj"]
 	if not t.has_logs():
+		# чистая часть ствола кончилась, а крона ещё на дереве: срубаем её и режем остаток ствола
+		if t is FellTree and not t.crown_gone:
+			t.delimb()
+			main._say("Крона срублена — остаток ствола можно пилить на брёвна")
+			if t.has_logs():
+				return true
 		return true
 	var cp: Vector3 = t.cut_point()
 	_chips(cp + Vector3(0, 0.25, 0), main.hero.position + Vector3(0, 1, 0))
@@ -1220,8 +1226,16 @@ class FellTree extends Node3D:
 	func hits_per_log() -> int:
 		return 2 + int(_r_at(clip) * s * 12.0)
 
+	## Пока крона на стволе, рубится только чистая часть ствола; без кроны (обрублена или опала) — весь
+	## ствол до тонкой вершины, чтобы упавшее дерево можно было целиком разделать на брёвна.
 	func has_logs() -> bool:
-		return phase == "down" and (limbs or clip + SEG / s < H * float(CLEAN.get(kind, 0.4)))
+		if phase != "down":
+			return false
+		if limbs:
+			return true
+		if not crown_gone:
+			return clip + SEG / s < H * float(CLEAN.get(kind, 0.4))
+		return clip + SEG / s < H * 0.985 and _r_at(clip + SEG / s) * s > 0.06
 
 	func cut_point() -> Vector3:
 		var y := clip + SEG / s * (0.5 if limbs else 1.0)

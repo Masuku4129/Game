@@ -40,9 +40,11 @@ const DEFS := {
 ## Чертежи: у здания несколько наборов припасов (какой ресурс есть — из того и строим).
 const VARIANTS := {}
 ## Постройки, которые закладывают площадкой: материалы вносят в меню стройки, затем «Строить». Изба — отдельно (её этапы свои).
+## Старые типы: в меню стройки не предлагаются (погреб теперь внутри избы), но старые сохранения загружаются.
+const LEGACY := ["cellar"]
 const SITE_TYPES := ["leanto", "tree_shelter", "cache", "smokehouse", "clay_oven", "cellar", "well"]
 
-const ORDER := ["campfire", "leanto", "tree_shelter", "snow_shelter", "cache", "chop_block", "cabin", "drying_rack", "smokehouse", "clay_oven", "cellar", "fence", "well", "garden_bed", "snare", "deadfall"]
+const ORDER := ["campfire", "leanto", "tree_shelter", "snow_shelter", "cache", "chop_block", "cabin", "drying_rack", "smokehouse", "clay_oven", "fence", "well", "garden_bed", "snare", "deadfall"]
 ## Типы с огнём: те же поля fuel/lit/cook, что у костра.
 const FIRE_TYPES := ["campfire", "clay_oven", "smokehouse"]
 const SMOKE_MAX := 4   # кусков в коптильне разом
@@ -678,7 +680,7 @@ func _step(dh: float, dt: float) -> void:
 			# порча хранилища: копим часы и считаем пачкой (в погребе медленнее)
 			s["_pa"] = float(s.get("_pa", 0.0)) + dh
 			if float(s["_pa"]) >= 0.1 or dh >= 0.2:
-				main.preserve.step_store(s, float(s["_pa"]), main.preserve.store_k(type))
+				main.preserve.step_store(s, float(s["_pa"]), main.preserve.store_k(type) * (0.25 if type == "cabin" and cabin_ctl.has_cellar(s) else 1.0))
 				s["_pa"] = 0.0
 		if type in FIRE_TYPES or (type == "cabin" and String(s.get("stage", "")) == "done"):
 			_burn(s, dh)
@@ -737,6 +739,8 @@ func _burn(s: Dictionary, dh: float) -> void:
 			rate = 0.5
 		"smokehouse":
 			rate = 0.8
+		"cabin":
+			rate = STOVE_RATE
 	s[key_f] = maxf(0.0, float(s[key_f]) - dh * rate)
 	if float(s[key_f]) <= 0.0:
 		s[key_l] = false
@@ -1153,6 +1157,8 @@ func _update_cabin_roof_snow(s: Dictionary, dt: float) -> void:
 
 const FUEL := {"firewood": 1.5, "twig": 0.4, "bark": 0.2, "branch": 0.8}
 const FUEL_MAX := 6.0
+const STOVE_FUEL_MAX := 16.0   # печь в избе вмещает топлива вдвое больше костра и более чем втрое дольше горит
+const STOVE_RATE := 0.5        # печь жжёт топливо вдвое медленнее: полено — 3 ч, бревно из дровника — 8 ч
 
 const SHED_MAX := 12
 const LOG_FUEL := 4.0   # одно бревно из дровника — на 4 ч печи (из бревна выходит 4 полена по 1,5 ч, часть уходит в щепу)
@@ -1225,15 +1231,16 @@ func add_fuel_n(s: Dictionary, n: int) -> void:
 ## Одна порция топлива: возвращает, что подбросили (пусто — нечего или полно).
 func _fuel_once(s: Dictionary) -> String:
 	var key := _fk(s)
+	var fmax := STOVE_FUEL_MAX if s["type"] == "cabin" else FUEL_MAX
 	# изба: бревна берутся из дровника снаружи сами, в руках нужна только растопка
-	if s["type"] == "cabin" and int(s.get("shed", 0)) > 0 and float(s[key]) < FUEL_MAX - 1.0:
+	if s["type"] == "cabin" and int(s.get("shed", 0)) > 0 and float(s[key]) < fmax - 1.0:
 		s["shed"] = int(s["shed"]) - 1
-		s[key] = minf(FUEL_MAX, float(s[key]) + LOG_FUEL)
+		s[key] = minf(fmax, float(s[key]) + LOG_FUEL)
 		return "бревно из дровника"
 	for id: String in ["firewood", "branch", "twig", "bark"]:
-		if avail(id) > 0 and float(s[key]) < FUEL_MAX - 0.1:
+		if avail(id) > 0 and float(s[key]) < fmax - 0.1:
 			spend(id, 1)
-			s[key] = minf(FUEL_MAX, float(s[key]) + float(FUEL[id]))
+			s[key] = minf(fmax, float(s[key]) + float(FUEL[id]))
 			return IT.name_of(id).to_lower()
 	return ""
 

@@ -213,20 +213,14 @@ func _fit_act() -> void:
 	b.add_theme_constant_override("icon_max_width", 44)
 	UI.fit_button(b, 34, 22, maxf(b.size.x - (96.0 if b.icon != null else 48.0), 40.0))
 
-## Кружки состояний скрыты, пока открыт другой экран: рюкзак/ремесло, режим стройки, изба изнутри,
-## настройки (пауза), справочник. Проверяется каждый кадр, в том числе на паузе (process_mode ALWAYS).
+## Кружки состояний скрыты только на полноэкранных окнах (настройки/пауза, справочник) и в режиме стройки.
+## В рюкзаке и внутри избы они остаются на экране. Проверяется каждый кадр, в том числе на паузе.
 func modal_open() -> bool:
 	if main == null:
 		return false
-	var inv = main.get("inventory")
-	if inv != null and (inv.is_open() or (main.hero != null and main.hero.pack_stage != "")):
-		return true
 	var camp = main.get("camp")
-	if camp != null:
-		if camp.build != null and camp.build.active:
-			return true
-		if camp.cabin_ctl != null and camp.cabin_ctl.inside:
-			return true
+	if camp != null and camp.build != null and camp.build.active:
+		return true
 	var st = main.get("settings")
 	if st != null and st.is_open():
 		return true

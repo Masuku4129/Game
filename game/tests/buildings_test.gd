@@ -74,6 +74,12 @@ func _run() -> void:
 		camp.add_fuel(s2)
 		_check(float(s2["fuel"]) > 0.0, "%s: топливо принято" % t)
 		_check(int(main.inv.get("firewood", 0)) == 2, "%s: дрова списаны по одному" % t)
+	# наружный погреб убран из меню, но старые сохранения грузятся: ставим его вручную
+	var lc: Dictionary = camp.place("cellar", base + Vector3(40, 0, 40), 0.0)
+	if lc.has("bprog"):
+		camp._work_step(lc, 99.0)
+	types.append("cellar")
+	placed.append(lc)
 	# схрон/погреб: вместимость
 	for t: String in ["cache", "cellar"]:
 		var s3: Dictionary = placed[types.find(t)]

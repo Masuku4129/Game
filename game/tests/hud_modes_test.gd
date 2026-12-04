@@ -1,6 +1,6 @@
 extends SceneTree
-## Кружки состояний (hud.rings) скрываются в режимах: стройка, рюкзак/ремесло, изба изнутри, пауза/настройки, справочник
-## и показываются снова после выхода. Реальный мир (main.tscn), SAVE_AUTO=new.
+## Кружки состояний (hud.rings) скрываются в режимах: стройка, пауза/настройки, справочник и показываются снова после выхода;
+## в рюкзаке/ремесле и внутри избы они остаются на экране. Реальный мир (main.tscn), SAVE_AUTO=new.
 ##   godot --headless --script res://tests/hud_modes_test.gd
 var fails := 0
 var main: Node3D
@@ -39,7 +39,7 @@ func _run() -> void:
 	# рюкзак
 	main.inventory.open()
 	await _frames(5)
-	_check(not rings.visible, "рюкзак: кружки скрыты")
+	_check(rings.visible, "рюкзак: кружки остаются на экране")
 	main.inventory.close()
 	await _frames(40)
 	_check(rings.visible, "после рюкзака кружки видны")
@@ -47,7 +47,7 @@ func _run() -> void:
 	if main.camp.cabin_ctl != null:
 		main.camp.cabin_ctl.inside = true
 		await _frames(3)
-		_check(not rings.visible, "изба изнутри: кружки скрыты")
+		_check(rings.visible, "изба изнутри: кружки остаются на экране")
 		main.camp.cabin_ctl.inside = false
 		await _frames(3)
 		_check(rings.visible, "после избы кружки видны")

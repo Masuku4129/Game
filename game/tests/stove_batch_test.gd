@@ -28,6 +28,7 @@ func _run() -> void:
 	main.creative_mode = false
 	var base: Vector3 = main.hero.position
 
+	# --- сортировка и счёт
 	# --- костёр: топливо пачкой и продукты пачкой ---
 	var fire: Dictionary = camp.place("campfire", base + Vector3(8, 0, 8), 0.0)
 	main.inv = {"firewood": 6, "twig": 4}
@@ -82,6 +83,13 @@ func _run() -> void:
 	_check(h2 > 0.0 and h2 < h1, "тепло остывает медленно (%.2f -> %.2f)" % [h1, h2])
 	camp.cabin_ctl.inside = false
 	_check(float(cab.get("heat", 0.0)) == h2, "тепло не сбрасывается при выходе")
+	# погреб внутри избы: +80 кг и медленная порча
+	var cap0: float = camp.store_cap(cab)
+	_check(not camp.cabin_ctl.has_cellar(cab), "погреба в избе ещё нет")
+	cab["furn"].append({"kind": "cellar", "pos": Vector2.ZERO, "yaw": 0.0})
+	_check(camp.cabin_ctl.has_cellar(cab), "люк в погреб виден избе")
+	_check(absf(camp.store_cap(cab) - cap0 - 80.0) < 0.01, "погреб добавляет 80 кг хранилища")
+	_check(camp.cabin_ctl.FURN_ORDER.has("cellar") and not camp.ORDER.has("cellar"), "погреб есть в мебели избы и убран из наружных построек")
 
 	print("STOVE_BATCH_TEST fails=", fails)
 	quit(1 if fails > 0 else 0)

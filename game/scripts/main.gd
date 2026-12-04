@@ -1445,14 +1445,6 @@ func apply_range_quality(k: float, grass_radius: int) -> void:
 		if n is MultiMeshInstance3D and n.has_meta("vr0"):
 			(n as MultiMeshInstance3D).visibility_range_end = float(n.get_meta("vr0")) * k
 
-## Проверка сезонов: тап по часам в правом верхнем углу перематывает время на 2 дня вперёд.
-func _unhandled_input(e: InputEvent) -> void:
-	if e is InputEventScreenTouch and e.pressed:
-		var vs := get_viewport().get_visible_rect().size
-		if e.position.x > vs.x - 520.0 and e.position.y < 90.0:
-			weather.fast_forward(48.0)
-			get_viewport().set_input_as_handled()
-
 func _update_stats(dt: float) -> void:
 	# Survival needs are tracked for the player.
 	hunger = maxf(0.0, hunger - 0.0004 * dt)

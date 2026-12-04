@@ -206,6 +206,8 @@ func _check_ids(recipes: Array) -> void:
 	for id: String in ST.ORDER:
 		_check(ST.DEFS.has(id), "ORDER: нет DEFS для " + id)
 	for id: String in ST.DEFS:
+		if id in ST.LEGACY:
+			continue
 		_check(id in ST.ORDER, "DEFS: %s нет в ORDER (меню стройки)" % id)
 
 # ---------- граф «чем добыть» ----------
