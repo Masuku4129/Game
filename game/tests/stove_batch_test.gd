@@ -83,6 +83,19 @@ func _run() -> void:
 	_check(h2 > 0.0 and h2 < h1, "тепло остывает медленно (%.2f -> %.2f)" % [h1, h2])
 	camp.cabin_ctl.inside = false
 	_check(float(cab.get("heat", 0.0)) == h2, "тепло не сбрасывается при выходе")
+	# бревна: на плече и в дровнике идут в стройку мебели (люк в погреб: 2 бревна + 5 досок)
+	camp.cabin_ctl.inside = true
+	cab["shed"] = 1
+	st["plank"] = 5
+	main.inv = {"log": 1}
+	main.hero.tools.held = "log"
+	main.hero.tools.logs = 1
+	_check(camp.avail("log") == 2, "бревно на плече + бревно в дровнике = 2 (%d)" % camp.avail("log"))
+	_check(camp.can_pay(camp.cabin_ctl.FURN["cellar"]["cost"]), "люк в погреб можно оплатить плечом, дровником и хранилищем")
+	camp.pay(camp.cabin_ctl.FURN["cellar"]["cost"])
+	_check(int(main.inv.get("log", 0)) == 0 and main.hero.tools.held == "" and int(cab.get("shed", 0)) == 0, "бревна списаны: плечо свободно, дровник пуст")
+	_check(not st.has("plank"), "доски списаны из хранилища")
+	camp.cabin_ctl.inside = false
 	# погреб внутри избы: +80 кг и медленная порча
 	var cap0: float = camp.store_cap(cab)
 	_check(not camp.cabin_ctl.has_cellar(cab), "погреба в избе ещё нет")

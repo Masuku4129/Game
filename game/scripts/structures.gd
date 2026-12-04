@@ -180,23 +180,55 @@ func station_near(st: String) -> bool:
 func store_count(id: String) -> int:
 	if cabin_ctl == null or not cabin_ctl.inside or cabin_ctl.cur.is_empty():
 		return 0
-	return int((cabin_ctl.cur["store"] as Dictionary).get(id, 0))
+	var n := int((cabin_ctl.cur["store"] as Dictionary).get(id, 0))
+	if id == "log":
+		n += int(cabin_ctl.cur.get("shed", 0))   # бревна в дровнике у избы тоже идут в дело
+	return n
 
-## Сколько всего доступно для ремесла и стройки: в коробе и (в избе) в хранилище.
+## Бревна на плече (held == "log") тоже считаются: для стройки они не «в руках», а материал.
+func _bag_count(id: String) -> int:
+	if id == "log":
+		return int(main.inv.get("log", 0))
+	return count(id)
+
+## Сколько всего доступно для ремесла и стройки: в коробе (и на плече) и (в избе) в хранилище и дровнике.
 func avail(id: String) -> int:
-	return count(id) + store_count(id)
+	return _bag_count(id) + store_count(id)
 
-## Списать n штук: сперва из короба, остаток — из хранилища избы.
+## Списать n штук: сперва из короба (или с плеча), потом из хранилища избы, потом из дровника.
 func spend(id: String, n: int) -> void:
-	var from_bag := mini(n, count(id))
+	var from_bag := mini(n, _bag_count(id))
 	if from_bag > 0:
-		take(id, from_bag)
+		if id == "log":
+			_spend_shoulder_logs(from_bag)
+		else:
+			take(id, from_bag)
 	var rest := n - from_bag
 	if rest > 0 and store_count(id) > 0:
-		var st: Dictionary = cabin_ctl.cur["store"]
-		st[id] = maxi(int(st[id]) - rest, 0)
-		if int(st[id]) <= 0:
-			st.erase(id)
+		var cur: Dictionary = cabin_ctl.cur
+		var st: Dictionary = cur["store"]
+		var from_st := mini(rest, int(st.get(id, 0)))
+		if from_st > 0:
+			st[id] = int(st[id]) - from_st
+			if int(st[id]) <= 0:
+				st.erase(id)
+			rest -= from_st
+		if rest > 0 and id == "log":
+			cur["shed"] = maxi(int(cur.get("shed", 0)) - rest, 0)
+			_refresh(cur)
+
+func _spend_shoulder_logs(k: int) -> void:
+	var left := maxi(int(main.inv.get("log", 0)) - k, 0)
+	if left > 0:
+		main.inv["log"] = left
+	else:
+		main.inv.erase("log")
+	var tl: Variant = main.hero.tools if main.hero != null else null
+	if tl != null and tl.held == "log":
+		tl.logs = mini(tl.logs, left)
+		if tl.logs <= 0:
+			tl.held = ""
+		tl.sync()
 
 func can_pay(cost: Dictionary) -> bool:
 	if main != null and bool(main.get("creative_mode")):
