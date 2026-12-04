@@ -628,20 +628,20 @@ const RACK_MAX := 4   # штук на одном вешале (одного ви
 
 func rack_put(s: Dictionary, out_id: String, in_id: String) -> void:
 	var rk: Dictionary = s.get("rack", {})
-	if camp.count(in_id) <= 0:
+	if camp.avail(in_id) <= 0:
 		return
 	if not rk.is_empty():
 		var n0 := int(rk.get("n", 1))
 		if String(rk["in"]) != in_id or bool(rk["done"]) or n0 >= RACK_MAX:
 			main._say("Сушило занято" if n0 < RACK_MAX or String(rk["in"]) != in_id else "На сушиле нет места")
 			return
-		camp.take(in_id, 1)
+		camp.spend(in_id, 1)
 		# новая штука «сырая»: общая готовность усредняется
 		rk["t"] = float(rk["t"]) * float(n0) / float(n0 + 1)
 		rk["n"] = n0 + 1
 		main._say("На сушиле: %s ×%d" % [IT.name_of(in_id).to_lower(), n0 + 1])
 		return
-	camp.take(in_id, 1)
+	camp.spend(in_id, 1)
 	s["rack"] = {"in": in_id, "out": out_id, "t": 0.0, "need": 4.0, "done": false, "n": 1}
 	main._say("На сушиле: " + IT.name_of(in_id).to_lower())
 

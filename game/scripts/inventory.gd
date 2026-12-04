@@ -212,6 +212,12 @@ func _process(delta: float) -> void:
 		main.rig.rotation.y = lerp_angle(_base_yaw, _view_yaw, k)
 		main.rig.cam.h_offset = k * 0.42 * main.rig.distance * _ease(shown * 0.6 + (0.4 if stage != "" else 0.0))
 	var busy := _active or stage != ""
+	# шкала состояния остаётся видимой и поверх листа (в том числе в избе)
+	if busy:
+		main.hud.visible = true
+		main.hud.z_index = 20
+		main.hud.move_to_front()
+		main.hud.queue_redraw()
 	main.hud.bag_btn.visible = not busy and hero.state == "walk"
 	main.joy.visible = not busy
 	if sheet.visible:
@@ -502,10 +508,16 @@ func missing(id: String) -> Dictionary:
 	var out := {}
 	var rc := recipe(id)
 	for k: String in rc:
-		var have := available(k)
+		var have := available(k) + _store_count(k)
 		if have < int(rc[k]):
 			out[k] = int(rc[k]) - have
 	return out
+
+## В избе ремесло берёт материалы и из хранилища избы.
+func _store_count(id: String) -> int:
+	if main != null and main.camp != null and main.camp.has_method("store_count"):
+		return int(main.camp.store_count(id))
+	return 0
 
 func _tool_ok(id: String) -> bool:
 	if main != null and bool(main.get("creative_mode")):
@@ -545,16 +557,24 @@ func craft(id: String) -> bool:
 	# Транзакция крафта: проверяем вместимость до списания, затем фиксируем
 	# снимок инвентаря и откатываем его целиком при любом отказе выдачи.
 	var before: Dictionary = main.inv.duplicate(true)
+	# в избе недостающее берём из хранилища избы (списывается после успешной выдачи)
+	var bag_part := {}
+	var store_pay := {}
+	for k: String in rc:
+		var from_bag := mini(int(rc[k]), available(k)) if not creative else int(rc[k])
+		bag_part[k] = from_bag
+		if int(rc[k]) > from_bag:
+			store_pay[k] = int(rc[k]) - from_bag
 	if not creative:
 		var consumed_weight := 0.0
 		for k: String in rc:
-			consumed_weight += float(ITEMS.get(k, {}).get("w", 0.3)) * float(rc[k])
+			consumed_weight += float(ITEMS.get(k, {}).get("w", 0.3)) * float(bag_part[k])
 		var output_weight := float(ITEMS.get(id, {}).get("w", 0.3)) * float(output_count)
 		if weight() - consumed_weight + output_weight > capacity() + 0.001:
 			main._say("В коробе нет места для готового предмета")
 			return false
 		for k: String in rc:
-			if not remove_item(k, int(rc[k])):
+			if int(bag_part[k]) > 0 and not remove_item(k, int(bag_part[k])):
 				main.inv = before
 				main.hero.tools.sync()
 				return false
@@ -562,6 +582,8 @@ func craft(id: String) -> bool:
 		main.inv = before
 		main.hero.tools.sync()
 		return false
+	for k2: String in store_pay:
+		main.camp.spend(k2, int(store_pay[k2]))
 	main._say("Сделано: " + _name(id).to_lower())
 	if main.sfx != null:
 		main.sfx.play_at("chop" if id == "flint" else "cut", main.hero.position + Vector3(0, 0.6, 0), -2.0, 1.3)

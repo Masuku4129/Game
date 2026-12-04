@@ -172,11 +172,33 @@ func station_near(st: String) -> bool:
 					return true
 	return false
 
+## Запас в хранилище избы — только когда герой внутри избы (там можно делать вещи из него).
+func store_count(id: String) -> int:
+	if cabin_ctl == null or not cabin_ctl.inside or cabin_ctl.cur.is_empty():
+		return 0
+	return int((cabin_ctl.cur["store"] as Dictionary).get(id, 0))
+
+## Сколько всего доступно для ремесла и стройки: в коробе и (в избе) в хранилище.
+func avail(id: String) -> int:
+	return count(id) + store_count(id)
+
+## Списать n штук: сперва из короба, остаток — из хранилища избы.
+func spend(id: String, n: int) -> void:
+	var from_bag := mini(n, count(id))
+	if from_bag > 0:
+		take(id, from_bag)
+	var rest := n - from_bag
+	if rest > 0 and store_count(id) > 0:
+		var st: Dictionary = cabin_ctl.cur["store"]
+		st[id] = maxi(int(st[id]) - rest, 0)
+		if int(st[id]) <= 0:
+			st.erase(id)
+
 func can_pay(cost: Dictionary) -> bool:
 	if main != null and bool(main.get("creative_mode")):
 		return true
 	for k: String in cost:
-		if count(k) < int(cost[k]):
+		if avail(k) < int(cost[k]):
 			return false
 	return true
 
@@ -184,7 +206,7 @@ func pay(cost: Dictionary) -> void:
 	if main != null and bool(main.get("creative_mode")):
 		return
 	for k: String in cost:
-		take(k, int(cost[k]))
+		spend(k, int(cost[k]))
 
 func can_carry(id: String) -> bool:
 	if main.inventory == null:
@@ -660,6 +682,8 @@ func _step(dh: float, dt: float) -> void:
 		if type in FIRE_TYPES or (type == "cabin" and String(s.get("stage", "")) == "done"):
 			_burn(s, dh)
 			_cook_step(s, dh)
+		if type == "cabin" and String(s.get("stage", "")) == "done":
+			_heat_step(s, dh)
 		if type == "cabin":
 			_build_step(s, dh)
 			cabin_ctl.rack_step(s, dh)
@@ -718,6 +742,14 @@ func _burn(s: Dictionary, dh: float) -> void:
 		main._say({"cabin": "Печь остыла", "campfire": "Костёр прогорел", "clay_oven": "Печь остыла", "smokehouse": "Коптильня остыла"}.get(String(s["type"]), "Огонь погас"))
 		_refresh(s)
 
+## Тепло в избе (0..1) держится само по себе: растёт от печи и остывает медленно,
+## поэтому не сбрасывается, когда герой выходит из избы.
+func _heat_step(s: Dictionary, dh: float) -> void:
+	var target := power(s)
+	var h := float(s.get("heat", 0.0))
+	var rate := 2.0 if target > h else 0.3
+	s["heat"] = move_toward(h, target, rate * dh)
+
 ## Сила огня 0..1.
 func power(s: Dictionary) -> float:
 	if s["type"] in FIRE_TYPES:
@@ -746,6 +778,54 @@ func _animate(s: Dictionary, _dt: float) -> void:
 				lt2.light_energy = pw * (1.2 + 0.25 * sin(t * 9.0) + 0.12 * sin(t * 23.0 + 1.3))
 		if s["type"] == "cabin":
 			_animate_cabin_glow(s, n, t)
+			if String(s.get("stage", "")) == "done":
+				_update_woodpile(s, n)
+
+## Поленница у боковой стены избы: бревна дровника и дрова из хранилища (всего не больше 24 штук).
+## Растёт и убывает вместе с запасом.
+func _update_woodpile(s: Dictionary, n: Node3D) -> void:
+	var shed_n := int(s.get("shed", 0))
+	var fw_n := mini(int(ceil(float((s["store"] as Dictionary).get("firewood", 0)) / 2.0)), 12)
+	var key := shed_n * 100 + fw_n
+	var wp := n.get_node_or_null("woodpile") as Node3D
+	if wp != null and int(wp.get_meta("w", -1)) == key:
+		return
+	if wp != null:
+		n.remove_child(wp)
+		wp.free()
+	if shed_n + fw_n <= 0:
+		return
+	wp = Node3D.new()
+	wp.name = "woodpile"
+	wp.set_meta("w", key)
+	n.add_child(wp)
+	var mat := StandardMaterial3D.new()
+	mat.albedo_color = Color(0.74, 0.57, 0.36)
+	mat.roughness = 1.0
+	var thin := CylinderMesh.new()
+	thin.top_radius = 0.07
+	thin.bottom_radius = 0.07
+	thin.height = 0.9
+	thin.radial_segments = 8
+	thin.rings = 1
+	thin.material = mat
+	var thick := CylinderMesh.new()
+	thick.top_radius = 0.12
+	thick.bottom_radius = 0.12
+	thick.height = 1.1
+	thick.radial_segments = 8
+	thick.rings = 1
+	thick.material = mat
+	var x0 := -(GEO.CW * 0.5 + 0.4)
+	for i in fw_n + shed_n:
+		var is_log := i >= fw_n
+		var col := i % 4
+		var layer := int(i / 4.0)
+		var mi := MeshInstance3D.new()
+		mi.mesh = thick if is_log else thin
+		mi.rotation.x = PI * 0.5
+		mi.position = Vector3(x0 + (col - 1.5) * 0.2 + (layer % 2) * 0.1, 0.12 + layer * 0.17, 0.4)
+		wp.add_child(mi)
 
 ## Снаружи избы: окна светятся только когда внутри горит печь (и снаружи не светло): тёплое мерцание,
 ## пятно света на земле; фонарь у двери горит, пока в избе кто-то топит. Без огня изба тёмная.
@@ -1119,22 +1199,42 @@ func shed_take(s: Dictionary) -> void:
 	main._say("Из дровника: дрова")
 
 func add_fuel(s: Dictionary) -> void:
+	add_fuel_n(s, 1)
+
+## Подбросить в огонь до n штук топлива за раз (99 — «сколько влезет»).
+## В избе берёт бревно из дровника, дрова и из хранилища избы.
+func add_fuel_n(s: Dictionary, n: int) -> void:
+	var put := {}
+	var added := 0
+	while added < n:
+		var what := _fuel_once(s)
+		if what == "":
+			break
+		put[what] = int(put.get(what, 0)) + 1
+		added += 1
+	if added == 0:
+		main._say("Нечего подбросить: нужны дрова или хворост")
+		return
+	var parts := PackedStringArray()
+	for w: String in put:
+		parts.append("%s ×%d" % [w, int(put[w])])
+	main._say("В огонь: " + ", ".join(parts))
+	_refresh(s)
+
+## Одна порция топлива: возвращает, что подбросили (пусто — нечего или полно).
+func _fuel_once(s: Dictionary) -> String:
 	var key := _fk(s)
 	# изба: бревна берутся из дровника снаружи сами, в руках нужна только растопка
 	if s["type"] == "cabin" and int(s.get("shed", 0)) > 0 and float(s[key]) < FUEL_MAX - 1.0:
 		s["shed"] = int(s["shed"]) - 1
 		s[key] = minf(FUEL_MAX, float(s[key]) + LOG_FUEL)
-		main._say("В печь из дровника: бревно (осталось %d)" % int(s["shed"]))
-		_refresh(s)
-		return
+		return "бревно из дровника"
 	for id: String in ["firewood", "branch", "twig", "bark"]:
-		if count(id) > 0 and float(s[key]) < FUEL_MAX - 0.1:
-			take(id, 1)
+		if avail(id) > 0 and float(s[key]) < FUEL_MAX - 0.1:
+			spend(id, 1)
 			s[key] = minf(FUEL_MAX, float(s[key]) + float(FUEL[id]))
-			main._say("В огонь: %s" % IT.name_of(id).to_lower())
-			_refresh(s)
-			return
-	main._say("Нечего подбросить: нужны дрова или хворост")
+			return IT.name_of(id).to_lower()
+	return ""
 
 func light(s: Dictionary) -> void:
 	var key_f := _fk(s)
@@ -1186,9 +1286,9 @@ func start_cook(s: Dictionary, out_id: String, in_id: String) -> void:
 			return
 		main._say("Вертел занят")
 		return
-	if count(in_id) <= 0:
+	if avail(in_id) <= 0:
 		return
-	take(in_id, 1)
+	spend(in_id, 1)
 	var need := 0.6 if in_id != "hide" else 2.0
 	if s["type"] == "smokehouse":
 		need = 2.0   # копчение долгое
@@ -1514,7 +1614,7 @@ func warm_bonus() -> float:
 			b += float(DEFS[type]["warm"])
 	var cb := _cabin_at_hero()
 	if not cb.is_empty():
-		b += 0.12 + 0.5 * power(cb)
+		b += 0.12 + 0.5 * float(cb.get("heat", 0.0))
 	return b
 
 ## Множитель ветра для героя (1 — открыто, 0 — полное укрытие).
@@ -2129,7 +2229,7 @@ func _run_test() -> void:
 # ======================================================================
 # --- core: сохранение (save.gd, раздел «camp»): постройки, хранилища, огонь и готовка,
 # стройка и изба (стадия, внесённое, мебель, печь, сушило), прочность ---
-const _SKEEP := ["store", "dur", "fuel", "lit", "cook", "stage", "have", "prog", "furn", "stove_fuel", "stove_lit", "shed", "rack", "roof_snow", "snow_piles", "bprog", "set", "caught", "t_set", "prey", "bait", "bait_t", "since", "masked", "caught_t", "ages"]
+const _SKEEP := ["store", "dur", "fuel", "lit", "cook", "stage", "have", "prog", "furn", "stove_fuel", "stove_lit", "shed", "rack", "heat", "roof_snow", "snow_piles", "bprog", "set", "caught", "t_set", "prey", "bait", "bait_t", "since", "masked", "caught_t", "ages"]
 
 func to_save() -> Dictionary:
 	var SV = preload("res://scripts/save.gd")
@@ -2163,7 +2263,7 @@ func from_save(d: Dictionary) -> void:
 		s["store"] = SV.int_dict(s.get("store", {}))
 		if s.has("have"):
 			s["have"] = SV.int_dict(s["have"])
-		for k2: String in ["dur", "fuel", "prog", "stove_fuel", "bprog", "t_set", "bait_t", "since", "caught_t"]:
+		for k2: String in ["dur", "fuel", "prog", "stove_fuel", "bprog", "t_set", "bait_t", "since", "caught_t", "heat"]:
 			if s.has(k2):
 				s[k2] = float(s[k2])
 		if s.has("ages"):

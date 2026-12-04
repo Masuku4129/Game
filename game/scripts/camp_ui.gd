@@ -19,7 +19,15 @@ var ctx_box := VBoxContainer.new()
 var ctx_btns: Array = []
 var ctx_acts: Array = []
 var bar: Sheet
-var cards := HBoxContainer.new()
+const BUILD_TABS := [
+	["Убежища", ["campfire", "leanto", "tree_shelter", "snow_shelter", "cache"]],
+	["Дом", ["cabin", "chop_block", "drying_rack", "smokehouse", "clay_oven", "cellar"]],
+	["Хозяйство", ["fence", "well", "garden_bed", "snare", "deadfall"]],
+]
+var tab_btns: Array = []
+var build_tab := 0
+var furn_bar := false   # полоса мебели в избе остаётся открытой, пока не нажато «Готово»
+var cards := GridContainer.new()
 var cscroll := ScrollContainer.new()
 var scroll_hint: ScrollHint
 var tag := Label.new()                # короткая причина «нельзя» рядом с призраком
@@ -328,7 +336,13 @@ func _ready() -> void:
 	if "scroll_deadzone" in cscroll:
 		cscroll.set("scroll_deadzone", 14)
 	bar.add_child(cscroll)
-	cards.add_theme_constant_override("separation", 10)
+	for ti in BUILD_TABS.size():
+		var tb := _button(String(BUILD_TABS[ti][0]), Vector2(200, 46), 24)
+		tb.pressed.connect(func(): _set_tab(ti))
+		bar.add_child(tb)
+		tab_btns.append(tb)
+	cards.add_theme_constant_override("h_separation", 10)
+	cards.add_theme_constant_override("v_separation", 10)
 	cscroll.add_child(cards)
 	scroll_hint = ScrollHint.new()
 	scroll_hint.sc = cscroll
@@ -443,16 +457,36 @@ func layout() -> void:
 	# полоса: слева обходит джойстик, справа — кнопки «Готово» и «Рюкзак»
 	var left := sr.position.x + minf(396.0, size.x * 0.2) * (1.0 if size.x >= 1500.0 else 0.4)
 	var right := sr.end.x - minf(246.0, size.x * 0.128)
-	var bh := (12.0 + 10.0 + 10.0 + 14.0) * k + head + chh
+	var inner_w := maxf(right - left, 200.0) - 28.0
+	# вкладки вместо прокрутки: в каждой одна строка карточек, все видны сразу
+	var tabs_on: bool = not camp.cabin_ctl.inside
+	var tab_h := (46.0 + 8.0) * k if tabs_on else 0.0
+	var n := maxi(cards.get_child_count(), 1)
+	var gap := 8.0 * k
+	# не уже 80% обычной ширины: на совсем узких экранах ряд прокручивается
+	cw = maxf(minf(cw, (inner_w - float(n - 1) * gap) / float(n)), cw * 0.8)
+	cards.columns = n
+	cards.add_theme_constant_override("h_separation", int(gap))
+	var grid_h := chh
+	var bh := (12.0 + 10.0 + 10.0 + 14.0) * k + head + tab_h + grid_h
 	bar.position = Vector2(left, sr.end.y - bh)
 	bar.size = Vector2(maxf(right - left, 200.0), bh)
 	bar.head = head
 	bar.title_fs = maxi(int(32.0 * k), 14)
 	bar.info_fs = maxi(int(23.0 * k), 11)
-	bar.hint = "листайте" if bar.size.x > 700.0 * k else ""
-	var cp := Vector2(14.0, 12.0 * k + head + 10.0 * k)
+	bar.hint = ""
+	var tw := minf(230.0 * k, (inner_w - 2.0 * gap) / float(maxi(tab_btns.size(), 1)))
+	for ti in tab_btns.size():
+		var tb := tab_btns[ti] as Button
+		tb.visible = tabs_on
+		tb.position = Vector2(14.0 + float(ti) * (tw + gap), 12.0 * k + head + 6.0 * k)
+		tb.custom_minimum_size = Vector2(tw, 46.0 * k)
+		tb.size = tb.custom_minimum_size
+		tb.disabled = ti == build_tab
+		tb.add_theme_font_size_override("font_size", maxi(int(24.0 * k), 12))
+	var cp := Vector2(14.0, 12.0 * k + head + 10.0 * k + tab_h)
 	cscroll.position = cp
-	cscroll.size = Vector2(bar.size.x - 28.0, chh + 10.0 * k)
+	cscroll.size = Vector2(bar.size.x - 28.0, grid_h + 10.0 * k)
 	scroll_hint.position = cp
 	scroll_hint.size = cscroll.size
 	for c in cards.get_children():
@@ -564,10 +598,28 @@ func _camp_pressed() -> void:
 func _end_build() -> void:
 	camp.build.stop()
 
+## Постройки текущей вкладки; неизвестные типы попадают в последнюю вкладку.
+func _tab_items() -> Array:
+	var out: Array = []
+	for k: String in camp.ORDER:
+		var ti := BUILD_TABS.size() - 1
+		for i in BUILD_TABS.size():
+			if k in (BUILD_TABS[i][1] as Array):
+				ti = i
+		if ti == build_tab:
+			out.append(k)
+	return out
+
+func _set_tab(i: int) -> void:
+	if i == build_tab:
+		return
+	build_tab = i
+	_fill_build_cards()
+
 func _fill_build_cards() -> void:
 	for c in cards.get_children():
 		c.queue_free()
-	for k: String in camp.ORDER:
+	for k: String in _tab_items():
 		var d: Dictionary = camp.DEFS[k]
 		var cd := Card.new()
 		cd.title = d["name"]
@@ -590,13 +642,13 @@ func _update_cards() -> void:
 		if camp.cabin_ctl.inside:
 			var fd: Dictionary = camp.cabin_ctl.FURN[k]
 			for id: String in fd["cost"]:
-				lines.append(["%s %d/%d" % [IT.name_of(id), camp.count(id), int(fd["cost"][id])], camp.count(id) >= int(fd["cost"][id])])
+				lines.append(["%s %d/%d" % [IT.name_of(id), camp.avail(id), int(fd["cost"][id])], camp.avail(id) >= int(fd["cost"][id])])
 			card.picked = camp.cabin_ctl.placing and camp.cabin_ctl.p_kind == k
 		else:
 			var d: Dictionary = camp.DEFS[k]
 			var cost: Dictionary = d["cost"] if k != "cabin" else d["need"]
 			for id: String in cost:
-				var have: int = camp.count(id)
+				var have: int = camp.avail(id)
 				lines.append(["%s %d/%d" % [IT.name_of(id), have, int(cost[id])], have >= int(cost[id]) or k == "cabin"])
 			if k == "snow_shelter":
 				lines.append(["лопата", camp.has_shovel()])
@@ -641,6 +693,8 @@ func _place() -> void:
 func _cancel() -> void:
 	if camp.cabin_ctl.placing:
 		camp.cabin_ctl.cancel_place()
+	elif furn_bar:
+		furn_bar = false
 	elif camp.build.kind != "":
 		camp.build.select("")
 	else:
@@ -664,7 +718,9 @@ func _process(delta: float) -> void:
 	camp_btn.label = "Готово" if b.active else "Стройка"
 	camp_btn.queue_redraw()
 	# полоса построек / мебели
-	bar.visible = (b.active or (cc.inside and cc.placing)) and not panel.visible
+	if not cc.inside:
+		furn_bar = false
+	bar.visible = (b.active or (cc.inside and (cc.placing or furn_bar))) and not panel.visible
 	ctl_box.visible = bar.visible
 	btn_place.visible = placing
 	btn_rot_l.visible = placing
@@ -673,7 +729,7 @@ func _process(delta: float) -> void:
 	if bar.visible:
 		if cc.inside:
 			bar.title = "Обстановка"
-			bar.info = "" if cc.p_valid else "Здесь не встанет"
+			bar.info = ("Выберите, что поставить" if not cc.placing else ("" if cc.p_valid else "Здесь не встанет"))
 		else:
 			bar.title = "Стройка"
 			bar.info = b.reason if b.kind != "" and not b.valid else ("Тяните призрак пальцем" if b.kind != "" else "Выберите постройку")
@@ -832,10 +888,11 @@ func open_cook(s: Dictionary) -> void:
 			rows.append(["На огне: %s ×%d — %d%%" % [IT.name_of(String(ck["in"])), int(ck.get("n", 1)), int(k * 100.0)]])
 			rows.append([("Снять: " + IT.name_of(String(ck["out"]))) if bool(ck["done"]) else "Снять недожаренное", true, func(): camp.take_cooked(s)])
 		for r: Array in camp.fire_recipes("smoke" if s["type"] == "smokehouse" else "fire"):
-			var n: int = camp.count(String(r[1]))
+			var n: int = camp.avail(String(r[1]))
 			var more: bool = s["type"] == "smokehouse" and not ck.is_empty() and String(ck["in"]) == String(r[1]) and not bool(ck["done"]) and int(ck.get("n", 1)) < camp.SMOKE_MAX
 			rows.append(["%s → %s   (есть %d)" % [IT.name_of(String(r[1])), IT.name_of(String(r[0])), n], n > 0 and (ck.is_empty() or more), func(): camp.start_cook(s, r[0], r[1])])
-		rows.append(["Подбросить дров (дрова %d, хворост %d)" % [camp.count("firewood"), camp.count("twig")], true, func(): camp.add_fuel(s)])
+		rows.append(["Подбросить 1 (дрова %d, хворост %d)" % [camp.avail("firewood"), camp.avail("twig")], true, func(): camp.add_fuel_n(s, 1)])
+		rows.append(["Заложить, сколько влезет", true, func(): camp.add_fuel_n(s, 99)])
 		var fuel_key := "fuel" if s["type"] in camp.FIRE_TYPES else "stove_fuel"
 		var ttl: String = {"campfire": "Готовка", "clay_oven": "Печь-очаг", "smokehouse": "Коптильня"}.get(String(s["type"]), "Печь")
 		return {"title": ttl, "info": "огонь ещё на %.1f ч" % float(s[fuel_key]), "rows": rows})
@@ -844,17 +901,21 @@ func open_stove(s: Dictionary) -> void:
 	_open(func() -> Dictionary:
 		var rows: Array = []
 		var lit: bool = s["stove_lit"]
+		var stock := "дрова %d, хворост %d" % [camp.avail("firewood"), camp.avail("twig")]
 		if lit:
-			rows.append(["Подбросить дров (дрова %d, хворост %d)" % [camp.count("firewood"), camp.count("twig")], true, func(): camp.add_fuel(s)])
+			rows.append(["Подбросить 1 (%s)" % stock, true, func(): camp.add_fuel_n(s, 1)])
+			rows.append(["Подбросить 3", true, func(): camp.add_fuel_n(s, 3)])
+			rows.append(["Заложить, сколько влезет", true, func(): camp.add_fuel_n(s, 99)])
 			rows.append(["Закрыть заслонку (погасить)", true, func(): camp.put_out(s)])
 		else:
 			rows.append(["Затопить печь", true, func(): camp.light(s)])
-			rows.append(["Положить дрова", true, func(): camp.add_fuel(s)])
+			rows.append(["Положить 3 (%s)" % stock, true, func(): camp.add_fuel_n(s, 3)])
+			rows.append(["Заложить, сколько влезет", true, func(): camp.add_fuel_n(s, 99)])
 		var ck: Dictionary = s["cook"]
 		if not ck.is_empty():
 			rows.append([("Достать: " + IT.name_of(String(ck["out"]))) if bool(ck["done"]) else "В печи: %s — %d%%" % [IT.name_of(String(ck["in"])), int(camp.cook_k(s) * 100.0)], bool(ck["done"]), func(): camp.take_cooked(s)])
 		for r: Array in camp.fire_recipes():
-			var n: int = camp.count(String(r[1]))
+			var n: int = camp.avail(String(r[1]))
 			rows.append(["В печь: %s → %s   (есть %d)" % [IT.name_of(String(r[1])), IT.name_of(String(r[0])), n], n > 0 and ck.is_empty() and lit, func(): camp.start_cook(s, r[0], r[1])])
 		var shed_n := int(s.get("shed", 0))
 		var shed_txt := (", в дровнике %d бр. ещё на %d ч" % [shed_n, int(shed_n * camp.LOG_FUEL)]) if shed_n > 0 else ""
@@ -906,8 +967,37 @@ func open_furn(s: Dictionary) -> void:
 			rows.append(["Убрать: %s (вернётся половина)" % nm, true, func(): cc.remove_piece(f)])
 		return {"title": "Обстановка избы", "info": "хранилище %d кг" % int(camp.store_cap(s)), "rows": rows})
 
+## Полоса мебели: все карточки сразу, после «Поставить» остаётся открытой для следующей вещи.
+func _fill_furn_cards() -> void:
+	for c in cards.get_children():
+		c.queue_free()
+		cards.remove_child(c)
+	for k: String in camp.cabin_ctl.FURN_ORDER:
+		var cd := Card.new()
+		cd.title = camp.cabin_ctl.FURN[k]["name"]
+		cd.pic = preload("res://scripts/icons.gd").tex("f_" + k)
+		cd.pressed.connect(func(): _start_furn(k))
+		cd.set_meta("kind", k)
+		cards.add_child(cd)
+	cscroll.scroll_horizontal = 0
+	layout()
+	_update_cards()
+
+func _furn_cards_shown() -> bool:
+	if cards.get_child_count() != camp.cabin_ctl.FURN_ORDER.size():
+		return false
+	return String((cards.get_child(0) as Control).get_meta("kind", "")) == String(camp.cabin_ctl.FURN_ORDER[0])
+
 func _start_furn(k: String, move: Dictionary = {}) -> void:
 	camp.cabin_ctl.begin_place(k, move)
+	if move.is_empty():
+		furn_bar = true
+		if not _furn_cards_shown():
+			_fill_furn_cards()
+		else:
+			_update_cards()
+		return
+	furn_bar = false
 	for c in cards.get_children():
 		c.queue_free()
 		cards.remove_child(c)
@@ -931,7 +1021,7 @@ func open_bench() -> void:
 			var cost := PackedStringArray()
 			var cd: Dictionary = r[2]
 			for id: String in cd:
-				cost.append("%s %d/%d" % [IT.name_of(id).to_lower(), camp.count(id), int(cd[id])])
+				cost.append("%s %d/%d" % [IT.name_of(id).to_lower(), camp.avail(id), int(cd[id])])
 			rows.append(["%s ×%d  ←  %s" % [IT.name_of(String(r[0])), int(r[1]), ", ".join(cost)], camp.can_pay(cd), func(): camp.cabin_ctl.bench_make(r)])
 		return {"title": "Верстак", "info": "станция «camp»", "rows": rows})
 
@@ -954,7 +1044,7 @@ func open_rack(s: Dictionary) -> void:
 			var rn := int(rk.get("n", 1))
 			rows.append([("Снять: %s ×%d" % [IT.name_of(String(rk["out"])), rn]) if bool(rk["done"]) else "Сохнет: %s ×%d — %d%%" % [IT.name_of(String(rk["in"])), rn, int(k * 100.0)], true, func(): camp.cabin_ctl.rack_take(s)])
 		for r: Array in camp.cabin_ctl.rack_recipes():
-			var n: int = camp.count(String(r[1]))
+			var n: int = camp.avail(String(r[1]))
 			var can_put: bool = n > 0 and (rk.is_empty() or (String(rk["in"]) == String(r[1]) and not bool(rk["done"]) and int(rk.get("n", 1)) < camp.cabin_ctl.RACK_MAX))
 			rows.append(["%s → %s   (есть %d)" % [IT.name_of(String(r[1])), IT.name_of(String(r[0])), n], can_put, func(): camp.cabin_ctl.rack_put(s, r[0], r[1])])
 		return {"title": "Сушило", "info": "до 4 штук одного вида, 4 ч; у топленой печи быстрее; в дождь вдвое дольше. Вяленое не портится", "rows": rows})

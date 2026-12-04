@@ -1,6 +1,6 @@
 extends SceneTree
 ## Headless-тест меню стройки: все карточки и кнопки лежат внутри экрана и безопасной зоны,
-## карточки одного размера, полоса не выше 30% экрана, подписи не обрезаются.
+## карточки одного размера, полоса не выше 38% экрана (вместе с вкладками), подписи не обрезаются.
 ##   godot --headless --script res://tests/ui_build_test.gd
 
 const UI = preload("res://scripts/ui_palette.gd")
@@ -27,6 +27,8 @@ class StubCamp extends Node:
 	var build := StubBuild.new()
 	var cabin_ctl := StubCabin.new()
 	func count(_id: String) -> int:
+		return 3
+	func avail(_id: String) -> int:
 		return 3
 	func has_shovel() -> bool:
 		return false
@@ -87,28 +89,42 @@ func _test_size(camp: Node, sz: Vector2, ins: Vector4) -> void:
 	_check(_inside(sr, screen), tag + ": safe_rect вне экрана")
 	var bar_r: Rect2 = ui.bar.get_global_rect()
 	_check(_inside(bar_r, sr), "%s: полоса %s вне безопасной зоны %s" % [tag, str(bar_r), str(sr)])
-	_check(bar_r.size.y <= sz.y * 0.30 + 0.5, "%s: полоса выше 30%% экрана (%d из %d)" % [tag, int(bar_r.size.y), int(sz.y)])
+	_check(bar_r.size.y <= sz.y * 0.38 + 0.5, "%s: полоса выше 38%% экрана (%d из %d)" % [tag, int(bar_r.size.y), int(sz.y)])
 	var sc_r: Rect2 = ui.cscroll.get_global_rect()
 	_check(_inside(sc_r, bar_r), tag + ": прокрутка вне полосы")
-	var n: int = ui.cards.get_child_count()
-	_check(n >= 9, "%s: карточек %d (< 9)" % [tag, n])
-	var cw := -1.0
-	var ch := -1.0
-	for i in n:
-		var c: Control = ui.cards.get_child(i)
-		if cw < 0.0:
-			cw = c.size.x
-			ch = c.size.y
-		_check(is_equal_approx(c.size.x, cw) and is_equal_approx(c.size.y, ch), "%s: карточка %d другого размера %s" % [tag, i, str(c.size)])
-		# подвести карточку в видимую область и проверить, что она целиком в окне прокрутки и на экране
-		ui.cscroll.scroll_horizontal = int(maxf(c.position.x - (ui.cscroll.size.x - c.size.x) * 0.5, 0.0))
+	var total := 0
+	for ti in ui.BUILD_TABS.size():
+		ui.build_tab = ti
+		ui._fill_build_cards()
+		ui.layout()
 		await process_frame
-		var cr: Rect2 = c.get_global_rect()
-		_check(_inside(cr, ui.cscroll.get_global_rect()) and _inside(cr, screen), "%s: карточка %d вне экрана/окна %s" % [tag, i, str(cr)])
-		c.queue_redraw()
-		await process_frame
-		c.paint(false)
-		_check(not c.overflow, "%s: в карточке %d (%s) текст не помещается (size %s k %s lines %s)" % [tag, i, c.title, str(c.size), str(c.k), str(c.lines) + " y=" + str(c.last_y)])
+		bar_r = ui.bar.get_global_rect()
+		_check(_inside(bar_r, sr), "%s вкладка %d: полоса %s вне безопасной зоны" % [tag, ti, str(bar_r)])
+		var n: int = ui.cards.get_child_count()
+		total += n
+		_check(n >= 1, "%s вкладка %d: пустая" % [tag, ti])
+		var cw := -1.0
+		var ch := -1.0
+		for i in n:
+			var c: Control = ui.cards.get_child(i)
+			if cw < 0.0:
+				cw = c.size.x
+				ch = c.size.y
+			_check(is_equal_approx(c.size.x, cw) and is_equal_approx(c.size.y, ch), "%s: карточка %d другого размера %s" % [tag, i, str(c.size)])
+			# подвести карточку в видимую область и проверить, что она целиком в окне прокрутки и на экране
+			ui.cscroll.scroll_horizontal = int(maxf(c.position.x - (ui.cscroll.size.x - c.size.x) * 0.5, 0.0))
+			await process_frame
+			var cr: Rect2 = c.get_global_rect()
+			_check(_inside(cr, ui.cscroll.get_global_rect()) and _inside(cr, screen), "%s: карточка %d вне экрана/окна %s" % [tag, i, str(cr)])
+			c.queue_redraw()
+			await process_frame
+			c.paint(false)
+			_check(not c.overflow, "%s: в карточке %d (%s) текст не помещается (size %s k %s lines %s)" % [tag, i, c.title, str(c.size), str(c.k), str(c.lines) + " y=" + str(c.last_y)])
+	_check(total >= 9, "%s: карточек во всех вкладках %d (< 9)" % [tag, total])
+	ui.build_tab = 0
+	ui._fill_build_cards()
+	ui.layout()
+	await process_frame
 	# проверка самого теста: заведомо длинный текст обязан дать overflow
 	var probe: Control = ui.cards.get_child(0)
 	var old_title: String = probe.title

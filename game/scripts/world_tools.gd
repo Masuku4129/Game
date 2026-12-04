@@ -19,6 +19,9 @@ const CLEAN := {"birch": 0.42, "aspen": 0.42, "rowan": 0.4, "larch": 0.42, "spru
 const BARK := {"birch": Color(0.86, 0.84, 0.78), "aspen": Color(0.6, 0.62, 0.55), "rowan": Color(0.42, 0.37, 0.32), "larch": Color(0.47, 0.33, 0.22),
 	"spruce": Color(0.36, 0.27, 0.2), "fir": Color(0.36, 0.27, 0.2), "pine": Color(0.52, 0.36, 0.24), "cedar": Color(0.36, 0.27, 0.2)}
 const WOOD := Color(0.9, 0.76, 0.52)
+# через сколько секунд после падения исчезает крона (листва; у ели и пихты — с лапником)
+const CROWN_LIFE := 40.0
+const CROWN_LIFE_LIMBS := 150.0
 # что даёт куст ножом и руками
 const FIBRE_KINDS := ["willow", "alder", "reeds", "sedge", "cotton", "juniper", "stlanik", "rowan", "bush", "rose", "ernik", "cherry", "fireweed"]
 ## Волокнистые растения: лыко дают руками и ножом (ива, ольха — ещё и жерди); осока, тростник, пушица — волокно листьев без прутьев.
@@ -643,6 +646,8 @@ func _process(delta: float) -> void:
 			if f.phase == "down":
 				_snd("thud", f.landing_point(), 10.0)
 				trunks.append(f)
+		elif f.phase == "down":
+			f.age_foliage(delta)
 	_fly(delta)
 	_restore_pending_gen()
 	for i in range(wounds.size() - 1, -1, -1):
@@ -974,6 +979,8 @@ class FellTree extends Node3D:
 	var limbs := false
 	var bark := Color(0.4, 0.3, 0.2)
 	var logs_cut := 0
+	var down_t := 0.0
+	var crown_gone := false
 
 	func setup(mesh: Mesh, t: Transform3D, kd: String, m: Node3D, hero_p: Vector3) -> void:
 		main = m
@@ -1189,6 +1196,21 @@ class FellTree extends Node3D:
 	## Обрубить лапник: крона (хвоя) убирается, остаётся голый ствол.
 	func delimb() -> void:
 		limbs = false
+		_strip_crown()
+
+	## Листва и хвоя долго не лежат: через время после падения крона исчезает сама
+	## (у ели и пихты позже — пока можно успеть обрубить лапник).
+	func age_foliage(delta: float) -> void:
+		if crown_gone:
+			return
+		down_t += delta
+		if down_t >= (CROWN_LIFE_LIMBS if limbs else CROWN_LIFE):
+			limbs = false
+			_strip_crown()
+
+	## Оставить у ствола только кору (поверхность 0), крону убрать.
+	func _strip_crown() -> void:
+		crown_gone = true
 		var src: Mesh = top.mesh
 		var m := ArrayMesh.new()
 		m.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, src.surface_get_arrays(0))
