@@ -886,10 +886,20 @@ func open_store(s: Dictionary) -> void:
 		var r: Array = [["Хранилище: %.1f / %d кг" % [camp.store_weight(s), int(camp.store_cap(s))]]]
 		for id2: String in _sorted(s["store"]):
 			var fr: String = main.preserve.store_text(s, id2) if main.preserve != null else ""
+			if fr != "":
+				fr += ", " + _left_text(main.preserve.store_hours_left(s, id2, camp.store_factor(s)))
 			r.append(["←   %s  ×%d%s" % [IT.name_of(id2), int(s["store"][id2]), ("  (" + fr + ")") if fr != "" else ""], true, func(): camp.from_store(s, id2, 999 if _move_all else 1)])
-		var dur: String = "" if s["type"] == "cabin" else camp.dur_text(s)
+		var dur: String = camp.dur_text(s) if s["type"] != "cabin" else ("Погреб: еда портится в 4 раза медленнее" if camp.cabin_ctl.has_cellar(s) else "")
 		return {"title": "Хранилище · " + String(camp.DEFS[s["type"]]["name"]), "info": dur, "left": l, "right": r}
 	_open(fn, true)
+
+## «ещё ~N ч» до порчи самой старой штуки; на морозе, когда еда почти не портится, — так и пишем.
+func _left_text(h: float) -> String:
+	if h < 0.0 or h >= 480.0:
+		return "почти не портится"
+	if h >= 48.0:
+		return "ещё ~%d сут." % int(round(h / 24.0))
+	return "ещё ~%d ч" % int(ceil(h))
 
 func _sorted(d: Dictionary) -> Array:
 	var ks: Array = []

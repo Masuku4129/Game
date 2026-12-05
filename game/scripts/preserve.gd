@@ -118,6 +118,18 @@ func store_text(s: Dictionary, id: String) -> String:
 		return "свежее"
 	return _text_of(id, clampf(float(a[0]) / shelf(id), 0.0, 1.0))
 
+## Через сколько игровых часов самая старая штука испортится при нынешней погоде (k — множитель
+## хранилища: погреб 0,25). -1 — не портится или на таком холоде почти не портится.
+func store_hours_left(s: Dictionary, id: String, k: float) -> float:
+	if not PERISH.has(id):
+		return -1.0
+	var a: Array = (s.get("ages", {}) as Dictionary).get(id, [])
+	var age: float = float(a[0]) if not a.is_empty() else 0.0
+	var rate := temp_rate(_temp()) * k
+	if rate < 0.02:
+		return -1.0
+	return maxf(shelf(id) - age, 0.0) / rate
+
 ## Поправка еды: несвежее кормит хуже и травит. stale — freshness() до съедания.
 func eat_adjust(e: Array, stale: float) -> Array:
 	var out := e.duplicate()

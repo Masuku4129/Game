@@ -721,7 +721,7 @@ func _step(dh: float, dt: float) -> void:
 			# порча хранилища: копим часы и считаем пачкой (в погребе медленнее)
 			s["_pa"] = float(s.get("_pa", 0.0)) + dh
 			if float(s["_pa"]) >= 0.1 or dh >= 0.2:
-				main.preserve.step_store(s, float(s["_pa"]), main.preserve.store_k(type) * (0.25 if type == "cabin" and cabin_ctl.has_cellar(s) else 1.0))
+				main.preserve.step_store(s, float(s["_pa"]), store_factor(s))
 				s["_pa"] = 0.0
 		if type in FIRE_TYPES or (type == "cabin" and String(s.get("stage", "")) == "done"):
 			_burn(s, dh)
@@ -787,6 +787,11 @@ func _burn(s: Dictionary, dh: float) -> void:
 		s[key_l] = false
 		main._say({"cabin": "Печь остыла", "campfire": "Костёр прогорел", "clay_oven": "Печь остыла", "smokehouse": "Коптильня остыла"}.get(String(s["type"]), "Огонь погас"))
 		_refresh(s)
+
+## Во сколько раз хранилище постройки замедляет порчу (1 — как на воздухе; погреб в избе — 0,25).
+func store_factor(s: Dictionary) -> float:
+	var type: String = s["type"]
+	return main.preserve.store_k(type) * (0.25 if type == "cabin" and cabin_ctl.has_cellar(s) else 1.0)
 
 ## Тепло в избе (0..1) держится само по себе: растёт от печи и остывает медленно,
 ## поэтому не сбрасывается, когда герой выходит из избы.

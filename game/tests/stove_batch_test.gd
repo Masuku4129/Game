@@ -102,6 +102,22 @@ func _run() -> void:
 	cab["furn"].append({"kind": "cellar", "pos": Vector2.ZERO, "yaw": 0.0})
 	_check(camp.cabin_ctl.has_cellar(cab), "люк в погреб виден избе")
 	_check(absf(camp.store_cap(cab) - cap0 - 80.0) < 0.01, "погреб добавляет 80 кг хранилища")
+	# порча: с погребом срок в 4 раза длиннее, подпись «ещё ~N ч» это отражает
+	main.weather.temp = 20.0
+	var nc: Dictionary = camp.place("cabin", base + Vector3(-30, 0, 30), 0.0)
+	nc["stage"] = "done"
+	nc["store"] = {"meat_raw": 2}
+	cab["store"]["meat_raw"] = 2
+	var k_no: float = camp.store_factor(nc)
+	var k_yes: float = camp.store_factor(cab)
+	_check(absf(k_no / k_yes - 4.0) < 0.001, "погреб замедляет порчу ровно в 4 раза (%.2f / %.2f)" % [k_no, k_yes])
+	var h_no: float = main.preserve.store_hours_left(nc, "meat_raw", k_no)
+	var h_yes: float = main.preserve.store_hours_left(cab, "meat_raw", k_yes)
+	_check(h_no > 0.0 and absf(h_yes / h_no - 4.0) < 0.01, "в погребе мясо дожидается в 4 раза дольше (%.1f ч против %.1f ч)" % [h_yes, h_no])
+	main.weather.temp = -20.0
+	_check(main.preserve.store_hours_left(cab, "meat_raw", k_yes) > 400.0, "мороз и погреб: мясо лежит свыше 400 ч (%.0f)" % main.preserve.store_hours_left(cab, "meat_raw", k_yes))
+	_check(load("res://scripts/camp_ui.gd").new()._left_text(main.preserve.store_hours_left(cab, "meat_raw", k_yes)) == "почти не портится", "подпись для очень долгого срока: «почти не портится»")
+	_check(load("res://scripts/camp_ui.gd").new()._left_text(30.0) == "ещё ~30 ч", "подпись «ещё ~N ч»")
 	_check(camp.cabin_ctl.FURN_ORDER.has("cellar") and not camp.ORDER.has("cellar"), "погреб есть в мебели избы и убран из наружных построек")
 
 	print("STOVE_BATCH_TEST fails=", fails)

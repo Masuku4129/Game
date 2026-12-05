@@ -1121,14 +1121,22 @@ class FellTree extends Node3D:
 		for sample_angle in range(4, 101):
 			var angle := float(sample_angle) * 0.025
 			pivot.basis = Basis(axis, angle)
-			var clearance := INF
+			var tip_clear := INF   # зазор у вершины (внешняя половина ствола)
+			var all_clear := INF   # наименьший зазор по всей длине
 			for i in range(1, 17):
 				var y := lerpf(notch + 0.15 / s, H, float(i) / 16.0)
 				var p: Vector3 = top.global_transform * Vector3(0, y, 0)
 				var radius := _r_at(y) * s * 0.88
-				var floor_y: float = main.stand_y(p.x, p.z)
-				clearance = minf(clearance, p.y - radius - floor_y)
-			if clearance <= 0.025:
+				var c: float = p.y - radius - main.stand_y(p.x, p.z)
+				all_clear = minf(all_clear, c)
+				if i >= 9:
+					tip_clear = minf(tip_clear, c)
+			# вершина легла на землю — готово; если середина уже глубоко вдавилась в бугор
+			# (глубже 0,55 м), останавливаемся раньше: ствол не уходит под землю
+			if tip_clear <= 0.025:
+				chosen = angle
+				break
+			if all_clear <= -0.55:
 				chosen = previous
 				break
 			previous = angle
@@ -1172,8 +1180,8 @@ class FellTree extends Node3D:
 		if main == null:
 			return
 		_remove_solid()
-		var a := _world_y(clip + 0.3 / s)
-		var b := _world_y(H * float(CLEAN.get(kind, 0.4)))
+		var a := _world_c(clip + 0.3 / s)
+		var b := _world_c(H * float(CLEAN.get(kind, 0.4)))
 		if a.distance_to(b) >= 0.5:
 			_solid = [1, a, b, _r_at(clip) * s * 0.9, 0.0]
 			main._add_solid(_solid)
@@ -1195,6 +1203,37 @@ class FellTree extends Node3D:
 
 	func _world_y(y: float) -> Vector3:
 		return top.global_transform * Vector3(0, y, 0)
+
+	## Настоящий центр ствола на высоте y в координатах модели: у кривого ствола он смещён от оси Y,
+	## поэтому диск среза и бревна ставим по центру сечения, а не по прямой оси.
+	var _verts := PackedVector3Array()
+	func _center_local(y: float) -> Vector3:
+		if _verts.is_empty() and top.mesh != null and top.mesh.get_surface_count() > 0:
+			_verts = top.mesh.surface_get_arrays(0)[Mesh.ARRAY_VERTEX]
+		var band := 0.1 / s
+		var sum := Vector2.ZERO
+		var n := 0
+		for v: Vector3 in _verts:
+			if absf(v.y - y) <= band:
+				sum += Vector2(v.x, v.z)
+				n += 1
+		if n < 6:
+			return Vector3(0, y, 0)
+		var c := sum / float(n)
+		# отсекаем сучья: оставляем точки не дальше 1,6 радиуса от первого приближения
+		var lim := _r_at(y) * 1.6
+		sum = Vector2.ZERO
+		var m := 0
+		for v: Vector3 in _verts:
+			if absf(v.y - y) <= band and Vector2(v.x, v.z).distance_to(c) <= lim:
+				sum += Vector2(v.x, v.z)
+				m += 1
+		if m >= 6:
+			c = sum / float(m)
+		return Vector3(c.x, y, c.y)
+
+	func _world_c(y: float) -> Vector3:
+		return top.global_transform * _center_local(y)
 
 	func limbs_left() -> bool:
 		return limbs
@@ -1248,14 +1287,15 @@ class FellTree extends Node3D:
 			return []
 		var y0 := clip
 		var y1 := clip + SEG / s
-		var c := _world_y((y0 + y1) * 0.5)
-		var ax := _world_y(y1) - _world_y(y0)
+		var c := _world_c((y0 + y1) * 0.5)
+		var ax := _world_c(y1) - _world_c(y0)
 		clip = y1
 		bm.set_shader_parameter("clip_y", clip)
 		upper.visible = false
 		cap.visible = true
 		var rr := _r_at(clip)
-		cap.transform = Transform3D(Basis().scaled(Vector3(rr, 1, rr)), Vector3(0, clip + 0.002, 0))
+		var cc := _center_local(clip)
+		cap.transform = Transform3D(Basis().scaled(Vector3(rr, 1, rr)), Vector3(cc.x, clip + 0.002, cc.z))
 		logs_cut += 1
 		_update_solid()
 		return [c, ax.normalized(), SEG, _r_at((y0 + y1) * 0.5) * s, bark]
