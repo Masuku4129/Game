@@ -75,6 +75,9 @@ var curl_r: Array = []        # [кость, ось, угол]
 var curl_l: Array = []
 var mod: GripMod
 var hidden := false           # прятать вещь в руке (короб снят)
+const TORCH_BURN := 300.0     # сколько секунд горит один факел в руке
+var torch_left := 0.0         # сколько ещё горит зажжённый факел (сохраняется)
+var torch_flame: MeshInstance3D
 # вид перехода «достать/убрать»: вещь, откуда, куда, время
 var tr_id := ""
 var tr_from := ""
@@ -89,6 +92,9 @@ var act_dur := 0.0
 var act_data := {}
 var act_hits := 0
 var _long_xf := Transform3D()
+## Рубка льда (fishing.gd): топор или пешня временно в правой руке, клип рубки дерева.
+## "" — нет; "axe" — топор с пояса/из короба; "ice_pick" — пешня (отдельная модель, в руки не «берётся» навсегда).
+var ice_vis := ""
 
 class GripMod extends SkeletonModifier3D:
 	var tools: Node
@@ -140,6 +146,43 @@ func setup(h: Node3D, s: Skeleton3D) -> void:
 		mi.visible = false
 		pelvis_att.add_child(mi)
 		nodes[id] = mi
+	# Пешня: видна в руке только на время рубки льда (ice_vis)
+	var pick_mi := MeshInstance3D.new()
+	pick_mi.mesh = TM.ice_pick()
+	pick_mi.visible = false
+	pelvis_att.add_child(pick_mi)
+	nodes["ice_pick"] = pick_mi
+	# Факел: жердь с горящей головкой; пока held == "torch", головка горит (_torch_step)
+	var torch_mi := MeshInstance3D.new()
+	torch_mi.mesh = TM.torch()
+	torch_mi.visible = false
+	hand_att.add_child(torch_mi)
+	nodes["torch"] = torch_mi
+	torch_flame = MeshInstance3D.new()
+	var fsph := SphereMesh.new()
+	fsph.radius = 0.055
+	fsph.height = 0.2
+	fsph.radial_segments = 10
+	fsph.rings = 5
+	var fmat := StandardMaterial3D.new()
+	fmat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	fmat.albedo_color = Color(1.0, 0.62, 0.18, 0.88)
+	fmat.emission_enabled = true
+	fmat.emission = Color(1.0, 0.5, 0.12)
+	fmat.emission_energy_multiplier = 2.2
+	fmat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	fsph.material = fmat
+	torch_flame.mesh = fsph
+	torch_flame.position = Vector3(0.004, 0.47, 0)
+	torch_flame.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	torch_flame.visible = false
+	torch_mi.add_child(torch_flame)
+	# Винтовка появляется в правой руке при выборе в инвентаре.
+	var rifle_mi := MeshInstance3D.new()
+	rifle_mi.mesh = TM.rifle()
+	rifle_mi.visible = false
+	hand_att.add_child(rifle_mi)
+	nodes["rifle"] = rifle_mi
 	sk.add_child(long_n)
 	long_n.visible = false
 	for i in LOGS_MAX:
@@ -235,6 +278,8 @@ func place_of(id: String) -> String:
 
 ## Где вещь видна сейчас: в первой половине перехода — ещё там, откуда её берут.
 func vis_place(id: String) -> String:
+	if ice_vis == id:
+		return "hand"
 	if tr_id == id and tr_t < TR_DUR * 0.5:
 		return tr_from
 	return place_of(id)
@@ -262,7 +307,7 @@ func check() -> String:
 		return "брёвен на плече %d" % logs
 	if held != "log" and logs != 0:
 		return "брёвна без руки"
-	if tr_t >= TR_DUR and not hidden:
+	if tr_t >= TR_DUR and not hidden and ice_vis == "":
 		for id: String in nodes:
 			var mi: MeshInstance3D = nodes[id]
 			var pl := place_of(id)
@@ -484,10 +529,55 @@ func _say(t: String) -> void:
 # ---------- действия ----------
 
 func busy() -> bool:
-	return act != ""
+	return act != "" and act != "icecut"   # рубка льда: джойстик её прерывает (fishing.gd), а не блокируется
+
+## Начать рубку льда топором ("axe") или пешнёй ("ice_pick"): рука свободна, инструмент в кулаке, клип рубки.
+func begin_ice(id: String) -> bool:
+	if held == "log" or bundle != null:
+		_say("Сначала освободите руки")
+		return false
+	if act != "":
+		_cancel()
+	if is_long(held):
+		if not can_stick():
+			_say("Сначала уберите %s" % IT.name_of(held))
+			return false
+		_stick_now()
+	elif held != "" and held != id:
+		_stow(held)
+	_start("icecut", 999.0, {})
+	ice_vis = id
+	tr_t = TR_DUR
+	_refresh()
+	return true
+
+func end_ice() -> void:
+	if act == "icecut":
+		_cancel()
+	ice_vis = ""
+	_refresh()
+
+## Освободить правую руку под удочку (fishing.gd): нож/топор — на пояс, копьё — воткнуть. false — не вышло.
+func free_for_rod() -> bool:
+	if held == "":
+		return true
+	if held == "log" or bundle != null:
+		_say("Сначала освободите руки")
+		return false
+	if act != "":
+		_cancel()
+	if not holster():
+		_say("Сначала уберите %s" % IT.name_of(held))
+		return false
+	return true
 
 ## Множитель скорости ходьбы: бревно на плече, связка волоком.
 func speed_factor() -> float:
+	var tw: Variant = hero.main.get("tow") if hero.main != null else null
+	var tk := float(tw.speed_k()) if tw != null else 1.0
+	return tk * _speed_hands()
+
+func _speed_hands() -> float:
 	if bundle != null:
 		return lerpf(0.75, 0.6, clampf(float(bundle.count() - 1) / float(BUNDLE_MAX - 1), 0.0, 1.0))
 	if held == "log":
@@ -497,7 +587,8 @@ func speed_factor() -> float:
 	return 1.0
 
 func can_run() -> bool:
-	return held != "log" and bundle == null
+	var tw: Variant = hero.main.get("tow") if hero.main != null else null
+	return held != "log" and bundle == null and not (tw != null and tw.is_towing())
 
 ## Можно ли присесть (с бревном и связкой — нет).
 func can_crouch() -> bool:
@@ -511,6 +602,8 @@ func _start(a: String, dur: float, data: Dictionary = {}) -> void:
 	act_hits = 0
 
 func _cancel() -> void:
+	if act == "icecut":
+		ice_vis = ""
 	act = ""
 	act_data = {}
 	drawk = 0.0
@@ -603,7 +696,7 @@ func _foe(r: float) -> Node3D:
 	var best: Node3D = null
 	var bd := r
 	var yaw: float = hero.body.rotation.y
-	for a: Node3D in hero.main.animals.near(hero.position, r + 1.0):
+	for a: Node3D in hero.main.animals.near(hero.position, r + 1.0, 10.0):
 		if a.dead or not a.visible:
 			continue
 		var d: Vector3 = a.position - hero.position
@@ -814,7 +907,7 @@ func do_action() -> bool:
 			else:
 				_stow(held)
 		_face(it["node"].global_position)
-		_start("take_log", 1.1, {"item": it})
+		_start("take_log", 1.1, {"item": it, "first": held != "log"})
 	else:
 		_face(it["node"].global_position)
 		_start("take_long", 0.75, {"item": it})
@@ -826,14 +919,46 @@ func _face(p: Vector3) -> void:
 		act_data["yaw"] = atan2(d.x, d.z)
 
 ## Шаг действий (из hero._process).
+## Горит ли факел в руке (для света и значка).
+func torch_lit() -> bool:
+	return held == "torch" and torch_left > 0.0 and not hidden
+
+## Факел в руке горит TORCH_BURN секунд; догорел — вещь списывается, следующий зажигается сам.
+func _torch_step(delta: float) -> void:
+	var on := held == "torch" and not hidden
+	if torch_flame != null:
+		torch_flame.visible = on and torch_left > 0.0
+		if torch_flame.visible:
+			var t := Time.get_ticks_msec() * 0.001
+			var k := 1.0 + 0.16 * sin(t * 17.0) + 0.1 * sin(t * 29.0 + 1.0)
+			torch_flame.scale = Vector3(k * 0.95, k * 1.12, k * 0.95)
+	if held != "torch" or hero.main == null:
+		return
+	if torch_left <= 0.0:
+		torch_left = TORCH_BURN
+	if hidden:
+		return
+	var rain: float = float(hero.main.weather.precip) if hero.main.weather != null else 0.0
+	torch_left -= delta * (1.0 + (rain * 1.5 if float(hero.main.weather.temp) > 0.5 else 0.0))
+	if torch_left <= 0.0:
+		torch_left = 0.0
+		hero.main.inventory.remove_item("torch", 1)
+		hero.main._say("Факел догорел")
+		if _inv("torch") > 0 and held == "":
+			draw("torch")
+
 func process(delta: float) -> void:
 	if hero.main == null:
 		return
 	hidden = hero.state == "pack"
 	tr_t += delta
 	sync()
+	_torch_step(delta)
 	if bundle != null:
 		bundle.step(delta, rope_anchor())
+	if act == "" and ice_vis != "":
+		ice_vis = ""
+		_refresh()
 	if act == "":
 		return
 	if hero.state != "walk":
@@ -903,7 +1028,7 @@ func process(delta: float) -> void:
 				var v2: Vector3 = act_data["vel"]
 				# вылет — из точки, по которой считана дуга прицела (стрела срывается с тетивы вперёд)
 				w.shoot_arrow(Transform3D(w._spear_basis(v2), launch_point("bow")), v2)
-				_spend("arrow")
+				_spend("arrow", true)
 				var cb := _combat()
 				if cb != null:
 					cb.twang(ax.origin)
@@ -968,7 +1093,9 @@ func process(delta: float) -> void:
 		act_data = {}
 	_refresh()
 
-func _spend(id: String) -> void:
+func _spend(id: String, creative_free: bool = false) -> void:
+	if creative_free and bool(hero.main.get("creative_mode")):
+		return   # творческий режим: стрелы и верёвка не расходуются (предмет, поставленный в мир, — расходуется)
 	hero.main.inv[id] = int(hero.main.inv.get(id, 0)) - 1
 	if int(hero.main.inv[id]) <= 0:
 		hero.main.inv.erase(id)
@@ -1081,7 +1208,7 @@ func _tie_now() -> void:
 			list.append({"r": r, "bark": bark, "L": L})
 	if list.is_empty():
 		return
-	_spend("rope")
+	_spend("rope", true)
 	bundle = BUNDLE.new()
 	bundle.main = hero.main
 	w.add_child(bundle)
@@ -1126,6 +1253,9 @@ func rope_anchor() -> Vector3:
 func anim_override() -> bool:
 	match act:
 		"chop", "trunk", "split":
+			hero._play("TreeChopping", 1.0, 0.15)
+			return true
+		"icecut":
 			hero._play("TreeChopping", 1.0, 0.15)
 			return true
 		"cut", "hand":
@@ -1233,6 +1363,16 @@ func _modify(s: Skeleton3D) -> void:
 		_curl(curl_r, 1.0 if r_tool else _ss(0.3, 0.5, tu))
 		if held in ["knife", "axe"] and not (act in ["chop", "trunk", "split", "cut", "attack"]) and not trn:
 			_hand_axis("r", Vector3(-0.12, -0.55, 1.0) if held == "knife" else Vector3(-0.1, -0.6, 0.8))
+	# --- рубка льда: кулак сжат на рукояти
+	if ice_vis != "" and not hidden:
+		_curl(curl_r, 1.0)
+	# --- удочка в правой руке: рука поднята вперёд, жилка к поплавку (fishing.gd решает, где удилище)
+	if not hidden and hero.main != null and hero.main.get("fishing") != null:
+		var rp: Dictionary = hero.main.fishing.rod_pose()
+		if not rp.is_empty():
+			var ski := sk.global_transform.affine_inverse()
+			_curl(curl_r, 1.0)
+			_hold("r", ski * (rp["grip"] as Vector3), ski.basis * (rp["dir"] as Vector3), Vector3(0, 0, 1), 0.95)
 	# --- достать/убрать: кисть к поясу и обратно (переход только для вида)
 	if trn and tr_id in BELT_OK and (tr_from == "belt" or tr_to == "belt"):
 		var bt: Transform3D = _gpose("pelvis") * belt_xf[tr_id]
@@ -1427,8 +1567,10 @@ func _pose_log(u: float) -> void:
 	var on := Transform3D(Basis(Vector3(1, 0, 0), Vector3(0, 0.08, 1).normalized(), Vector3.ZERO), cl + Vector3(-0.25, 0.15, 0.0))
 	on.basis.z = on.basis.x.cross(on.basis.y).normalized()
 	var k := 1.0
+	# первое бревно поднимается с земли на плечо; второе ложится поверх уже лежащего первого
+	var first: bool = act == "take_log" and bool(act_data.get("first", false))
 	if act == "take_log":
-		k = _ss(0.45, 0.95, u) if logs == 0 or held != "log" else 1.0
+		k = _ss(0.45, 0.95, u) if first else 1.0
 	elif act == "drop_log":
 		k = 1.0 - _ss(0.15, 0.6, u)
 	var gnd := Transform3D(Basis(Vector3(0, 1, 0), Vector3(1, 0, 0), Vector3(0, 0, -1)), Vector3(0, 0.13, 0.85))
@@ -1436,11 +1578,11 @@ func _pose_log(u: float) -> void:
 	(log_ns[0] as MeshInstance3D).transform = xf
 	var two := held == "log" and logs >= 2
 	var x2 := Transform3D(xf.basis, xf.origin + Vector3(-0.07, 0.235, 0.02))
-	if act == "take_log" and held == "log" and logs == 1:
+	if act == "take_log" and not first:
 		x2 = gnd.interpolate_with(x2, _ss(0.45, 0.95, u))
-		two = u >= 0.45
+		two = held == "log" and logs >= 2
 	(log_ns[1] as MeshInstance3D).transform = x2
-	(log_ns[1] as MeshInstance3D).visible = two or (act == "take_log" and held == "log" and logs == 1 and u >= 0.45)
+	(log_ns[1] as MeshInstance3D).visible = two
 	var w := clampf(k * 1.5, 0.0, 1.0)
 	var front := xf * Vector3(0, 0.42, 0) + Vector3(0, 0.02, 0)
 	if two:

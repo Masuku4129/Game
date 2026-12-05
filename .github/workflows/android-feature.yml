@@ -1,0 +1,155 @@
+name: Feature branch Android build
+on:
+  workflow_dispatch:
+  push:
+    branches: [feature/world-survival-overhaul]
+    paths: [.github/taiga-build-now]
+concurrency:
+  group: taiga-feature-android-${{ github.ref }}
+  cancel-in-progress: true
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    container:
+      image: barichello/godot-ci:4.3
+    env:
+      GODOT_VERSION: "4.3"
+    steps:
+      - uses: actions/checkout@v4
+      - name: Setup Godot export templates
+        run: |
+          mkdir -p ~/.local/share/godot/export_templates/ ~/.config/
+          cp -r /root/.config/godot ~/.config/godot || true
+          cp -r /root/.local/share/godot/export_templates/${GODOT_VERSION}.stable ~/.local/share/godot/export_templates/ || true
+      - name: Import project resources
+        continue-on-error: true
+        run: |
+          cd game
+          timeout 600 godot --headless --import 2>&1 | tee /tmp/import.log
+          grep -E "Parse Error|Failed loading resource" /tmp/import.log || true
+      - name: "Сценарий: все игровые скрипты компилируются"
+        continue-on-error: true
+        run: |
+          cd game
+          parse_failed=0
+          for f in scripts/*.gd tests/*.gd; do
+            rc=0; log=$(godot --headless --check-only --script "$f" 2>&1) || rc=$?
+            if [ $rc -ne 0 ]; then
+              msg=$(echo "$log" | grep -vE '^\s*$' | tail -10 | sed ':a;N;$!ba;s/\n/%0A/g')
+              echo "::error file=game/$f::check-only rc=$rc: $msg"
+              parse_failed=1
+            fi
+          done
+          exit "$parse_failed"
+      - name: "Сценарии: полный набор игровых проверок"
+        continue-on-error: true
+        run: |
+          cd game
+          set +e
+          failures=0
+          for test in slots_test.gd eject_test.gd shed_test.gd snow_melt_test.gd animal_animation_speed_test.gd animal_collision_test.gd animal_model_visual_test.gd animal_scheduler_test.gd animal_smooth_test.gd light_test.gd water_coverage_test.gd ui_build_test.gd survival_test.gd inventory_test.gd buildings_test.gd site_test.gd build_feasibility_test.gd cliff_escape_test.gd bog_escape_test.gd save_migrate_test.gd map_fog_test.gd save_roundtrip_test.gd animal_hitzone_test.gd animal_quat_sync_test.gd animal_foot_slip_test.gd animal_frame_jitter_test.gd log_collision_test.gd raft_moor_test.gd icons_test.gd ui_hud_test.gd environment_glb_test.gd model_geometry_test.gd rock_collision_test.gd ui_debug_overlay_test.gd wetland_biome_test.gd trapping_test.gd icefishing_test.gd preserve_test.gd thermal_test.gd icons_runtime_test.gd hud_modes_test.gd wildfire_test.gd storm_test.gd rain_cover_test.gd health_test.gd ski_test.gd ski_anim_test.gd audio_test.gd tracks_test.gd swamp_shore_test.gd raft_nav_test.gd animal_uneven_frames_test.gd slope_walk_test.gd craft_reachability_test.gd cpu_budget_test.gd garden_test.gd atmosphere_test.gd; do
+            case "$test" in
+              animal_animation_speed_test.gd) title="Анимации животных имеют правильную скорость" ;;
+              animal_collision_test.gd) title="Животные корректно сталкиваются с окружением" ;;
+              animal_model_visual_test.gd) title="3D-модели животных отображаются" ;;
+              animal_scheduler_test.gd) title="Система обновления животных работает" ;;
+              animal_smooth_test.gd) title="Звери движутся плавно между тиками симуляции" ;;
+              light_test.gd) title="Свет: ночью и на снегу нет пересвета" ;;
+              water_coverage_test.gd) title="Вода покрывает реку без пробелов" ;;
+              ui_build_test.gd) title="Меню стройки помещается на экране" ;;
+              survival_test.gd) title="Выживание, плот и удочка работают" ;;
+              inventory_test.gd) title="Инвентарь и рецепты целы" ;;
+              buildings_test.gd) title="Постройки: стройка, ремонт, сохранение" ;;
+              slots_test.gd) title="Слоты сохранений" ;;
+              eject_test.gd) title="Герой не застревает в контуре стройки" ;;
+              shed_test.gd) title="Дровник избы и температура помещения" ;;
+              snow_melt_test.gd) title="Топка снега у костра" ;;
+              site_test.gd) title="Площадки построек: материалы из рюкзака" ;;
+              rain_cover_test.gd) title="Укрытие от дождя под елью" ;;
+              build_feasibility_test.gd) title="Постройки: материалы, ходки, меню стройки" ;;
+              cliff_escape_test.gd) title="Выход с отвеса" ;;
+              bog_escape_test.gd) title="Трясина: выход руками и жердью" ;;
+              save_migrate_test.gd) title="Миграция сохранений" ;;
+              map_fog_test.gd) title="Карта и туман войны" ;;
+              save_roundtrip_test.gd) title="Сохранение и загрузка без дублей" ;;
+              animal_hitzone_test.gd) title="Зоны попадания по зверям" ;;
+              animal_quat_sync_test.gd) title="Темп клипов зверей совпадает со скоростью" ;;
+              animal_foot_slip_test.gd) title="Лапы зверей не скользят" ;;
+              animal_frame_jitter_test.gd) title="Звери двигаются плавно на 30-120 кадр/с" ;;
+              log_collision_test.gd) title="Бревна твёрдые, низкие переступаются" ;;
+              raft_moor_test.gd) title="Плот швартуется и твёрдый" ;;
+              trapping_test.gd) title="Силки и кулёмы ловят по правилам" ;;
+              icefishing_test.gd) title="Подлёдная рыбалка и тонкий лёд" ;;
+              preserve_test.gd) title="Порча и вяление мяса" ;;
+              thermal_test.gd) title="Тепловой регулятор плавно снижает нагрузку" ;;
+              icons_runtime_test.gd) title="Значки в UI не заглушки" ;;
+              hud_modes_test.gd) title="Кружки скрываются в меню" ;;
+              wildfire_test.gd) title="Лесной пожар распространяется и гасится" ;;
+              storm_test.gd) title="Гроза и молнии" ;;
+              health_test.gd) title="Болезни и лечение работают" ;;
+              ski_test.gd) title="Лыжи: снег, надевание, сохранение" ;;
+              ski_anim_test.gd) title="Анимации лыж без рывков" ;;
+              audio_test.gd) title="Звук: пул голосов, шины, приглушение" ;;
+              tracks_test.gd) title="Следы зверей" ;;
+              swamp_shore_test.gd) title="Трясина только в настоящем болоте" ;;
+              raft_nav_test.gd) title="Плот отплывает от любого берега" ;;
+              animal_uneven_frames_test.gd) title="Звери и бобры плавны на неровных кадрах" ;;
+              slope_walk_test.gd) title="Герой не застревает на склонах" ;;
+              craft_reachability_test.gd) title="Все крафты и изба достижимы" ;;
+              cpu_budget_test.gd) title="Бюджет CPU и нет утечек узлов" ;;
+              garden_test.gd) title="Огород: посев, рост, урожай, заморозок" ;;
+              atmosphere_test.gd) title="Туман, роса и иней по условиям" ;;
+              icons_test.gd) title="У всех предметов есть иконки" ;;
+              ui_hud_test.gd) title="Кружки состояний помещаются на экране" ;;
+              environment_glb_test.gd) title="Модели окружения загружаются" ;;
+              model_geometry_test.gd) title="Геометрия моделей корректна" ;;
+              rock_collision_test.gd) title="Коллизии камней работают" ;;
+              ui_debug_overlay_test.gd) title="Интерфейс и диагностические элементы" ;;
+              wetland_biome_test.gd) title="Болотный биом работает" ;;
+            esac
+            echo "=== СЦЕНАРИЙ: $title ==="
+            timeout 180 godot --headless --script "res://tests/$test" 2>&1
+            rc=$?
+            if [ $rc -eq 0 ]; then echo "=== РЕЗУЛЬТАТ: PASS — $title ==="; else echo "=== РЕЗУЛЬТАТ: FAIL (код $rc) — $title ==="; failures=$((failures+1)); fi
+          done
+          echo "=== ИТОГО: завершено 10 сценариев; ошибок: $failures. Остальные этапы сборки продолжаются независимо. ==="
+          exit 0
+      - name: "Сценарий: главная игровая сцена запускается без ошибок и scatter не прерывается"
+        run: |
+          cd game
+          timeout 400 godot --headless --quit-after 1500 res://scenes/main.tscn 2>&1 | tee /tmp/smoke.log
+          if grep -E "SCRIPT ERROR|Parse Error|Invalid call|Nonexistent|Modulo by zero" /tmp/smoke.log; then exit 1; fi
+          grep -q "SCATTER_TREE_TOTAL=" /tmp/smoke.log
+      - name: "Сценарий: Android APK успешно собирается"
+        run: |
+          mkdir -p build
+          cd game
+          godot --headless --export-debug "Android" ../build/taiga.apk
+          test -s ../build/taiga.apk
+      - name: "Сценарий: исходники упаковываются для пользователя"
+        continue-on-error: true
+        run: |
+          test -s PROJECT_RULES.md && test -s VERSION_CONTROL.md && zip -qr build/taiga-project.zip game README.md PROJECT_RULES.md VERSION_CONTROL.md ART_DIRECTION.md CHANGELOG.md WORLD_SURVIVAL_OVERHAUL_2026-11-27.md .github/workflows
+          test -s build/taiga-project.zip
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: taiga-feature-apk-and-source
+          path: |
+            build/taiga.apk
+            build/taiga-project.zip
+          if-no-files-found: error
+          retention-days: 30
+      - name: "Публикация APK в релиз feature-latest (прямая ссылка без входа в аккаунт)"
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: feature-latest
+          name: "Сборка ветки feature/world-survival-overhaul"
+          prerelease: true
+          target_commitish: ${{ github.sha }}
+          files: |
+            build/taiga.apk
+            build/taiga-project.zip

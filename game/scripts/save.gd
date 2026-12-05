@@ -21,7 +21,7 @@ extends Node
 
 const PATH := "user://save.json"
 const BIN := "user://save.bin"
-const VERSION := 1
+const VERSION := 3   # 2: новые вещи/постройки (одежда, рюкзаки, печь, коптильня, погреб…), чистка неизвестных id; 3: карта-маска fog вместо explored_map, gen_ver и picked в разделе main
 const AUTOSAVE := 120.0
 
 var main: Node3D
@@ -50,13 +50,45 @@ func put_bytes(key: String, b: PackedByteArray) -> void:
 func get_bytes(key: String) -> PackedByteArray:
 	return _bytes.get(key, PackedByteArray())
 
-static func has_save() -> bool:
-	return FileAccess.file_exists(PATH)
+## Слоты сохранений (1–3): слот 1 — прежние файлы, остальные — с суффиксом _2/_3. Выбор слота хранится в user://active_slot.txt.
+const SLOTS := 3
+static var slot := 0
+static func cur_slot() -> int:
+	if slot < 1:
+		slot = 1
+		var f := FileAccess.open("user://active_slot.txt", FileAccess.READ)
+		if f != null:
+			slot = clampi(int(f.get_as_text().strip_edges()), 1, SLOTS)
+	return slot
+static func set_slot(n: int) -> void:
+	slot = clampi(n, 1, SLOTS)
+	var f := FileAccess.open("user://active_slot.txt", FileAccess.WRITE)
+	if f != null:
+		f.store_string(str(slot))
+static func spath(creative: bool, n: int = 0, ext: String = "json") -> String:
+	var i := n if n > 0 else cur_slot()
+	var base := "creative_save" if creative else "save"
+	return "user://%s%s.%s" % [base, "" if i == 1 else "_%d" % i, ext]
 
-static func delete_save() -> void:
-	for p: String in [PATH, BIN]:
+func _active_path() -> String:
+	return spath(main != null and bool(main.get("creative_mode")))
+
+func _active_bin_path() -> String:
+	return spath(main != null and bool(main.get("creative_mode")), 0, "bin")
+
+
+static func has_save() -> bool:
+	return FileAccess.file_exists(spath(false))
+
+static func delete_slot(creative: bool) -> void:
+	var files: Array = [spath(creative), spath(creative, 0, "bin")]
+	for p: String in files:
 		if FileAccess.file_exists(p):
 			DirAccess.remove_absolute(ProjectSettings.globalize_path(p))
+
+static func delete_save() -> void:
+	delete_slot(false)
+	delete_slot(true)
 
 ## Собрать всё состояние в словарь (без записи на диск).
 func snapshot() -> Dictionary:
@@ -73,25 +105,83 @@ func save_game() -> bool:
 		return false
 	var t0 := Time.get_ticks_usec()
 	var d := snapshot()
-	var f := FileAccess.open(PATH + ".tmp", FileAccess.WRITE)
+	var active_path := _active_path()
+	var active_bin := _active_bin_path()
+	var json_tmp := active_path + ".tmp"
+	var bin_tmp := active_bin + ".tmp"
+	var json_bak := active_path + ".bak"
+	var bin_bak := active_bin + ".bak"
+
+	# Сначала полностью записываем оба временных файла. Старое сохранение
+	# остаётся нетронутым, если запись любого из них не удалась.
+	var fb := FileAccess.open(bin_tmp, FileAccess.WRITE)
+	if fb == null:
+		last_status = "не удалось подготовить двоичное сохранение"
+		return false
+	fb.store_var(_bytes)
+	fb.flush()
+	fb.close()
+
+	var f := FileAccess.open(json_tmp, FileAccess.WRITE)
 	if f == null:
-		last_status = "не записать сохранение"
+		DirAccess.remove_absolute(ProjectSettings.globalize_path(bin_tmp))
+		last_status = "не удалось подготовить сохранение"
 		return false
 	f.store_string(JSON.stringify(d))
+	f.flush()
 	f.close()
-	var fb := FileAccess.open(BIN, FileAccess.WRITE)
-	if fb != null:
-		fb.store_var(_bytes)
-		fb.close()
-	DirAccess.rename_absolute(ProjectSettings.globalize_path(PATH + ".tmp"), ProjectSettings.globalize_path(PATH))
+
+	# Сохраняем предыдущую согласованную пару как резервную копию.
+	for p: String in [json_bak, bin_bak]:
+		if FileAccess.file_exists(p):
+			DirAccess.remove_absolute(ProjectSettings.globalize_path(p))
+	var had_json := FileAccess.file_exists(active_path)
+	var had_bin := FileAccess.file_exists(active_bin)
+	if had_json and DirAccess.rename_absolute(ProjectSettings.globalize_path(active_path), ProjectSettings.globalize_path(json_bak)) != OK:
+		_cleanup_temps(json_tmp, bin_tmp)
+		last_status = "не удалось сохранить резервную копию"
+		return false
+	if had_bin and DirAccess.rename_absolute(ProjectSettings.globalize_path(active_bin), ProjectSettings.globalize_path(bin_bak)) != OK:
+		if had_json:
+			DirAccess.rename_absolute(ProjectSettings.globalize_path(json_bak), ProjectSettings.globalize_path(active_path))
+		_cleanup_temps(json_tmp, bin_tmp)
+		last_status = "не удалось сохранить резервную копию данных"
+		return false
+
+	var bin_err := DirAccess.rename_absolute(ProjectSettings.globalize_path(bin_tmp), ProjectSettings.globalize_path(active_bin))
+	if bin_err != OK:
+		_restore_save_pair(active_path, active_bin, json_bak, bin_bak, had_json, had_bin)
+		_cleanup_temps(json_tmp, bin_tmp)
+		last_status = "не удалось заменить двоичное сохранение"
+		return false
+	var json_err := DirAccess.rename_absolute(ProjectSettings.globalize_path(json_tmp), ProjectSettings.globalize_path(active_path))
+	if json_err != OK:
+		DirAccess.remove_absolute(ProjectSettings.globalize_path(active_bin))
+		_restore_save_pair(active_path, active_bin, json_bak, bin_bak, had_json, had_bin)
+		_cleanup_temps(json_tmp, bin_tmp)
+		last_status = "не удалось завершить запись сохранения"
+		return false
+
 	last_status = "сохранено за %.0f мс" % ((Time.get_ticks_usec() - t0) / 1000.0)
 	print("SAVE ", last_status)
 	return true
 
+func _cleanup_temps(json_tmp: String, bin_tmp: String) -> void:
+	for p: String in [json_tmp, bin_tmp]:
+		if FileAccess.file_exists(p):
+			DirAccess.remove_absolute(ProjectSettings.globalize_path(p))
+
+func _restore_save_pair(active_path: String, active_bin: String, json_bak: String, bin_bak: String, had_json: bool, had_bin: bool) -> void:
+	if had_json and FileAccess.file_exists(json_bak):
+		DirAccess.rename_absolute(ProjectSettings.globalize_path(json_bak), ProjectSettings.globalize_path(active_path))
+	if had_bin and FileAccess.file_exists(bin_bak):
+		DirAccess.rename_absolute(ProjectSettings.globalize_path(bin_bak), ProjectSettings.globalize_path(active_bin))
+
 func load_game() -> bool:
-	if not has_save():
+	var active_path := _active_path()
+	if not FileAccess.file_exists(active_path):
 		return false
-	var f := FileAccess.open(PATH, FileAccess.READ)
+	var f := FileAccess.open(active_path, FileAccess.READ)
 	if f == null:
 		return false
 	var txt := f.get_as_text()
@@ -101,8 +191,9 @@ func load_game() -> bool:
 		push_warning("save.json повреждён")
 		return false
 	_bytes = {}
-	if FileAccess.file_exists(BIN):
-		var fb := FileAccess.open(BIN, FileAccess.READ)
+	var active_bin := _active_bin_path()
+	if FileAccess.file_exists(active_bin):
+		var fb := FileAccess.open(active_bin, FileAccess.READ)
 		var v: Variant = fb.get_var()
 		fb.close()
 		if v is Dictionary:
@@ -110,8 +201,52 @@ func load_game() -> bool:
 	apply(parsed as Dictionary)
 	return true
 
+## Привести старое сохранение к текущему формату. Идемпотентна; новые разделы и ключи просто
+## отсутствуют в старых файлах (их читают с значениями по умолчанию), здесь убираем только то,
+## чего больше нет в игре: неизвестные вещи в коробе/на теле/в хранилищах и постройках.
+static func migrate(d: Dictionary) -> Dictionary:
+	var IT = preload("res://scripts/items.gd")
+	var v := int(d.get("version", 1))
+	var m: Variant = d.get("main", null)
+	if m is Dictionary:
+		var inv: Dictionary = {}
+		for k: Variant in (m.get("inv", {}) as Dictionary):
+			if IT.DEF.has(String(k)):
+				inv[String(k)] = m["inv"][k]
+		m["inv"] = inv
+		var worn: Dictionary = {}
+		for slot: Variant in (m.get("worn", {}) as Dictionary):
+			var id := String(m["worn"][slot])
+			if IT.DEF.has(id):
+				worn[String(slot)] = id
+		m["worn"] = worn
+		var belt: Array = []
+		for b: Variant in m.get("belt", []):
+			if IT.DEF.has(String(b)):
+				belt.append(b)
+		m["belt"] = belt
+		if not IT.DEF.has(String(m.get("held", ""))):
+			m["held"] = ""
+		# v3: старая карта (словарь клеток 16 м) → маска клеток 8 м; без gen_ver мир строится по прежней раскладке леса
+		if m.has("explored_map"):
+			if not m.has("fog"):
+				m["fog"] = preload("res://scripts/map_fog.gd").from_legacy(m["explored_map"] if m["explored_map"] is Dictionary else {})
+			m.erase("explored_map")
+	var camp: Variant = d.get("camp", null)
+	if camp is Dictionary:
+		for e: Variant in (camp.get("list", []) as Array):
+			if e is Dictionary and e.has("store"):
+				var st: Dictionary = {}
+				for k: Variant in (e["store"] as Dictionary):
+					if IT.DEF.has(String(k)):
+						st[String(k)] = e["store"][k]
+				e["store"] = st
+	d["version"] = maxi(v, VERSION)
+	return d
+
 ## Раздать разделы системам по порядку реестра.
 func apply(d: Dictionary) -> void:
+	d = migrate(d)
 	for r: Array in _reg:
 		var o: Object = r[1]
 		if d.has(r[0]) and o != null and is_instance_valid(o) and o.has_method("from_save"):

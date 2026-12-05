@@ -79,8 +79,10 @@ void fragment() {
 """
 
 var main: Node3D
+const MAX_COLONIES := 1
 var colonies: Array = []
 var strip_mat: ShaderMaterial
+var strip_nodes: Array = []   # полосы воды у плотин: main.set_flood поднимает их вместе с гладью
 var mud_mat: ShaderMaterial
 var stick_mesh: CylinderMesh
 var stick_mat: ShaderMaterial
@@ -119,10 +121,10 @@ func setup(start: Vector3) -> void:
 		m.set_shader_parameter("up_len", UP_LEN)
 		m.set_shader_parameter("down_len", DOWN_LEN)
 		m.set_shader_parameter("half_w", HALF_W)
-	# первая колония — в двух десятках метров ниже старта, остальные — вдоль реки
+	# одна колония — в двух десятках метров ниже старта (MAX_COLONIES = 1: на карте одна плотина)
 	var xs: Array[float] = [start.x + 22.0]
 	for cand: float in [start.x - 92.0, start.x + 122.0, start.x - 206.0, start.x + 232.0]:
-		if xs.size() < 4 and absf(cand) < 212.0:
+		if xs.size() < MAX_COLONIES and absf(cand) < 212.0:
 			xs.append(cand)
 	for x in xs:
 		_colony(x, colonies.size() == 0)
@@ -188,8 +190,8 @@ func _push_levels() -> void:
 
 ## Колония: створ плотины поперёк реки, полоса воды, хатка ниже по течению, деревья для работы.
 func _colony(x: float, first: bool) -> void:
-	var zc: float = RP.zc(x)
-	var t := Vector3(1.0, 0.0, RP.dzc(x)).normalized()
+	var zc: float = RP.zc(x, main.map_seed)
+	var t := Vector3(1.0, 0.0, RP.dzc(x, main.map_seed)).normalized()
 	var across := Vector3(-t.z, 0.0, t.x)
 	var cp := Vector3(x, 0.0, zc)
 	var crest_full: float = main.WATER_Y + RISE + 0.25
@@ -267,11 +269,11 @@ func _update_solid(c: Dictionary) -> void:
 		sd[1] = Vector3(p0.x, y, p0.z)
 		sd[2] = Vector3(p1.x, y, p1.z)
 
-## Полоса воды у плотины: ряды вершин поперёк реки, ряд у створа — уровень меняется ступенькой.
-func _make_strip(c: Dictionary) -> void:
-	var cp: Vector3 = c["c"]
-	var t: Vector3 = c["t"]
-	var across: Vector3 = c["across"]
+## Сетка полосы воды в координатах створа (u вдоль течения по оси t, v поперёк): строки u — те же прямые, что в зоне
+## шейдера (u в -UP_LEN..DOWN_LEN), поэтому по u дыр нет. Ширина v берётся с запасом по реальному изгибу русла
+## (зона — полоса HALF_W вокруг меандра RP.zc, а не вокруг прямой), иначе на излучине зона выходила за меш,
+## общая гладь в зоне отбрасывалась (discard) и в воде оставался «клин» без воды.
+static func strip_grid(cp: Vector3, t: Vector3, across: Vector3, map_seed: int) -> Dictionary:
 	var us: Array[float] = []
 	var u := -UP_LEN - 6.0
 	while u < -4.0:
@@ -283,25 +285,40 @@ func _make_strip(c: Dictionary) -> void:
 		us.append(u)
 		u += 4.0
 	us.append(DOWN_LEN + 6.0)
+	# поперечный охват: смещение оси реки от прямой створа + HALF_W вдоль нормали (с учётом наклона русла)
+	var vmax := 0.0
+	var dmax := 0.0
+	var xa := cp.x - UP_LEN - 40.0
+	while xa <= cp.x + DOWN_LEN + 40.0:
+		var q := Vector3(xa, 0.0, RP.zc(xa, map_seed)) - cp
+		vmax = maxf(vmax, absf(q.dot(across)))
+		dmax = maxf(dmax, absf(RP.dzc(xa, map_seed)))
+		xa += 2.0
+	var half := vmax + HALF_W * sqrt(1.0 + dmax * dmax) + 6.0
 	var vs: Array[float] = []
-	var v := -HALF_W - 16.0
-	while v <= HALF_W + 16.0:
+	var v := -half
+	while v < half:
 		vs.append(v)
 		v += 4.0
+	vs.append(half)
 	var verts := PackedVector3Array()
 	var idx := PackedInt32Array()
 	for uu in us:
-		# поперечные ряды вдоль оси реки: центр ряда — на русле
-		var p0 := cp + t * uu
-		var zc: float = RP.zc(p0.x)
 		for vv in vs:
-			var p := Vector3(p0.x, 0.0, zc) + across * vv
-			verts.append(p)
+			var p := cp + t * uu + across * vv
+			verts.append(Vector3(p.x, 0.0, p.z))
 	var nv := vs.size()
 	for i in us.size() - 1:
 		for j in nv - 1:
 			var k := i * nv + j
 			idx.append_array([k, k + 1, k + nv, k + 1, k + nv + 1, k + nv])
+	return {"verts": verts, "idx": idx}
+
+## Полоса воды у плотины: ряды вершин поперёк реки, ряд у створа — уровень меняется ступенькой.
+func _make_strip(c: Dictionary) -> void:
+	var g := strip_grid(c["c"], c["t"], c["across"], main.map_seed)
+	var verts: PackedVector3Array = g["verts"]
+	var idx: PackedInt32Array = g["idx"]
 	var nr := PackedVector3Array()
 	nr.resize(verts.size())
 	nr.fill(Vector3.UP)
@@ -315,7 +332,8 @@ func _make_strip(c: Dictionary) -> void:
 	m.surface_set_material(0, strip_mat)
 	var mi := MeshInstance3D.new()
 	mi.mesh = m
-	mi.position.y = main.WATER_Y
+	mi.position.y = main.WATER_Y + main.flood_h
+	strip_nodes.append(mi)
 	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	var bb := m.get_aabb()
 	mi.custom_aabb = AABB(bb.position - Vector3(0, 1.5, 0), bb.size + Vector3(0, 3.0, 0))
@@ -723,6 +741,10 @@ func _tick_colony(c: Dictionary, delta: float) -> bool:
 	if w == null:
 		return false
 	var ph: String = c["phase"]
+	# зимой, когда вода встала, бобры сидят в хатке на запасах: брёвна на плотину не таскают
+	if ph == "rest" and main.weather != null and float(main.weather.ice) >= 0.3:
+		c["tm"] = maxf(float(c["tm"]), 15.0)
+		return false
 	match ph:
 		"rest":
 			c["tm"] = float(c["tm"]) - delta
@@ -735,7 +757,7 @@ func _tick_colony(c: Dictionary, delta: float) -> bool:
 				var xf: Transform3D = rec[2]
 				var o := xf.origin
 				# встать со стороны реки, к стволу мордой
-				var zc: float = RP.zc(o.x)
+				var zc: float = RP.zc(o.x, main.map_seed)
 				var to_r := Vector3(0, 0, signf(zc - o.z) if absf(zc - o.z) > 0.1 else 1.0)
 				var s := xf.basis.get_scale().x
 				c["fell"] = {"rec": rec, "xf": xf, "o": o, "s": s, "k": 0.0, "dir": to_r.rotated(Vector3.UP, rng.randf_range(-0.5, 0.5)), "phase": "stand", "vis": false}
@@ -754,7 +776,7 @@ func _tick_colony(c: Dictionary, delta: float) -> bool:
 				_send(w, goal)
 			elif float(c["go_t"]) > 45.0 and w.hero_dist() > 30.0:
 				# застрял: переносим к цели, пока никто не видит
-				w.position = Vector3(goal.x, main.ground_at(goal.x, goal.z), goal.z)
+				w.position = Vector3(goal.x, main.stand_y(goal.x, goal.z), goal.z)
 				c["go_t"] = 0.0
 		"gnaw":
 			var f: Dictionary = c["fell"]
@@ -957,7 +979,7 @@ func _start_fall(c: Dictionary, f: Dictionary) -> void:
 	var L: float = f["L"]
 	var d := L * 0.55
 	var q := pv.position + dir * d
-	var gy := maxf(main.ground_at(q.x, q.z), main.water_level(q.x, q.z) - 0.2)
+	var gy := maxf(main.stand_y(q.x, q.z), main.water_level(q.x, q.z) - 0.2)
 	var drop := pv.position.y - gy - 0.15
 	f["th_g"] = clampf(PI * 0.5 + atan2(drop, d), 1.25, 1.85)
 	main.sfx.play_at("crack", pv.position + Vector3(0, 2, 0), 8.0, rng.randf_range(0.9, 1.05))
@@ -1004,7 +1026,7 @@ func _trunk_point(f: Dictionary, k: float) -> Vector3:
 	var L: float = f["L"]
 	var dir: Vector3 = f["dir"]
 	var p: Vector3 = pv.position + dir * L * k
-	return Vector3(p.x, main.ground_at(p.x, p.z), p.z)
+	return Vector3(p.x, main.stand_y(p.x, p.z), p.z)
 
 ## Ствол разгрызен: низ ствола — чурки на земле, крона остаётся лежать (кора ниже кроны срезана).
 func _cut_logs(c: Dictionary) -> void:
@@ -1030,7 +1052,7 @@ func _cut_logs(c: Dictionary) -> void:
 	var logs: Array = []
 	for i in LOGS:
 		var p: Vector3 = pv.position + dir * (0.6 + float(i) * (cut_l - 0.4) / LOGS)
-		var gy := maxf(main.ground_at(p.x, p.z), main.water_level(p.x, p.z) - 0.1)
+		var gy := maxf(main.stand_y(p.x, p.z), main.water_level(p.x, p.z) - 0.1)
 		var lg := MeshInstance3D.new()
 		lg.mesh = lm
 		add_child(lg)
@@ -1050,8 +1072,8 @@ func _snap(name_s: String) -> void:
 ## Камера смотрит на точку p (герой отходит в сторону, чтобы не спугнуть и не заслонять).
 func _view(p: Vector3, yaw: float, dist: float, pitch: float) -> void:
 	main.rig.target = null
-	main.hero.position = Vector3(p.x + 30.0, main.ground_at(p.x + 30.0, p.z), p.z)
-	main.rig.position = Vector3(p.x, maxf(main.ground_at(p.x, p.z), main.water_level(p.x, p.z)), p.z)
+	main.hero.position = Vector3(p.x + 30.0, main.stand_y(p.x + 30.0, p.z), p.z)
+	main.rig.position = Vector3(p.x, maxf(main.stand_y(p.x, p.z), main.water_level(p.x, p.z)), p.z)
 	main.rig.rotation.y = yaw
 	main.rig.distance = dist
 	main.rig.pitch = pitch

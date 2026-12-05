@@ -1,0 +1,36 @@
+extends SceneTree
+var main: Node3D
+var frames := int(OS.get_environment("FR") if OS.get_environment("FR") != "" else "600")
+func _initialize() -> void:
+	Engine.set_meta("PROF", {})
+	main = load("res://scenes/main.tscn").instantiate()
+	root.add_child(main)
+	call_deferred("run")
+func run() -> void:
+	while main.get("boot_done") != true:
+		await process_frame
+	for i in 300:
+		_walk()
+		await process_frame
+	Engine.get_meta("PROF").clear()
+	var t0 := Time.get_ticks_usec()
+	for i in frames:
+		_walk()
+		await process_frame
+	var d: Dictionary = Engine.get_meta("PROF")
+	var rows := []
+	var tot := 0.0
+	for k in d:
+		var e: Array = d[k]
+		rows.append([float(e[0]) / frames, k, e[1], e[2], e[3]])
+		if not String(k).contains("__sub"):
+			tot += float(e[0]) / frames
+	rows.sort_custom(func(a, b): return a[0] > b[0])
+	print("PROF total us/frame (process funcs) %.0f ; wall %.0f ; objs=%d nodes=%d orphan=%d mem=%.1fMB" % [tot, float(Time.get_ticks_usec() - t0) / frames, Performance.get_monitor(Performance.OBJECT_COUNT), Performance.get_monitor(Performance.OBJECT_NODE_COUNT), Performance.get_monitor(Performance.OBJECT_ORPHAN_NODE_COUNT), Performance.get_monitor(Performance.MEMORY_STATIC) / 1048576.0])
+	for r in rows.slice(0, 40):
+		print("PROF %7.0f us/fr  %-32s calls=%d max=%d us n>8ms=%d" % [r[0], r[1], r[2], r[3], r[4]])
+	quit()
+func _walk() -> void:
+	if main.joy != null:
+		var a := Time.get_ticks_msec() * 0.0002
+		main.joy.value = Vector2(cos(a), sin(a)) * 0.8

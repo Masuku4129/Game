@@ -50,7 +50,7 @@ func passable(x: float, z: float) -> bool:
 func _build_chunk(ck: Vector2i) -> PackedByteArray:
 	var arr := PackedByteArray()
 	arr.resize(CH * CH)
-	var half: float = main.SIZE * 0.5 - 6.0
+	var half: float = main.world_half() - 6.0
 	for iz in CH:
 		for ix in CH:
 			var cx := ck.x * CH + ix

@@ -4,8 +4,12 @@ config_version=5
 
 run/max_fps=60
 config/name="Taiga"
-run/main_scene="res://scenes/main.tscn"
+run/main_scene="res://scenes/boot.tscn"
 config/features=PackedStringArray("4.3", "Mobile")
+
+[audio]
+
+driver/output_latency=30
 
 [display]
 window/size/viewport_width=1920
@@ -32,3 +36,22 @@ scaling_3d/mode=0
 scaling_3d/scale=0.75
 anti_aliasing/quality/msaa_3d=0
 
+
+[shader_globals]
+
+wind_phase={
+"type": "float",
+"value": 0.0
+}
+sky_light={
+"type": "float",
+"value": 1.0
+}
+dew_k={
+"type": "float",
+"value": 0.0
+}
+frost_k={
+"type": "float",
+"value": 0.0
+}

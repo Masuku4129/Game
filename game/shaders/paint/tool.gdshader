@@ -10,6 +10,8 @@ void vertex() {
 	wn = normalize((MODEL_MATRIX * vec4(NORMAL, 0.0)).xyz);
 }
 
+// боковая подсветка шкуры — отражённый свет неба: ночью и в серую погоду её нет (sky_light из main.gd), герой не светится сам
+global uniform float sky_light;
 void fragment() {
 	float stone = 1.0 - COLOR.a;
 	float grain = vnoise(vec2(UV.x * 7.0, UV.y * 1.3)) * 0.55 + vnoise(vec2(UV.x * 19.0, UV.y * 3.5)) * 0.45;
@@ -20,5 +22,5 @@ void fragment() {
 	ROUGHNESS = mix(0.92, 0.5, stone);
 	SPECULAR = mix(0.12, 0.35, stone);
 	float rim = pow(1.0 - clamp(dot(NORMAL, VIEW), 0.0, 1.0), 3.0);
-	EMISSION = c * rim * 0.12;
+	EMISSION = c * rim * 0.12 * sky_light;
 }

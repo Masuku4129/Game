@@ -9,6 +9,8 @@ var touches := {}
 var last_pinch := 0.0
 var last_angle := 0.0
 var cam := Camera3D.new()
+var _lead := Vector3.ZERO
+var locked := false   # true — жесты камеры отключены (расстановка мебели)
 
 func _ready() -> void:
 	cam.fov = 45.0
@@ -21,16 +23,24 @@ func _process(delta: float) -> void:
 	if target != null:
 		# по горизонтали — плотно за героем, по высоте — мягко, чтобы не дёргало на кочках и прыжках
 		var tp: Vector3 = target.position
-		position.x = lerpf(position.x, tp.x, 1.0 - exp(-9.0 * delta))
-		position.z = lerpf(position.z, tp.z, 1.0 - exp(-9.0 * delta))
+		# камера чуть «ведёт» героя вперёд по ходу движения и мягко догоняет, а не прибита к спине
+		var hv: Variant = target.get("vel")
+		var v3 := hv as Vector3 if hv is Vector3 else Vector3.ZERO
+		_lead = _lead.lerp(Vector3(v3.x, 0.0, v3.z) * 0.32, 1.0 - exp(-2.2 * delta))
+		position.x = lerpf(position.x, tp.x + _lead.x, 1.0 - exp(-6.5 * delta))
+		position.z = lerpf(position.z, tp.z + _lead.z, 1.0 - exp(-6.5 * delta))
 		position.y = lerpf(position.y, tp.y, 1.0 - exp(-3.0 * delta))
 	_update()
 
+## Камера всегда на заданной дистанции (приближается только пальцами/колёсиком): автоприближения нет.
 func _update() -> void:
-	cam.position = Vector3(0, sin(deg_to_rad(pitch)) * distance, cos(deg_to_rad(pitch)) * distance)
+	var d := distance
+	cam.position = Vector3(0, sin(deg_to_rad(pitch)) * d, cos(deg_to_rad(pitch)) * d)
 	cam.look_at(global_position + Vector3(0, 1.0, 0), Vector3.UP)
 
 func _unhandled_input(e: InputEvent) -> void:
+	if locked:
+		return
 	if e is InputEventScreenTouch:
 		if e.pressed:
 			touches[e.index] = e.position

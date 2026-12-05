@@ -123,7 +123,7 @@ func step(delta: float, anchor: Vector3) -> void:
 func _gy(p: Vector3) -> float:
 	if main == null:
 		return 0.0
-	return float(main.ground_at(p.x, p.z))
+	return float(main.stand_y(p.x, p.z))
 
 func _place() -> void:
 	front.y = _gy(front) + LIFT + _hz

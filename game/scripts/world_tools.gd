@@ -9,6 +9,8 @@ extends Node3D
 
 const IT = preload("res://scripts/items.gd")
 const TM = preload("res://scripts/tool_models.gd")
+var pending_fells: Dictionary = {}   # id дерева -> запись валки, ждущая загрузки чанка
+var pending_gen: Array = []   # отложенные сгенерированные брёвна/пни до готовности чанка
 const SEG := 1.25            # длина бревна, м
 const TRUNK_R0 := {"birch": 0.17, "aspen": 0.17, "rowan": 0.17, "larch": 0.17, "spruce": 0.24, "fir": 0.24, "pine": 0.28, "cedar": 0.28}
 const TRUNK_R1 := {"birch": 0.05, "aspen": 0.05, "rowan": 0.05, "larch": 0.05, "spruce": 0.05, "fir": 0.05, "pine": 0.08, "cedar": 0.08}
@@ -17,9 +19,17 @@ const CLEAN := {"birch": 0.42, "aspen": 0.42, "rowan": 0.4, "larch": 0.42, "spru
 const BARK := {"birch": Color(0.86, 0.84, 0.78), "aspen": Color(0.6, 0.62, 0.55), "rowan": Color(0.42, 0.37, 0.32), "larch": Color(0.47, 0.33, 0.22),
 	"spruce": Color(0.36, 0.27, 0.2), "fir": Color(0.36, 0.27, 0.2), "pine": Color(0.52, 0.36, 0.24), "cedar": Color(0.36, 0.27, 0.2)}
 const WOOD := Color(0.9, 0.76, 0.52)
+# через сколько секунд после падения исчезает крона (листва; у ели и пихты — с лапником)
+const CROWN_LIFE := 40.0
+const CROWN_LIFE_LIMBS := 150.0
 # что даёт куст ножом и руками
-const FIBRE_KINDS := ["willow", "alder", "bush", "rose", "ernik", "cherry", "fireweed"]
+const FIBRE_KINDS := ["willow", "alder", "reeds", "sedge", "cotton", "juniper", "stlanik", "rowan", "bush", "rose", "ernik", "cherry", "fireweed"]
+## Волокнистые растения: лыко дают руками и ножом (ива, ольха — ещё и жерди); осока, тростник, пушица — волокно листьев без прутьев.
+const FIBRE_HANDS := ["willow", "alder", "reeds", "sedge", "cotton"]
+const FIBRE_LEAF := ["reeds", "sedge", "cotton"]
 const BERRY_KINDS := ["raspberry", "currant", "bilberry", "lingon", "cranberry", "cloudberry"]
+const HERB_KINDS := ["daisy", "bells", "angelica", "horsetail"]   # тысячелистник и лекарственные травы
+const RESIN_KINDS := ["spruce", "fir", "pine", "cedar", "larch"]   # хвойные: живица
 
 var main: Node3D
 var items: Array = []        # {"id", "node", "pos"} — копья, лопаты, брёвна на земле
@@ -74,12 +84,9 @@ func _snd(n: String, p: Vector3, db: float, pitch: float = 1.0) -> void:
 func _give(id: String, n: int) -> int:
 	var got := 0
 	for i in n:
-		if main.inventory != null and not main.inventory.can_add(id):
+		# Счётчик добычи растёт только после подтверждённой выдачи предмета.
+		if not main._record_resource(id, 1):
 			break
-		if main.inventory != null:
-			main.inventory.add_item(id, 1)
-		else:
-			main.inv[id] = int(main.inv.get(id, 0)) + 1
 		got += 1
 	if got > 0:
 		main._say("+%d %s" % [got, IT.name_of(id).to_lower()])
@@ -120,11 +127,34 @@ func is_young(rec: Array) -> bool:
 func tree_pos(rec: Array) -> Vector3:
 	return (rec[2] as Transform3D).origin
 
-func _hide_tree(rec: Array) -> void:
+func _hide_tree(rec: Array, refresh: bool = true) -> void:
 	var o: Vector3 = (rec[2] as Transform3D).origin
+	# Запоминаем срубленное дерево по мировым координатам: MultiMesh ID меняется
+	# при потоковой выгрузке, координатный ID остаётся неизменным.
+	if main.chunk_stream != null:
+		var state: Dictionary = main.chunk_stream.read_state(o, "tree_state")
+		var tree_key := "%d:%d" % [roundi(o.x * 10.0), roundi(o.z * 10.0)]
+		state[tree_key] = {"hidden": true}
+		main.chunk_stream.write_state(o, "tree_state", state)
+	# Убираем коллизию стоящего ствола; упавший ствол получает собственную
+	# протяжённую коллизию в FellTree и не оставляет невидимый цилиндр на пне.
+	var tree_kind := kind_of(rec)
+	var tree_scale: float = (rec[2] as Transform3D).basis.x.length()
+	var blocker_radius: float = float(main.BLOCK_R.get(tree_kind, 0.0)) * tree_scale
+	if blocker_radius > 0.0:
+		var grid_key := Vector2i(floori(o.x / 8.0), floori(o.z / 8.0))
+		if main.blockers.has(grid_key):
+			var obstacles: Array = main.blockers[grid_key]
+			var expected := Vector3(o.x, o.z, blocker_radius)
+			for i in range(obstacles.size() - 1, -1, -1):
+				if obstacles[i].distance_to(expected) < 0.03:
+					obstacles.remove_at(i)
+			if obstacles.is_empty():
+				main.blockers.erase(grid_key)
 	rec[2] = Transform3D(Basis().scaled(Vector3(0.0001, 0.0001, 0.0001)), Vector3(o.x, -500.0, o.z))
 	(rec[0] as MultiMesh).set_instance_transform(rec[1], rec[2])
-	main._update_near(true)
+	if refresh:
+		main._update_near(true)
 
 ## Удар топором по стоящему дереву. true — дерево пошло падать (рубить больше нечего).
 func chop_tree(rec: Array, hero_p: Vector3, hits: int) -> bool:
@@ -136,7 +166,18 @@ func chop_tree(rec: Array, hero_p: Vector3, hits: int) -> bool:
 		var kind := kind_of(rec)
 		f = FellTree.new()
 		add_child(f)
-		f.setup(main.near_mesh[rec[3]], rec[2], kind, main, hero_p)
+		# Берём mesh непосредственно из того MultiMeshInstance, где стоит дерево.
+		# Это гарантирует совпадение GLB/LOD/материалов при замене стоящего экземпляра
+		# анимированным поваленным стволом.
+		var source_mm: MultiMesh = rec[0]
+		# Дальняя MultiMesh может содержать упрощённый LOD; при валке всегда
+		# берём исходную полноразмерную GLB-модель из near_mesh.
+		var source_mesh: Mesh = main.near_mesh.get(String(rec[3]), source_mm.mesh)
+		if source_mesh == null:
+			remove_child(f)
+			f.queue_free()
+			return false
+		f.setup(source_mesh, rec[2], kind, main, hero_p)
 		main.pv.fade_list.append(f.bm)
 		fells[id] = f
 	if f.phase != "stand":
@@ -211,6 +252,12 @@ func chop_trunk(tr: Dictionary, hits: int) -> bool:
 		tr["obj"] = g
 	var t: Node3D = tr["obj"]
 	if not t.has_logs():
+		# чистая часть ствола кончилась, а крона ещё на дереве: срубаем её и режем остаток ствола
+		if t is FellTree and not t.crown_gone:
+			t.delimb()
+			main._say("Крона срублена — остаток ствола можно пилить на брёвна")
+			if t.has_logs():
+				return true
 		return true
 	var cp: Vector3 = t.cut_point()
 	_chips(cp + Vector3(0, 0.25, 0), main.hero.position + Vector3(0, 1, 0))
@@ -235,6 +282,11 @@ func chop_trunk(tr: Dictionary, hits: int) -> bool:
 func _unblock_spot(sp: Dictionary) -> void:
 	var mm: MultiMesh = sp["mm"]
 	var xf: Transform3D = sp["xf"]
+	# Убранный из генерации валежник не должен появиться снова после выгрузки чанка.
+	if main.chunk_stream != null:
+		var state: Dictionary = main.chunk_stream.read_state(xf.origin, "fallen_state")
+		state[_key(xf.origin)] = {"done": true}
+		main.chunk_stream.write_state(xf.origin, "fallen_state", state)
 	mm.set_instance_transform(int(sp["i"]), Transform3D(Basis().scaled(Vector3(0.0001, 0.0001, 0.0001)), xf.origin - Vector3(0, 500, 0)))
 	var a: Vector3 = sp["a"]
 	var b: Vector3 = sp["b"]
@@ -280,7 +332,25 @@ func _spawn_log(c: Vector3, axis: Vector3, L: float, r: float, bark: Color) -> v
 	mi.mesh = TM.log_mesh(snappedf(L, 0.05), snappedf(r, 0.01), bark, rng.randi_range(1, 4))
 	add_child(mi)
 	mi.global_transform = xf
-	items.append({"id": "log", "node": mi, "pos": xf.origin, "r": r, "bark": bark})
+	var itm := {"id": "log", "node": mi, "pos": xf.origin, "r": r, "bark": bark}
+	_log_solid(itm, xf, L)
+	items.append(itm)
+
+## Бревно на земле — твёрдое тело (капсула вдоль оси): низкое (<0,38 м) переступают, выше — перелезают.
+func _log_solid(it: Dictionary, xf: Transform3D, L: float) -> void:
+	var ax := xf.basis.y.normalized()
+	var r: float = float(it["r"])
+	var sd := [1, xf.origin - ax * (L * 0.5 - r * 0.3), xf.origin + ax * (L * 0.5 - r * 0.3), r * 0.95, 0.0]
+	it["solid"] = sd
+	main._add_solid(sd)
+
+func _log_unsolid(it: Dictionary) -> void:
+	var sd: Variant = it.get("solid", null)
+	if sd == null:
+		return
+	for arr: Array in main.solids.values():
+		arr.erase(sd)
+	it.erase("solid")
 
 ## Положить бревно с плеча на землю.
 func drop_log(p: Vector3, yaw: float) -> void:
@@ -315,6 +385,7 @@ func split_log(node: Node3D, hits: int) -> bool:
 	_chips(node.global_position + Vector3(0, 0.15, 0), main.hero.position + Vector3(0, 1, 0))
 	_snd("chop", node.global_position, 0.0, 1.12)
 	if hits >= 3:
+		_log_unsolid(it)
 		items.erase(it)
 		node.queue_free()
 		_give("firewood", 4)
@@ -343,6 +414,7 @@ func nearest_item(p: Vector3, r: float) -> Dictionary:
 func take_item(it: Dictionary) -> bool:
 	if not items.has(it):
 		return false
+	_log_unsolid(it)
 	items.erase(it)
 	(it["node"] as Node3D).queue_free()
 	return true
@@ -423,10 +495,13 @@ func _hit_zone(a: Node3D, p0: Vector3, p1: Vector3, extra: float) -> Array:
 	var hd: float = a.heading
 	var fwd := Vector3(sin(hd), 0, cos(hd))
 	var base: Vector3 = a.position
-	var c := base + Vector3(0, H * 0.66, 0)
+	# лежащий зверь (отдых/сон/засада): корпус ниже, но капсула остаётся высокой и толстой —
+	# иначе выстрел «в центр» стоящего силуэта проходил выше лёжки (баг COMBAT_TEST: «мимо на 24 м»)
+	var lie: float = clampf(float(a.get("_lie_k")) if a.get("_lie_k") != null else 0.0, 0.0, 1.0)
+	var c := base + Vector3(0, H * lerpf(0.66, 0.56, lie), 0)
 	var ba := c - fwd * L * 0.42
 	var bb := c + fwd * L * 0.42
-	var rad := maxf(H * 0.27, 0.09) + extra
+	var rad := maxf(H * lerpf(0.3, 0.38, lie), 0.1) + extra
 	var cp := _closest_seg_seg(p0, p1, ba, bb)
 	var hp: Vector3 = cp[0]
 	var on_body := (cp[0] as Vector3).distance_to(cp[1]) < rad
@@ -518,8 +593,8 @@ func stab(p: Vector3, tip: Vector3, yaw: float) -> void:
 		return
 	var fwd := Vector3(sin(yaw), 0, cos(yaw))
 	var from := tip - fwd * 0.9
-	for a: Node3D in main.animals.near(p, 4.0):
-		if a.dead:
+	for a: Node3D in main.animals.near(p, 4.0, 10.0):
+		if a.dead or not a.visible:
 			continue
 		var z: Array = _hit_zone(a, from, tip + fwd * 0.15, 0.08)
 		if not z.is_empty():
@@ -527,6 +602,43 @@ func stab(p: Vector3, tip: Vector3, yaw: float) -> void:
 			_damage(a, z[0], 11.0)
 			return
 	_snd("whoosh", tip, -8.0, 1.3)
+
+func _restore_pending_gen() -> void:
+	if pending_gen.is_empty() or main == null or main.fallen_spots.is_empty():
+		return
+	var restored := 0
+	for index in range(pending_gen.size() - 1, -1, -1):
+		if restored >= 3:
+			break
+		var saved: Dictionary = pending_gen[index]
+		var p: Vector3 = saved["pos"]
+		var kind := String(saved.get("kind", "fallen0"))
+		var center := Vector2i(floori(p.x / 16.0), floori(p.z / 16.0))
+		var found: Dictionary = {}
+		for dz in range(-1, 2):
+			for dx in range(-1, 2):
+				var cell := Vector2i(center.x + dx, center.y + dz)
+				if not main.fallen_spots.has(cell):
+					continue
+				for spot: Dictionary in main.fallen_spots[cell]:
+					if String(spot.get("kind", "")) == kind and (spot["xf"] as Transform3D).origin.distance_to(p) < 0.35:
+						found = spot
+						break
+				if not found.is_empty():
+					break
+		if found.is_empty() or bool(found.get("done", false)):
+			continue
+		found["done"] = true
+		var trunk := GenTrunk.new()
+		add_child(trunk)
+		trunk.setup(found, main)
+		trunk.set_meta("spot", found)
+		trunk.cur = float(saved.get("cur", 0.0))
+		trunk._rebuild()
+		_unblock_spot(found)
+		trunks.append(trunk)
+		pending_gen.remove_at(index)
+		restored += 1
 
 func _process(delta: float) -> void:
 	if main == null:
@@ -540,7 +652,10 @@ func _process(delta: float) -> void:
 			if f.phase == "down":
 				_snd("thud", f.landing_point(), 10.0)
 				trunks.append(f)
+		elif f.phase == "down":
+			f.age_foliage(delta)
 	_fly(delta)
+	_restore_pending_gen()
 	for i in range(wounds.size() - 1, -1, -1):
 		var w: Array = wounds[i]
 		var a: Node3D = w[0]
@@ -549,7 +664,14 @@ func _process(delta: float) -> void:
 		else:
 			a.tire = maxf(a.tire, float(w[1]))
 
+## Полёт шагами не длиннее ~1/90 с: траектория не зависит от частоты кадров и совпадает
+## с предсказанием дуги прицела (combat._simulate), а быстрая стрела не «перешагивает» зверя.
 func _fly(delta: float) -> void:
+	var n := clampi(ceili(delta / 0.0112), 1, 12)
+	for _s in n:
+		_fly_step(delta / n)
+
+func _fly_step(delta: float) -> void:
 	for i in range(flying.size() - 1, -1, -1):
 		var fl: Dictionary = flying[i]
 		var p0: Vector3 = fl["pos"]
@@ -566,8 +688,8 @@ func _fly(delta: float) -> void:
 		var stop := false
 		# звери
 		if main.animals != null:
-			for a: Node3D in main.animals.near(t1, 5.0):
-				if a.dead:
+			for a: Node3D in main.animals.near(t1, 5.0, 10.0):
+				if a.dead or not a.visible:   # спящий в берлоге медведь невидим — и неуязвим для стрел
 					continue
 				var z: Array = _hit_zone(a, t0, t1, 0.0)
 				if not z.is_empty():
@@ -654,6 +776,9 @@ func _res_near(p: Vector3, r: float, kinds: Array) -> Array:
 			for s: Array in main.res_spots[k]:
 				if not kinds.has(s[1]):
 					continue
+				# ягоды и грибы собираются только в своё время года (экология леса, gen_ver 3)
+				if main.has_method("veg_in_season") and main.gen_ver >= 3 and not main.veg_in_season(String(s[1])):
+					continue
 				var d := _dist2(p, s[0])
 				if d < bd:
 					bd = d
@@ -674,14 +799,22 @@ func knife_target(p: Vector3) -> Dictionary:
 			return {"label": "Срезать жердь", "pos": tree_pos(t), "type": "young", "rec": t}
 		if kind_of(t) == "birch" and _spot_left("t%d" % int(t[4]), 2) > 0:
 			return {"label": "Снять бересту", "pos": tree_pos(t), "type": "bark", "key": "t%d" % int(t[4])}
+		if kind_of(t) in RESIN_KINDS and _spot_left("r%d" % int(t[4]), 2) > 0:
+			return {"label": "Собрать смолу", "pos": tree_pos(t), "type": "resin", "key": "r%d" % int(t[4])}
 	# --- core: мох ножом с замшелых камней, пней и валежин ---
 	var ms := _res_near(p, 1.8, MOSS_KINDS)
 	if not ms.is_empty() and _spot_left(_key(ms[0]), 3) > 0:
 		return {"label": "Срезать мох", "pos": ms[0], "type": "moss", "key": _key(ms[0])}
 	# --- /core ---
+	var hs := _res_near(p, 1.5, HERB_KINDS)
+	if not hs.is_empty() and _spot_left(_key(hs[0]), 3) > 0:
+		return {"label": "Собрать травы", "pos": hs[0], "type": "herb", "key": _key(hs[0])}
+	var cs := _res_near(p, 1.6, ["cones"])
+	if not cs.is_empty() and _spot_left(_key(cs[0]), 3) > 0:
+		return {"label": "Собрать шишки", "pos": cs[0], "type": "cones", "key": _key(cs[0])}
 	var fs := _res_near(p, 1.5, FIBRE_KINDS)
 	if not fs.is_empty() and _spot_left(_key(fs[0]), 3) > 0:
-		var lbl := "Нарезать лыко" if fs[1] in ["willow", "alder", "fireweed"] else "Нарезать прутья"
+		var lbl := "Нарезать лыко" if fs[1] in ["willow", "alder", "fireweed", "reeds", "sedge", "cotton", "juniper", "stlanik", "rowan"] else "Нарезать прутья"
 		return {"label": lbl, "pos": fs[0], "type": "fibre", "kind": fs[1], "key": _key(fs[0])}
 	return {}
 
@@ -693,7 +826,13 @@ func hand_target(p: Vector3) -> Dictionary:
 	var bs := _res_near(p, 1.4, BERRY_KINDS)
 	if not bs.is_empty() and _spot_left(_key(bs[0]), 3) > 0:
 		return {"label": "Собрать ягоды", "pos": bs[0], "type": "berry", "key": _key(bs[0])}
-	var fs := _res_near(p, 1.4, ["willow", "alder"])
+	var hs := _res_near(p, 1.4, HERB_KINDS)
+	if not hs.is_empty() and _spot_left(_key(hs[0]), 3) > 0:
+		return {"label": "Собрать травы", "pos": hs[0], "type": "herb", "key": _key(hs[0])}
+	var cs := _res_near(p, 1.5, ["cones"])
+	if not cs.is_empty() and _spot_left(_key(cs[0]), 3) > 0:
+		return {"label": "Собрать шишки", "pos": cs[0], "type": "cones", "key": _key(cs[0])}
+	var fs := _res_near(p, 1.4, FIBRE_HANDS)
 	if not fs.is_empty() and _spot_left(_key(fs[0]), 3) > 0:
 		return {"label": "Надрать лыка", "pos": fs[0], "type": "fibre", "kind": fs[1], "key": _key(fs[0])}
 	# --- core: мох руками, рыба руками на мелководье, глина на речном берегу ---
@@ -711,6 +850,10 @@ func water_target(p: Vector3) -> Dictionary:
 	if float(main.weather.ice) > 0.5:
 		return {}
 	var depth := wl - gy
+	var inv: Dictionary = main.inv
+	if (int(inv.get("fish_net", 0)) > 0 or (int(inv.get("fishing_rod", 0)) > 0 and main.get("fishing") == null)) and main.near_water(p) and main.river_dist(p.x, p.z) < 26.0 and depth < 0.7:
+		var net: bool = int(inv.get("fish_net", 0)) > 0
+		return {"label": "Закинуть сеть" if net else "Удить рыбу", "pos": p, "type": "fish", "gear": "net" if net else "rod"}
 	if depth > 0.08 and depth < 0.7 and main.river_dist(p.x, p.z) < 26.0:
 		return {"label": "Ловить рыбу руками", "pos": p, "type": "fish"}
 	if depth <= 0.08 and depth > -0.9 and main.near_water(p) and main.river_dist(p.x, p.z) < 24.0:
@@ -731,8 +874,8 @@ func harvest(r: Dictionary, knife: bool) -> void:
 			var q: Vector3 = it[0]
 			var k := Vector2i(floori(q.x / 8.0), floori(q.z / 8.0))
 			if main.pickables.has(k) and (main.pickables[k] as Array).has(it):
-				main.take_pick(it)
-				if knife:
+				var taken: bool = main.take_pick(it)
+				if taken and knife:
 					_give("berry", 1)
 		"berry":
 			_spend(r["key"], 3)
@@ -742,6 +885,25 @@ func harvest(r: Dictionary, knife: bool) -> void:
 			_spend(r["key"], 2)
 			_give("bark", 1)
 			_snd("cut", r["pos"], -4.0, 0.8)
+		"resin":
+			_spend(r["key"], 2)
+			_give("resin", 1)
+			_snd("cut", r["pos"], -6.0, 0.6)
+		"herb":
+			_spend(r["key"], 3)
+			_give("yarrow", 2 if knife else 1)
+			var herb: String = main.ail.gather_bonus(rng) if main.get("ail") != null else ""
+			if herb != "":
+				_give(herb, 1)
+				main._say("Среди трав: " + String(preload("res://scripts/items.gd").DEF[herb]["name"]).to_lower())
+			var wild_seed: String = main.garden.roll_wild_seed(rng) if main.get("garden") != null else ""   # огород: семена в траве
+			if wild_seed != "":
+				_give(wild_seed, 1)
+			_snd("cut", r["pos"], -10.0, 1.6)
+		"cones":
+			_spend(r["key"], 3)
+			_give("cedar_nut", 2)
+			_snd("thud", r["pos"], -12.0, 1.8)
 		"young":
 			var rec: Array = r["rec"]
 			if (rec[2] as Transform3D).origin.y > -100.0:
@@ -755,11 +917,16 @@ func harvest(r: Dictionary, knife: bool) -> void:
 				_give("fiber", 2 if knife else 1)
 				if knife and rng.randf() < 0.5:
 					_give("branch", 1)
+			elif kind in FIBRE_LEAF:
+				_give("fiber", 2 if knife else 1)
 			elif kind == "fireweed":
 				_give("fiber", 1)
+				_give("ivan", 1)
 			else:
 				_give("fiber", 1)
 				_give("twig", 1)
+				if kind == "rose" and rng.randf() < 0.75:
+					_give("rosehip", 1)
 			_snd("cut", r["pos"], -4.0)
 		# --- core: мох, глина, рыба ---
 		"moss":
@@ -772,9 +939,15 @@ func harvest(r: Dictionary, knife: bool) -> void:
 			_snd("thud", r["pos"], -12.0, 1.4)
 		"fish":
 			var fs: Variant = main.animals.get("fish") if main.animals != null else null
-			var ok: bool = fs != null and bool(fs.catch_at(r["pos"], 0.12))
-			if ok:
-				_give("fish_raw", 1)
+			var gear := String(r.get("gear", ""))
+			var base := 0.12 if gear == "" else (0.3 if gear == "rod" else 0.22)
+			var tries := 1 if gear != "net" else 3
+			var got := 0
+			for i in tries:
+				if fs != null and bool(fs.catch_at(r["pos"], base)):
+					got += 1
+			if got > 0:
+				_give("fish_raw", got)
 			else:
 				main._say("Рыба ушла")
 		# --- /core ---
@@ -812,6 +985,8 @@ class FellTree extends Node3D:
 	var limbs := false
 	var bark := Color(0.4, 0.3, 0.2)
 	var logs_cut := 0
+	var down_t := 0.0
+	var crown_gone := false
 
 	func setup(mesh: Mesh, t: Transform3D, kd: String, m: Node3D, hero_p: Vector3) -> void:
 		main = m
@@ -927,15 +1102,47 @@ class FellTree extends Node3D:
 			_start_fall()
 
 	func _start_fall() -> void:
+		# Пень физически и визуально отсутствует до полного завершения падения.
+		stump.visible = false
 		phase = "fall"
 		th = 0.025
 		w = 0.03
-		var L := H * s
-		var d := L * 0.55
-		var q := pivot.position + dir * d
-		var gy: float = main.ground_at(q.x, q.z) if main != null else 0.0
-		var drop := pivot.position.y - gy - r0 * s * 0.5
-		th_g = clampf(PI * 0.5 + atan2(drop, d), 1.2, 1.9)
+		th_g = _find_ground_contact_angle()
+
+	## Ищем первый угол реального контакта ствола с рельефом.
+	## Проверяем не условную точку на расстоянии 55% длины, а несколько
+	## точек вдоль всей исходной модели: на склоне ствол не должен уйти
+	## под землю серединой или зависнуть над ней одним концом.
+	func _find_ground_contact_angle() -> float:
+		if main == null:
+			return 1.5
+		var previous := 0.05
+		var chosen := 1.5
+		for sample_angle in range(4, 101):
+			var angle := float(sample_angle) * 0.025
+			pivot.basis = Basis(axis, angle)
+			var tip_clear := INF   # зазор у вершины (внешняя половина ствола)
+			var all_clear := INF   # наименьший зазор по всей длине
+			for i in range(1, 17):
+				var y := lerpf(notch + 0.15 / s, H, float(i) / 16.0)
+				var p: Vector3 = top.global_transform * Vector3(0, y, 0)
+				var radius := _r_at(y) * s * 0.88
+				var c: float = p.y - radius - main.stand_y(p.x, p.z)
+				all_clear = minf(all_clear, c)
+				if i >= 9:
+					tip_clear = minf(tip_clear, c)
+			# вершина легла на землю — готово; если середина уже глубоко вдавилась в бугор
+			# (глубже 0,55 м), останавливаемся раньше: ствол не уходит под землю
+			if tip_clear <= 0.025:
+				chosen = angle
+				break
+			if all_clear <= -0.55:
+				chosen = previous
+				break
+			previous = angle
+			chosen = angle
+		pivot.basis = Basis.IDENTITY
+		return clampf(chosen, 0.15, 2.5)
 
 	## Падение: стержень на шарнире (ускорение растёт с наклоном), удар и затухающие отскоки.
 	func step(delta: float) -> void:
@@ -960,31 +1167,73 @@ class FellTree extends Node3D:
 
 	## Лёг: ствол становится твёрдым (по нему можно пройти).
 	var _solid: Array = []
+	var _stump_solid: Array = []
 	func _lay() -> void:
-		stump.visible = true
+		# Вызывается только после затухания отскоков в step(); до этого момента
+		# виден один и тот же поворачивающийся исходный ствол.
+		phase = "down"
 		upper.visible = false
+		stump.visible = true
 		_update_solid()
 
 	func _update_solid() -> void:
 		if main == null:
 			return
 		_remove_solid()
-		var a := _world_y(clip + 0.3 / s)
-		var b := _world_y(H * float(CLEAN.get(kind, 0.4)))
-		if a.distance_to(b) < 0.5:
-			return
-		_solid = [1, a, b, _r_at(clip) * s * 0.9, 0.0]
-		main._add_solid(_solid)
+		var a := _world_c(clip + 0.3 / s)
+		var b := _world_c(H * float(CLEAN.get(kind, 0.4)))
+		if a.distance_to(b) >= 0.5:
+			_solid = [1, a, b, _r_at(clip) * s * 0.9, 0.0]
+			main._add_solid(_solid)
+		# Пень остаётся отдельной опорой после падения ствола.
+		if stump.visible:
+			_stump_solid = [2, xf.origin, Vector3.ZERO, r0 * s * 0.92, notch * s]
+			main._add_solid(_stump_solid)
 
 	func _remove_solid() -> void:
-		if _solid.is_empty():
+		if main == null:
 			return
 		for arr: Array in main.solids.values():
-			arr.erase(_solid)
+			if not _solid.is_empty():
+				arr.erase(_solid)
+			if not _stump_solid.is_empty():
+				arr.erase(_stump_solid)
 		_solid = []
+		_stump_solid = []
 
 	func _world_y(y: float) -> Vector3:
 		return top.global_transform * Vector3(0, y, 0)
+
+	## Настоящий центр ствола на высоте y в координатах модели: у кривого ствола он смещён от оси Y,
+	## поэтому диск среза и бревна ставим по центру сечения, а не по прямой оси.
+	var _verts := PackedVector3Array()
+	func _center_local(y: float) -> Vector3:
+		if _verts.is_empty() and top.mesh != null and top.mesh.get_surface_count() > 0:
+			_verts = top.mesh.surface_get_arrays(0)[Mesh.ARRAY_VERTEX]
+		var band := 0.1 / s
+		var sum := Vector2.ZERO
+		var n := 0
+		for v: Vector3 in _verts:
+			if absf(v.y - y) <= band:
+				sum += Vector2(v.x, v.z)
+				n += 1
+		if n < 6:
+			return Vector3(0, y, 0)
+		var c := sum / float(n)
+		# отсекаем сучья: оставляем точки не дальше 1,6 радиуса от первого приближения
+		var lim := _r_at(y) * 1.6
+		sum = Vector2.ZERO
+		var m := 0
+		for v: Vector3 in _verts:
+			if absf(v.y - y) <= band and Vector2(v.x, v.z).distance_to(c) <= lim:
+				sum += Vector2(v.x, v.z)
+				m += 1
+		if m >= 6:
+			c = sum / float(m)
+		return Vector3(c.x, y, c.y)
+
+	func _world_c(y: float) -> Vector3:
+		return top.global_transform * _center_local(y)
 
 	func limbs_left() -> bool:
 		return limbs
@@ -992,6 +1241,21 @@ class FellTree extends Node3D:
 	## Обрубить лапник: крона (хвоя) убирается, остаётся голый ствол.
 	func delimb() -> void:
 		limbs = false
+		_strip_crown()
+
+	## Листва и хвоя долго не лежат: через время после падения крона исчезает сама
+	## (у ели и пихты позже — пока можно успеть обрубить лапник).
+	func age_foliage(delta: float) -> void:
+		if crown_gone:
+			return
+		down_t += delta
+		if down_t >= (CROWN_LIFE_LIMBS if limbs else CROWN_LIFE):
+			limbs = false
+			_strip_crown()
+
+	## Оставить у ствола только кору (поверхность 0), крону убрать.
+	func _strip_crown() -> void:
+		crown_gone = true
 		var src: Mesh = top.mesh
 		var m := ArrayMesh.new()
 		m.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, src.surface_get_arrays(0))
@@ -1001,8 +1265,16 @@ class FellTree extends Node3D:
 	func hits_per_log() -> int:
 		return 2 + int(_r_at(clip) * s * 12.0)
 
+	## Пока крона на стволе, рубится только чистая часть ствола; без кроны (обрублена или опала) — весь
+	## ствол до тонкой вершины, чтобы упавшее дерево можно было целиком разделать на брёвна.
 	func has_logs() -> bool:
-		return phase == "down" and (limbs or clip + SEG / s < H * float(CLEAN.get(kind, 0.4)))
+		if phase != "down":
+			return false
+		if limbs:
+			return true
+		if not crown_gone:
+			return clip + SEG / s < H * float(CLEAN.get(kind, 0.4))
+		return clip + SEG / s < H * 0.985 and _r_at(clip + SEG / s) * s > 0.06
 
 	func cut_point() -> Vector3:
 		var y := clip + SEG / s * (0.5 if limbs else 1.0)
@@ -1015,14 +1287,15 @@ class FellTree extends Node3D:
 			return []
 		var y0 := clip
 		var y1 := clip + SEG / s
-		var c := _world_y((y0 + y1) * 0.5)
-		var ax := _world_y(y1) - _world_y(y0)
+		var c := _world_c((y0 + y1) * 0.5)
+		var ax := _world_c(y1) - _world_c(y0)
 		clip = y1
 		bm.set_shader_parameter("clip_y", clip)
 		upper.visible = false
 		cap.visible = true
 		var rr := _r_at(clip)
-		cap.transform = Transform3D(Basis().scaled(Vector3(rr, 1, rr)), Vector3(0, clip + 0.002, 0))
+		var cc := _center_local(clip)
+		cap.transform = Transform3D(Basis().scaled(Vector3(rr, 1, rr)), Vector3(cc.x, clip + 0.002, cc.z))
 		logs_cut += 1
 		_update_solid()
 		return [c, ax.normalized(), SEG, _r_at((y0 + y1) * 0.5) * s, bark]
@@ -1264,11 +1537,16 @@ func to_save() -> Dictionary:
 	for t: Node3D in trunks:
 		if t is GenTrunk:
 			var g: GenTrunk = t
-			for k in main.fallen_spots:
-				var i: int = (main.fallen_spots[k] as Array).find(_spot_of(g))
-				if i >= 0:
-					gen.append({"k": SV.enc(k), "i": i, "cur": g.cur})
-					break
+			var spot := _spot_of(g)
+			if not spot.is_empty():
+				var origin: Vector3 = (spot["xf"] as Transform3D).origin
+				gen.append({"pos": SV.enc(origin), "kind": String(spot.get("kind", "fallen0")), "cur": g.cur})
+			else:
+				for k in main.fallen_spots:
+					var i: int = (main.fallen_spots[k] as Array).find(_spot_of(g))
+					if i >= 0:
+						gen.append({"k": SV.enc(k), "i": i, "cur": g.cur})
+						break
 	var logs: Array = []
 	var others: Array = []
 	for it: Dictionary in items:
@@ -1279,23 +1557,107 @@ func to_save() -> Dictionary:
 			logs.append({"xf": SV.enc(n.global_transform), "r": float(it.get("r", 0.13)), "bark": SV.enc(it.get("bark", Color(0.42, 0.33, 0.24)))})
 		else:
 			others.append({"id": it["id"], "xf": SV.enc(n.global_transform)})
-	# поваленные деревья: что осталось в стволе — брёвнами рядом
+	# Сохраняем сам объект валки, а не только скрытый экземпляр дерева.
+	# Это сохраняет прогресс подруба, а также фазу падения и состояние пня.
+	var fell: Array = []
 	for id: int in fells:
 		var f2: FellTree = fells[id]
-		if f2.phase == "stand":
-			continue
-		var y := f2.clip
-		var lim: float = f2.H * float(CLEAN.get(f2.kind, 0.4))
-		while y + SEG / f2.s < lim and f2.phase == "down":
-			var y1 := y + SEG / f2.s
-			var c := f2._world_y((y + y1) * 0.5)
-			var ax := (f2._world_y(y1) - f2._world_y(y)).normalized()
-			logs.append({"c": SV.enc(c), "ax": SV.enc(ax), "r": f2._r_at((y + y1) * 0.5) * f2.s, "bark": SV.enc(f2.bark)})
-			y = y1
-	return {"hidden": hidden, "gen": gen, "logs": logs, "items": others, "uses": SV.enc(uses)}
+		fell.append({
+			"id": id, "kind": f2.kind, "xf": SV.enc(f2.xf), "hits": f2.hits,
+			"phase": f2.phase, "k": f2.k, "face_a": f2.face_a,
+			"dir": SV.enc(f2.dir), "axis": SV.enc(f2.axis),
+			"th": f2.th, "w": f2.w, "th_g": f2.th_g, "bounce": f2.bounce,
+			"clip": f2.clip, "logs_cut": f2.logs_cut
+		})
+	return {"hidden": hidden, "gen": gen, "logs": logs, "fell": fell, "items": others, "uses": SV.enc(uses)}
 
 func _spot_of(g: GenTrunk) -> Dictionary:
 	return g.get_meta("spot", {})
+
+func _find_tree_record(tree_id: int) -> Array:
+	for cell in main.tree_grid.values():
+		for candidate: Array in cell:
+			if int(candidate[4]) == tree_id:
+				return candidate
+	return []
+
+func _restore_fell_record(fe: Dictionary, tree_rec: Array) -> void:
+	var tree_id := int(fe.get("id", -1))
+	if fells.has(tree_id):
+		return
+	var SV = preload("res://scripts/save.gd")
+	var source_mesh: Mesh = main.near_mesh.get(String(tree_rec[3]), (tree_rec[0] as MultiMesh).mesh)
+	if source_mesh == null:
+		return
+	var xf: Transform3D = SV.dec(fe["xf"])
+	var f := FellTree.new()
+	add_child(f)
+	f.setup(source_mesh, xf, String(fe.get("kind", kind_of(tree_rec))), main, main.hero.position)
+	f.hits = int(fe.get("hits", 0))
+	f.k = float(fe.get("k", float(f.hits) / float(maxi(f.need, 1))))
+	f.face_a = float(fe.get("face_a", f.face_a))
+	f.dir = SV.dec(fe.get("dir", SV.enc(f.dir)))
+	f.axis = SV.dec(fe.get("axis", SV.enc(f.axis)))
+	f.th = float(fe.get("th", 0.0))
+	f.w = float(fe.get("w", 0.0))
+	f.th_g = float(fe.get("th_g", 1.5))
+	f.bounce = int(fe.get("bounce", 0))
+	f.clip = float(fe.get("clip", f.clip))
+	f.logs_cut = int(fe.get("logs_cut", 0))
+	f.bm.set_shader_parameter("clip_y", f.clip)
+	fells[tree_id] = f
+	match String(fe.get("phase", "stand")):
+		"fall":
+			f.phase = "fall"
+			f.top.visible = true
+			f.upper.visible = true
+			f.stump.visible = false
+			f.pivot.basis = Basis(f.axis, f.th)
+		"down":
+			f.phase = "down"
+			f.top.visible = true
+			f.upper.visible = false
+			f.stump.visible = true
+			f.th = f.th_g
+			f.pivot.basis = Basis(f.axis, f.th)
+			f._lay()
+			f.cap.visible = f.logs_cut > 0
+			if f.cap.visible:
+				var rr := f._r_at(f.clip)
+				f.cap.transform = Transform3D(Basis().scaled(Vector3(rr, 1.0, rr)), Vector3(0, f.clip + 0.002, 0))
+			trunks.append(f)
+		_:
+			f.phase = "stand"
+			f.top.visible = false
+			f.upper.visible = false
+			f.stump.visible = false
+
+func restore_pending_tree_fells() -> void:
+	if pending_fells.is_empty():
+		return
+	for tree_id: Variant in pending_fells.keys():
+		var tree_rec := _find_tree_record(int(tree_id))
+		if tree_rec.is_empty():
+			continue
+		_restore_fell_record(pending_fells[tree_id], tree_rec)
+		pending_fells.erase(tree_id)
+
+## Убрать коллизию стоящего ствола (как при валке, см. _hide_tree), не трогая картинку.
+func _drop_tree_blocker(rec: Array) -> void:
+	var o: Vector3 = (rec[2] as Transform3D).origin
+	var r: float = float(main.BLOCK_R.get(kind_of(rec), 0.0)) * (rec[2] as Transform3D).basis.x.length()
+	if r <= 0.0:
+		return
+	var gk := Vector2i(floori(o.x / 8.0), floori(o.z / 8.0))
+	if not main.blockers.has(gk):
+		return
+	var obs: Array = main.blockers[gk]
+	var expected := Vector3(o.x, o.z, r)
+	for i in range(obs.size() - 1, -1, -1):
+		if obs[i].distance_to(expected) < 0.03:
+			obs.remove_at(i)
+	if obs.is_empty():
+		main.blockers.erase(gk)
 
 func from_save(d: Dictionary) -> void:
 	var SV = preload("res://scripts/save.gd")
@@ -1305,11 +1667,25 @@ func from_save(d: Dictionary) -> void:
 	for k in main.tree_grid:
 		for rec: Array in main.tree_grid[k]:
 			if hid.has(int(rec[4])):
+				_drop_tree_blocker(rec)   # срубленное дерево не оставляет невидимый ствол после загрузки
 				var o: Vector3 = (rec[2] as Transform3D).origin
 				rec[2] = Transform3D(Basis().scaled(Vector3(0.0001, 0.0001, 0.0001)), Vector3(o.x, -500.0, o.z))
 				(rec[0] as MultiMesh).set_instance_transform(rec[1], rec[2])
 	main._update_near(true)
+	# Восстанавливаем валку сразу для загруженных деревьев, остальные ждут свой чанк.
+	pending_fells.clear()
+	for fe: Dictionary in d.get("fell", []):
+		var tree_id := int(fe.get("id", -1))
+		var tree_rec := _find_tree_record(tree_id)
+		if tree_rec.is_empty():
+			pending_fells[tree_id] = fe
+		else:
+			_restore_fell_record(fe, tree_rec)
 	for e: Dictionary in d.get("gen", []):
+		if e.has("pos"):
+			pending_gen.append({"pos": SV.dec(e["pos"]), "kind": String(e.get("kind", "fallen0")), "cur": float(e.get("cur", 0.0))})
+			continue
+		# Поддержка старого формата сохранений с индексом записи в сетке.
 		var k: Vector2i = SV.dec(e["k"])
 		var arr: Array = main.fallen_spots.get(k, [])
 		var i := int(e["i"])
@@ -1327,6 +1703,7 @@ func from_save(d: Dictionary) -> void:
 		g._rebuild()
 		_unblock_spot(sp)
 		trunks.append(g)
+	_restore_pending_gen()
 	for e2: Dictionary in d.get("logs", []):
 		if e2.has("xf"):
 			var xf: Transform3D = SV.dec(e2["xf"])
@@ -1335,7 +1712,9 @@ func from_save(d: Dictionary) -> void:
 			mi.mesh = TM.log_mesh(1.25, snappedf(float(e2.get("r", 0.13)), 0.01), bark, rng.randi_range(1, 4))
 			add_child(mi)
 			mi.global_transform = xf
-			items.append({"id": "log", "node": mi, "pos": xf.origin, "r": float(e2.get("r", 0.13)), "bark": bark})
+			var itm2 := {"id": "log", "node": mi, "pos": xf.origin, "r": float(e2.get("r", 0.13)), "bark": bark}
+			_log_solid(itm2, xf, 1.25)
+			items.append(itm2)
 		else:
 			_spawn_log(SV.dec(e2["c"]), SV.dec(e2["ax"]), SEG, float(e2["r"]), SV.dec(e2["bark"]))
 	for e3: Dictionary in d.get("items", []):

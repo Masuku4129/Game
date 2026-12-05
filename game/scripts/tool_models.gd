@@ -535,8 +535,81 @@ static func arrow() -> ArrayMesh:
 	_cache["arrow"] = m
 	return m
 
+static func rifle() -> ArrayMesh:
+	if _cache.has("rifle"):
+		return _cache["rifle"]
+	var b := B.new(0x51F1E)
+	# Охотничья магазинная винтовка: деревянное ложе, стальная ствольная коробка и длинный ствол.
+	var wood := Color(0.34, 0.22, 0.13)
+	var wood_hi := Color(0.52, 0.36, 0.21)
+	var steel := Color(0.19, 0.22, 0.23)
+	var steel_hi := Color(0.38, 0.41, 0.4)
+	b.tube([Vector3(0, -0.43, 0), Vector3(0, -0.3, 0), Vector3(0, -0.12, 0), Vector3(0, 0.12, 0), Vector3(0, 0.24, 0)],
+		[0.052, 0.045, 0.034, 0.031, 0.025], [wood, wood_hi, wood, wood, wood], 8)
+	b.tube([Vector3(0, 0.02, 0), Vector3(0, 0.2, 0), Vector3(0, 0.64, 0)],
+		[0.021, 0.016, 0.012], [steel, steel_hi, steel], 9)
+	b.tube([Vector3(0, -0.02, 0), Vector3(0, 0.1, 0), Vector3(0, 0.22, 0)],
+		[0.036, 0.04, 0.032], [steel, steel_hi, steel], 8)
+	# мушка и целик
+	b.tube([Vector3(0, 0.56, 0), Vector3(0, 0.59, 0)], [0.006, 0.006], [steel_hi, steel_hi], 5)
+	b.tube([Vector3(0, 0.25, 0), Vector3(0, 0.28, 0)], [0.009, 0.009], [steel, steel], 6)
+	# спусковая скоба и спусковой крючок
+	b.tube([Vector3(0, -0.13, 0), Vector3(0, -0.19, 0.025), Vector3(0, -0.27, 0.02), Vector3(0, -0.29, 0)],
+		[0.004, 0.004, 0.004, 0.004], [steel, steel, steel, steel], 5)
+	b.tube([Vector3(0, -0.11, 0), Vector3(0, -0.17, 0)], [0.007, 0.005], [steel_hi, steel], 5)
+	var m := b.commit(mat())
+	_cache["rifle"] = m
+	return m
+
+## Факел: жердь с обмотанной смолёной берестой головкой (пламя рисует hero_tools отдельно).
+## Ось вдоль +Y, рукоять около начала координат, головка на 0.3–0.42 м.
+static func torch() -> ArrayMesh:
+	if _cache.has("torch"):
+		return _cache["torch"]
+	var b := B.new(23)
+	var hp: Array = []
+	var hr: Array = []
+	var hc: Array = []
+	for i in 10:
+		var t := float(i) / 9.0
+		hp.append(Vector3(0.003 * sin(t * 4.0), lerpf(-0.16, 0.3, t), 0))
+		hr.append(lerpf(0.017, 0.013, t))
+		hc.append(WOOD.darkened(0.07 * sin(t * 7.0) + 0.04))
+	b.tube(hp, hr, hc, 7)
+	var tp: Array = [Vector3(0, 0.27, 0), Vector3(0.004, 0.31, 0), Vector3(0.006, 0.35, 0), Vector3(0.003, 0.39, 0), Vector3(0, 0.42, 0)]
+	var tr: Array = [0.02, 0.036, 0.04, 0.03, 0.012]
+	var tc: Array = [Color(0.2, 0.14, 0.09), Color(0.16, 0.1, 0.06), Color(0.12, 0.08, 0.05), Color(0.1, 0.07, 0.04), Color(0.08, 0.05, 0.03)]
+	b.tube(tp, tr, tc, 9)
+	b.wrap(Vector3(0, 0, 0), Vector3.UP, 0.04, 0.29, 0.36, 7.0, FIBRE)
+	var m := b.commit(mat())
+	_cache["torch"] = m
+	return m
+
+## Пешня: жердь 1,4 м с костяным остриём на нижнем (рабочем) конце; хват у середины, остриё — к +Y.
+static func ice_pick() -> ArrayMesh:
+	if _cache.has("ice_pick"):
+		return _cache["ice_pick"]
+	var b := B.new(41)
+	var hp: Array = []
+	var hr: Array = []
+	var hc: Array = []
+	for i in 16:
+		var t := float(i) / 15.0
+		hp.append(Vector3(0.004 * sin(t * 5.0), lerpf(-0.55, 0.72, t), 0.0))
+		hr.append(lerpf(0.0185, 0.0155, t) + (0.003 if i == 11 else 0.0))
+		hc.append(WOOD.darkened(0.04 + 0.06 * sin(t * 17.0)))
+	b.tube(hp, hr, hc, 8, true, 3.0)
+	# костяное остриё на верхнем конце жерди (в руке оно — рабочий конец, смотрит вперёд-вниз)
+	b.tube([Vector3(0.0, 0.72, 0.0), Vector3(0.002, 0.8, 0.0), Vector3(0.004, 0.9, 0.0)], [0.014, 0.011, 0.002], [Color(0.86, 0.82, 0.72), Color(0.9, 0.86, 0.76), Color(0.95, 0.92, 0.84)], 6)
+	b.wrap(Vector3(0.0, 0, 0.0), Vector3.UP, 0.0165, 0.7, 0.76, 6.0, FIBRE)
+	var m := b.commit(mat())
+	_cache["ice_pick"] = m
+	return m
+
 static func mesh_of(id: String) -> Mesh:
 	match id:
+		"rifle":
+			return rifle()
 		"bow":
 			return bow()
 		"arrow":
@@ -549,4 +622,6 @@ static func mesh_of(id: String) -> Mesh:
 			return spear()
 		"shovel":
 			return shovel()
+		"torch":
+			return torch()
 	return null

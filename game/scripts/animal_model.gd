@@ -3,7 +3,7 @@ extends RefCounted
 ## шерсть — шумовая текстура. Каждая модель — 10–12 частей (туловище, голова, 4 ноги по 2 звена, хвост).
 
 const SPECIES := {
-	"hare": {"taiga": true, "swalk": 1.4, "srun": 4.5, "len": 0.46, "h": 0.26, "gw": 0.1, "gh": 0.11, "neck": 0.07, "head": 0.075, "snout": 0.05, "ear": 0.12, "ear_w": 0.025, "tail": 0.05, "tail_r": 0.035, "leg": 0.022, "hind": 1.35,
+	"hare": {"taiga": true, "swalk": 1.0, "srun": 4.5, "len": 0.46, "h": 0.26, "gw": 0.1, "gh": 0.11, "neck": 0.07, "head": 0.075, "snout": 0.05, "ear": 0.12, "ear_w": 0.025, "tail": 0.05, "tail_r": 0.035, "leg": 0.022, "hind": 1.35,
 		"col": Color(0.46, 0.37, 0.27), "belly": Color(0.78, 0.74, 0.66), "winter": Color(0.93, 0.93, 0.92), "gait": "bound", "walk": 1.2, "run": 9.0},
 	"squirrel": {"taiga": true, "swalk": 1.4, "srun": 4.5, "len": 0.2, "h": 0.09, "gw": 0.045, "gh": 0.05, "neck": 0.03, "head": 0.035, "snout": 0.02, "ear": 0.035, "ear_w": 0.012, "tail": 0.2, "tail_r": 0.05, "leg": 0.01, "hind": 1.3,
 		"col": Color(0.6, 0.3, 0.13), "belly": Color(0.85, 0.8, 0.7), "winter": Color(0.45, 0.42, 0.42), "gait": "bound", "walk": 1.0, "run": 4.5},
@@ -17,15 +17,15 @@ const SPECIES := {
 		"col": Color(0.24, 0.2, 0.17), "belly": Color(0.3, 0.26, 0.22), "winter": Color(0.22, 0.19, 0.17), "gait": "trotgallop", "walk": 1.1, "run": 8.0, "tusk": true},
 	"wolf": {"len": 1.05, "h": 0.78, "gw": 0.17, "gh": 0.22, "neck": 0.24, "head": 0.12, "snout": 0.15, "ear": 0.1, "ear_w": 0.045, "tail": 0.45, "tail_r": 0.06, "leg": 0.04, "hind": 1.0,
 		"col": Color(0.46, 0.44, 0.41), "belly": Color(0.75, 0.72, 0.66), "winter": Color(0.55, 0.53, 0.5), "gait": "trot", "walk": 1.5, "run": 12.0},
-	"bear": {"taiga": true, "swalk": 1.3, "srun": 3.4, "len": 1.75, "h": 1.0, "gw": 0.45, "gh": 0.5, "neck": 0.25, "head": 0.2, "snout": 0.2, "ear": 0.08, "ear_w": 0.07, "tail": 0.06, "tail_r": 0.05, "leg": 0.11, "hind": 0.95,
+	"bear": {"taiga": true, "swalk": 1.5, "srun": 3.4, "len": 1.75, "h": 1.0, "gw": 0.45, "gh": 0.5, "neck": 0.25, "head": 0.2, "snout": 0.2, "ear": 0.08, "ear_w": 0.07, "tail": 0.06, "tail_r": 0.05, "leg": 0.11, "hind": 0.95,
 		"col": Color(0.3, 0.2, 0.13), "belly": Color(0.25, 0.17, 0.11), "winter": Color(0.3, 0.2, 0.13), "gait": "trotgallop", "walk": 1.1, "run": 10.0},
 	"beaver": {"len": 0.7, "h": 0.16, "gw": 0.19, "gh": 0.17, "neck": 0.04, "head": 0.08, "snout": 0.05, "ear": 0.02, "ear_w": 0.015, "tail": 0.3, "tail_r": 0.07, "leg": 0.03, "hind": 1.0,
 		"col": Color(0.42, 0.3, 0.2), "belly": Color(0.54, 0.43, 0.32), "winter": Color(0.42, 0.3, 0.2), "gait": "walk", "walk": 0.6, "run": 1.9, "flat_tail": true},
-	"tiger": {"taiga": true, "swalk": 1.3, "srun": 4.4, "len": 1.9, "h": 0.92, "gw": 0.33, "gh": 0.4, "neck": 0.25, "head": 0.19, "snout": 0.14, "ear": 0.07, "ear_w": 0.06, "tail": 0.9, "tail_r": 0.06, "leg": 0.09, "hind": 1.0,
+	"tiger": {"taiga": true, "swalk": 1.45, "srun": 4.4, "len": 1.9, "h": 0.92, "gw": 0.33, "gh": 0.4, "neck": 0.25, "head": 0.19, "snout": 0.14, "ear": 0.07, "ear_w": 0.06, "tail": 0.9, "tail_r": 0.06, "leg": 0.09, "hind": 1.0,
 		"col": Color(0.86, 0.46, 0.16), "belly": Color(0.95, 0.92, 0.86), "winter": Color(0.86, 0.5, 0.2), "gait": "gallop", "walk": 1.3, "run": 13.0, "stripes": true},
 	# модели на скелете: build_taiga(), походка — animal.gd _animate_rig();
 	# swalk/srun — длина шага в долях длины ноги на шагу и на полном бегу
-	"moose": {"taiga": true, "gait": "trot", "walk": 1.4, "run": 11.0, "swalk": 1.25, "srun": 2.8},
+	"moose": {"taiga": true, "gait": "trot", "walk": 1.4, "run": 11.0, "swalk": 1.42, "srun": 2.8},
 	"lynx": {"taiga": true, "gait": "gallop", "walk": 1.1, "run": 12.0, "swalk": 1.3, "srun": 4.6},
 	"wolverine": {"taiga": true, "gait": "bound", "walk": 1.0, "run": 7.5, "swalk": 1.4, "srun": 4.2},
 	"muskdeer": {"taiga": true, "gait": "bound", "walk": 0.9, "run": 11.0, "swalk": 1.3, "srun": 5.5},
@@ -308,6 +308,47 @@ static func _an_mat(pattern: float, stripes: float = 0.0) -> ShaderMaterial:
 	m.set_shader_parameter("spots", pattern)
 	m.set_shader_parameter("stripes", stripes)
 	_an_mats[key] = m
+	return m
+
+## Окраска выводка: оленята и косулята — светлые пятна по спине, поросята — продольные светлые полосы;
+## медвежата, волчата, лисята, рысята, тигрята и лосёнок — режим 3 (пушистая шерсть, светлое подбрюшье,
+## свой тон; у тигрят и рысят остаются полосы/пятна взрослого). Материал один на вид, новых экземпляров и треугольников нет.
+static var _young_mats := {}
+const YOUNG_TINT := {"roe": Color(0.58, 0.38, 0.22), "deer": Color(0.56, 0.38, 0.22), "boar": Color(0.4, 0.32, 0.24),
+	"wolf": Color(0.46, 0.4, 0.35), "fox": Color(0.52, 0.4, 0.31), "bear": Color(0.44, 0.31, 0.2), "lynx": Color(0.66, 0.57, 0.46),
+	"tiger": Color(0.8, 0.45, 0.19), "moose": Color(0.55, 0.36, 0.22)}
+## Для режима 3: тон (множитель к цвету вершин/тинту), доля светлого подбрюшья, тёмная полоса по хребту, полосы, пятна.
+const YOUNG_LOOK := {
+	"wolf": {"tone": Vector3(1.0, 0.98, 0.95), "ub": 0.8, "dorsal": 1.0},
+	"fox": {"tone": Vector3(1.0, 1.0, 1.0), "ub": 0.9, "dorsal": 0.8},
+	"bear": {"tone": Vector3(1.28, 1.22, 1.1), "ub": 0.5, "dorsal": 0.0},
+	"lynx": {"tone": Vector3(0.9, 0.93, 1.0), "ub": 0.5, "dorsal": 0.6, "spots": 1.0},
+	"tiger": {"tone": Vector3(1.05, 1.2, 1.38), "ub": 0.5, "dorsal": 0.0, "stripes": 1.0},
+	"moose": {"tone": Vector3(1.18, 1.02, 0.88), "ub": 0.55, "dorsal": 0.0},
+}
+static func young_mat(kind: String, use_tint: bool) -> Material:
+	if not YOUNG_TINT.has(kind):
+		return null
+	if _young_mats.has(kind):
+		return _young_mats[kind]
+	if _fur_sh == null:
+		_fur_sh = load("res://shaders/paint/fur.gdshader")
+	var m := ShaderMaterial.new()
+	m.shader = _fur_sh
+	var tc: Color = YOUNG_TINT[kind]
+	m.set_shader_parameter("use_vc", not use_tint)
+	m.set_shader_parameter("tint", Vector3(tc.r, tc.g, tc.b))
+	if YOUNG_LOOK.has(kind):
+		var lk: Dictionary = YOUNG_LOOK[kind]
+		m.set_shader_parameter("young", 3.0)
+		m.set_shader_parameter("young_tone", lk["tone"])
+		m.set_shader_parameter("young_ub", float(lk["ub"]))
+		m.set_shader_parameter("young_dorsal", float(lk["dorsal"]))
+		m.set_shader_parameter("stripes", float(lk.get("stripes", 0.0)))
+		m.set_shader_parameter("spots", float(lk.get("spots", 0.0)))
+	else:
+		m.set_shader_parameter("young", 2.0 if kind == "boar" else 1.0)
+	_young_mats[kind] = m
 	return m
 
 ## Накопитель сетки со скелетом.
@@ -720,7 +761,7 @@ static func _spec(kind: String, male: bool, winter: bool) -> Dictionary:
 		"squirrel":
 			return _sp_squirrel(winter)
 		"boar":
-			return _sp_boar(male)
+			return _sp_boar(male, winter)
 		"bear":
 			return _sp_bear()
 		"tiger":
@@ -741,8 +782,9 @@ static func _hoof(seg_k: int, k: float, legl: String = "legl") -> Array:
 static func _sp_moose(male: bool, winter: bool) -> Dictionary:
 	var back := Color(0.48, 0.36, 0.25) if not winter else Color(0.52, 0.43, 0.34)
 	var dark := Color(0.33, 0.25, 0.18)
+	var pale := Color(0.58, 0.5, 0.4) if not winter else Color(0.68, 0.6, 0.5)   # светлое брюхо (зимой ещё светлее)
 	var pal := {
-		"body": {"back": back, "belly": dark},
+		"body": {"back": back, "belly": pale},
 		"leg": {"back": back.lerp(Color(0.62, 0.56, 0.48), 0.35), "belly": back},
 		"legl": {"back": Color(0.7, 0.64, 0.56)},
 		"hoof": {"back": Color(0.13, 0.11, 0.09)},
@@ -764,9 +806,9 @@ static func _sp_moose(male: bool, winter: bool) -> Dictionary:
 		[-0.5, 1.44, 0.3, 0.31, 0.26, 0.33, 0.2, "pelvis"],
 		[-0.25, 1.44, 0.31, 0.39, 0.29, 0.38, 0.28, "root"],
 		[0.0, 1.46, 0.33, 0.45, 0.3, 0.39, 0.27, "root"],
-		[0.25, 1.49, 0.39, 0.5, 0.28, 0.36, 0.2, "chest"],
-		[0.45, 1.52, 0.44, 0.53, 0.23, 0.32, 0.12, "chest"],
-		[0.62, 1.56, 0.38, 0.47, 0.18, 0.25, 0.11, "chest"],
+		[0.25, 1.49, 0.45, 0.5, 0.28, 0.36, 0.2, "chest"],
+		[0.45, 1.52, 0.52, 0.53, 0.23, 0.32, 0.12, "chest"],
+		[0.62, 1.56, 0.42, 0.47, 0.18, 0.25, 0.11, "chest"],
 		[0.76, 1.6, 0.29, 0.38, 0.15, 0.19, 0.11, "neck1"],
 		[0.9, 1.65, 0.23, 0.3, 0.13, 0.16, 0.11, "neck1"],
 		[1.04, 1.71, 0.19, 0.24, 0.115, 0.135, 0.1, "neck2"],
@@ -800,7 +842,7 @@ static func _sp_moose(male: bool, winter: bool) -> Dictionary:
 		["neck2", Vector3(0, 1.61, 1.18), Vector3(0, -1, -0.15), [[0.0, 0.03, 0.06, 0.0], [0.12, 0.035, 0.07, 0.0], [0.24 if male else 0.12, 0.02, 0.04, 0.0], [0.3 if male else 0.15, 0.005, 0.01, 0.0]], "bell", false],
 	]
 	sp["pieces"] = pieces
-	if male:
+	if male and not winter:   # быки сбрасывают рога к зиме
 		var custom := []
 		for sd in [-1.0, 1.0]:
 			# лопата: +Z — вбок и вверх, ширина — почти вертикально, лопата смотрит вперёд
@@ -1003,7 +1045,7 @@ static func _sp_muskdeer(male: bool) -> Dictionary:
 static func _sp_bird(male: bool) -> Dictionary:
 	var back := Color(0.42, 0.42, 0.47) if male else Color(0.52, 0.42, 0.31)
 	var belly := Color(0.2, 0.2, 0.21) if male else Color(0.74, 0.66, 0.54)
-	var pat := 0.0 if male else 1.0
+	var pat := 1.0
 	var pal := {
 		"body": {"back": back, "belly": belly, "pat": pat},
 		"breast": {"back": back, "belly": Color(0.12, 0.32, 0.22) if male else Color(0.7, 0.5, 0.32), "pat": pat},
@@ -1019,7 +1061,7 @@ static func _sp_bird(male: bool) -> Dictionary:
 		"brow": {"back": Color(0.85, 0.08, 0.06)},
 		"beard": {"back": Color(0.1, 0.1, 0.1)},
 	}
-	var sp := {"mat": _an_mat(0.0 if male else 2.0), "pal": pal, "L": 0.5, "lie_y": 0.17, "bird": true, "fan": 3.2}
+	var sp := {"mat": _an_mat(3.0 if male else 2.0), "pal": pal, "L": 0.5, "lie_y": 0.17, "bird": true, "fan": 3.2}
 	sp["bones"] = {"root": Vector3(0, 0.33, 0), "pelvis": Vector3(0, 0.34, -0.1), "chest": Vector3(0, 0.36, 0.1),
 		"neck1": Vector3(0, 0.42, 0.21), "neck2": Vector3(0, 0.49, 0.25), "head": Vector3(0, 0.57, 0.29), "jaw": Vector3(0, 0.575, 0.36)}
 	sp["body"] = [
@@ -1147,10 +1189,11 @@ static func _sp_squirrel(winter: bool) -> Dictionary:
 
 ## Кабан: массивный перёд с высокой холкой и гривой, сжатое с боков тело, клиновидная голова
 ## с пятаком, тонкие ноги на копытцах; у секача — клыки.
-static func _sp_boar(male: bool) -> Dictionary:
-	var back := Color(0.47, 0.41, 0.35)
+static func _sp_boar(male: bool, winter: bool = false) -> Dictionary:
+	# зимой шерсть гуще (туловище шире на 8 %, без новых треугольников) и светлее, подшёрсток серо-бурый
+	var back := Color(0.47, 0.41, 0.35) if not winter else Color(0.52, 0.46, 0.4)
 	var pal := {
-		"body": {"back": back, "belly": Color(0.4, 0.35, 0.3)}, "leg": {"back": Color(0.34, 0.29, 0.25)}, "legl": {"back": Color(0.28, 0.24, 0.21)},
+		"body": {"back": back, "belly": Color(0.4, 0.35, 0.3) if not winter else Color(0.44, 0.4, 0.35)}, "leg": {"back": Color(0.34, 0.29, 0.25)}, "legl": {"back": Color(0.28, 0.24, 0.21)},
 		"hoof": {"back": Color(0.08, 0.07, 0.06)}, "head": {"back": Color(0.45, 0.39, 0.34), "belly": Color(0.4, 0.35, 0.3)},
 		"snout": {"back": Color(0.34, 0.29, 0.26)}, "disc": {"back": Color(0.32, 0.25, 0.24)}, "ear": {"back": Color(0.22, 0.19, 0.17)},
 		"eye": {"back": Color(0.04, 0.03, 0.03)}, "tusk": {"back": Color(0.92, 0.88, 0.78)}, "tail": {"back": Color(0.2, 0.17, 0.15)},
@@ -1164,9 +1207,9 @@ static func _sp_boar(male: bool) -> Dictionary:
 		[-0.47, 0.61, 0.17, 0.2, 0.13, 0.17, 0.12, "pelvis"],
 		[-0.3, 0.6, 0.18, 0.24, 0.15, 0.19, 0.15, "pelvis"],
 		[-0.1, 0.6, 0.2, 0.27, 0.16, 0.2, 0.16, "root"],
-		[0.1, 0.61, 0.23, 0.29, 0.16, 0.2, 0.14, "chest"],
-		[0.28, 0.62, 0.26, 0.3, 0.15, 0.19, 0.12, "chest"],
-		[0.42, 0.62, 0.24, 0.27, 0.14, 0.17, 0.12, "neck1"],
+		[0.1, 0.61, 0.26, 0.29, 0.16, 0.2, 0.14, "chest"],
+		[0.28, 0.62, 0.31, 0.3, 0.15, 0.19, 0.12, "chest"],
+		[0.42, 0.62, 0.27, 0.27, 0.14, 0.17, 0.12, "neck1"],
 		[0.52, 0.6, 0.2, 0.22, 0.13, 0.15, 0.11, "neck2"],
 		[0.6, 0.58, 0.17, 0.18, 0.11, 0.13, 0.1, "head", "head"],
 		[0.7, 0.54, 0.13, 0.14, 0.09, 0.11, 0.085, "head", "head", true],
@@ -1176,6 +1219,11 @@ static func _sp_boar(male: bool) -> Dictionary:
 		[1.0, 0.4, 0.045, 0.045, 0.045, 0.05, 0.045, "head", "disc", true],
 		[1.005, 0.4, 0.02, 0.02, 0.02, 0.02, 0.02, "head", "disc", true],
 	]
+	if winter:
+		for r in sp["body"]:
+			r[2] = float(r[2]) * 1.04
+			for ci in [4, 5, 6]:
+				r[ci] = float(r[ci]) * 1.08
 	sp["tail"] = {"pts": [Vector3(0, 0.75, -0.6), Vector3(0, 0.68, -0.65), Vector3(0, 0.58, -0.66), Vector3(0, 0.5, -0.65)],
 		"prof": [[0, 0.2, 0.02, 0.02, 0.0, "tail"], [1, 0.5, 0.012, 0.012, 0.0, "tail"], [2, 0.6, 0.016, 0.016, 0.0, "tail"], [2, 1.0, 0.006, 0.006, 0.0, "tail"]], "seg": 5}
 	sp["legs"] = {
@@ -1215,9 +1263,9 @@ static func _sp_bear() -> Dictionary:
 		[-0.48, 0.79, 0.23, 0.31, 0.25, 0.3, 0.24, "pelvis"],
 		[-0.25, 0.78, 0.24, 0.34, 0.28, 0.33, 0.28, "root"],
 		[0.0, 0.79, 0.26, 0.36, 0.29, 0.34, 0.27, "root"],
-		[0.22, 0.8, 0.3, 0.37, 0.27, 0.32, 0.22, "chest"],
-		[0.4, 0.81, 0.32, 0.36, 0.24, 0.29, 0.2, "chest"],
-		[0.55, 0.81, 0.24, 0.3, 0.2, 0.23, 0.17, "neck1"],
+		[0.22, 0.8, 0.37, 0.37, 0.27, 0.32, 0.22, "chest"],
+		[0.4, 0.81, 0.41, 0.36, 0.24, 0.29, 0.2, "chest"],
+		[0.55, 0.81, 0.31, 0.3, 0.2, 0.23, 0.17, "neck1"],
 		[0.68, 0.82, 0.19, 0.24, 0.17, 0.19, 0.15, "neck2"],
 		[0.78, 0.83, 0.16, 0.18, 0.15, 0.17, 0.13, "head", "head"],
 		[0.88, 0.82, 0.15, 0.15, 0.14, 0.16, 0.12, "head", "head", true],
@@ -1245,7 +1293,7 @@ static func _sp_bear() -> Dictionary:
 ## Амурский тигр: длинное мощное тело, глубокая грудь, поджарый пах, широкие лапы, крупная
 ## круглая голова с белыми щеками, длинный хвост; полосы — в шейдере.
 static func _sp_tiger() -> Dictionary:
-	var back := Color(0.86, 0.48, 0.18)
+	var back := Color(0.8, 0.45, 0.19)
 	var belly := Color(0.95, 0.92, 0.86)
 	var pal := {
 		"body": {"back": back, "belly": belly}, "leg": {"back": back, "belly": back.lerp(belly, 0.5)}, "paw": {"back": back.lerp(belly, 0.4)},

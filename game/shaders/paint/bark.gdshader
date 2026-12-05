@@ -1,6 +1,7 @@
 shader_type spatial;
 render_mode cull_disabled;
 #include "res://shaders/paint/paint.gdshaderinc"
+#include "res://shaders/paint/atmo.gdshaderinc"
 #include "res://shaders/fade.gdshaderinc"
 // Кора: базовый цвет и мазки; у берёзы — тёмные чечевички (COLOR.g = 1).
 uniform vec3 col = vec3(0.35, 0.25, 0.18);
@@ -15,13 +16,17 @@ varying vec3 wp;
 varying float ly;
 varying vec3 wn;
 varying float vis;
+varying float inst_h;
+// сезонная видимость вида (цветы, грибы, папоротники под снегом): доля экземпляров по хешу позиции (копия материала на вид)
+uniform float show_k : hint_range(0.0, 1.0) = 1.0;
 
 void vertex() {
 	wp = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
 	ly = VERTEX.y;
 	wn = normalize((MODEL_MATRIX * vec4(NORMAL, 0.0)).xyz);
 	vis = dist_vis(INSTANCE_CUSTOM, MODEL_MATRIX[3].xyz);
-	if (abs(vis) < 0.001) {
+	inst_h = whash3(floor(MODEL_MATRIX[3].xyz));
+	if (abs(vis) < 0.001 || inst_h > show_k) {
 		VERTEX = vec3(0.0);
 	}
 }
@@ -47,8 +52,12 @@ void fragment() {
 		c = mix(c, vec3(0.32, 0.30, 0.26), stripe * 0.28);
 	}
 	c = mix(c, vec3(0.9, 0.93, 0.97), smoothstep(0.6, 0.9, wn.y) * snow);
+	if (frost_k > 0.0) {
+		c = frost_col(c, wn.y + 0.2, vertical_grain, 1.0 - snow);
+	}
 	c *= 1.0 - wet * 0.18;
-	ALBEDO = cartoon(c);
+	// белая кора берёзы днём выгорала в чистый белый: настоящая берёста отражает ~0,6-0,7
+	ALBEDO = cartoon(c) * (birch > 0.5 ? 0.8 : 1.0);
 	ROUGHNESS = mix(1.0, 0.68, wet);
 	SPECULAR = wet * 0.08;
 }
