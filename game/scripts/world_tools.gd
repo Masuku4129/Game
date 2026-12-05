@@ -1175,9 +1175,6 @@ class FellTree extends Node3D:
 		upper.visible = false
 		stump.visible = true
 		_update_solid()
-		# крона не должна вечно валяться: лиственные — через ~30 с, ель/пихта (лапник нужен) — через ~3 мин
-		if is_inside_tree():
-			get_tree().create_timer(180.0 if limbs else 30.0).timeout.connect(_drop_crown)
 
 	func _update_solid() -> void:
 		if main == null:
@@ -1264,12 +1261,6 @@ class FellTree extends Node3D:
 		m.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, src.surface_get_arrays(0))
 		top.mesh = m
 		top.set_surface_override_material(0, bm)
-
-	func _drop_crown() -> void:
-		if not is_instance_valid(self) or phase != "down" or top.mesh == null:
-			return
-		if top.mesh.get_surface_count() > 1:
-			delimb()
 
 	func hits_per_log() -> int:
 		return 2 + int(_r_at(clip) * s * 12.0)

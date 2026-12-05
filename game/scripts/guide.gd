@@ -214,7 +214,7 @@ func _select(id: String) -> void:
 			scroll.set_deferred("scroll_vertical", maxi(0, i * 84 - 250))
 
 ## Значок записи: у рецептов «x_»/«w_» — значок вещи.
-const ICON_ALIAS := {"h_young": "a_roe", "h_quality": "h_cook", "h_skis": "skis", "h_sound": "a_wolf", "h_tracks": "a_boar", "h_light": "torch", "h_air": "h_water"}   # значки новых страниц: уже нарисованные
+const ICON_ALIAS := {"h_young": "a_roe", "h_quality": "h_cook", "h_skis": "skis", "h_sound": "a_wolf", "h_tracks": "a_boar", "h_light": "torch", "h_air": "h_water", "h_sites": "h_cabin", "h_shelter": "h_water", "h_saves": "h_cabin"}   # значки новых страниц: уже нарисованные
 func _icon_id(id: String) -> String:
 	if ICON_ALIAS.has(id):
 		return ICON_ALIAS[id]
