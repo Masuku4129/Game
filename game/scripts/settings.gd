@@ -31,6 +31,7 @@ var sfx_volume := 1.0   # шина SFX (разовые звуки, шаги, з�
 var amb_volume := 1.0   # шина Ambient (фон мира)
 var creative_mode := false
 var creative_btn: Button
+var menu_btn: Button
 var gear: Button
 var sheet: Control
 var _q_btns: Array = []
@@ -232,8 +233,10 @@ func _build_sheet() -> void:
 	_thermal_lbl = _label(thermal_text(), Vector2(40, 616), 21)
 	creative_btn = _btn(_creative_text(), Rect2(40, 750, 860, 68), 24)
 	creative_btn.pressed.connect(_toggle_creative_mode)
-	sheet.offset_top = -420.0
-	sheet.offset_bottom = 420.0
+	menu_btn = _btn("Выйти в главное меню (с сохранением)", Rect2(40, 830, 860, 68), 24)
+	menu_btn.pressed.connect(_to_main_menu)
+	sheet.offset_top = -470.0
+	sheet.offset_bottom = 470.0
 
 func _slider(p: Vector2, gr: StyleBox, ga: StyleBox) -> HSlider:
 	var h := HSlider.new()
@@ -273,6 +276,8 @@ func _refresh() -> void:
 		return
 	if creative_btn != null:
 		creative_btn.text = _creative_text()
+	if menu_btn != null:
+		menu_btn.visible = main != null
 	for i in _q_btns.size():
 		(_q_btns[i] as Button).modulate = Color(1, 1, 1) if i == preset else Color(1, 1, 1, 0.55)
 	for i in _f_btns.size():
@@ -324,6 +329,15 @@ func _toggle_creative_mode() -> void:
 		creative_btn.text = _creative_text()
 	if main != null:
 		main._say("Творческий режим включён" if creative_mode else "Обычный режим включён")
+
+func _to_main_menu() -> void:
+	if main == null or get_tree() == null:
+		return
+	if main.saver != null:
+		main.saver.enabled = true
+		main.saver.save_game()
+	get_tree().paused = false
+	get_tree().change_scene_to_file("res://scenes/boot.tscn")
 
 func _save_now() -> void:
 	if main != null and main.saver != null:

@@ -59,7 +59,7 @@ func _process(_d: float) -> void:
 		_build()
 
 func _slot_path() -> String:
-	return "user://creative_save.json" if settings.creative_mode else SV.PATH
+	return SV.spath(settings.creative_mode)
 
 func _build() -> void:
 	if _sheet != null:
@@ -73,6 +73,21 @@ func _build() -> void:
 	box.anchor_bottom = 0.95
 	box.add_theme_constant_override("separation", 14)
 	add_child(box)
+	# выбор слота сохранения
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 10)
+	box.add_child(row)
+	for i in range(1, SV.SLOTS + 1):
+		var sb := _btn(row, "Слот %d%s" % [i, " ●" if FileAccess.file_exists(SV.spath(settings.creative_mode, i)) else ""])
+		sb.custom_minimum_size = Vector2(0, 70)
+		sb.add_theme_font_size_override("font_size", 30)
+		sb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		if SV.cur_slot() == i:
+			sb.add_theme_color_override("font_color", Color(1, 0.9, 0.5, 1))
+		sb.pressed.connect(func() -> void:
+			SV.set_slot(i)
+			_confirm = false
+			_build())
 	if FileAccess.file_exists(_slot_path()):
 		_btn(box, "Продолжить").pressed.connect(func() -> void: _go(false))
 		var l := Label.new()

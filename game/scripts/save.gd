@@ -50,18 +50,38 @@ func put_bytes(key: String, b: PackedByteArray) -> void:
 func get_bytes(key: String) -> PackedByteArray:
 	return _bytes.get(key, PackedByteArray())
 
+## Слоты сохранений (1–3): слот 1 — прежние файлы, остальные — с суффиксом _2/_3. Выбор слота хранится в user://active_slot.txt.
+const SLOTS := 3
+static var slot := 0
+static func cur_slot() -> int:
+	if slot < 1:
+		slot = 1
+		var f := FileAccess.open("user://active_slot.txt", FileAccess.READ)
+		if f != null:
+			slot = clampi(int(f.get_as_text().strip_edges()), 1, SLOTS)
+	return slot
+static func set_slot(n: int) -> void:
+	slot = clampi(n, 1, SLOTS)
+	var f := FileAccess.open("user://active_slot.txt", FileAccess.WRITE)
+	if f != null:
+		f.store_string(str(slot))
+static func spath(creative: bool, n: int = 0, ext: String = "json") -> String:
+	var i := n if n > 0 else cur_slot()
+	var base := "creative_save" if creative else "save"
+	return "user://%s%s.%s" % [base, "" if i == 1 else "_%d" % i, ext]
+
 func _active_path() -> String:
-	return "user://creative_save.json" if main != null and bool(main.get("creative_mode")) else PATH
+	return spath(main != null and bool(main.get("creative_mode")))
 
 func _active_bin_path() -> String:
-	return "user://creative_save.bin" if main != null and bool(main.get("creative_mode")) else BIN
+	return spath(main != null and bool(main.get("creative_mode")), 0, "bin")
 
 
 static func has_save() -> bool:
-	return FileAccess.file_exists(PATH)
+	return FileAccess.file_exists(spath(false))
 
 static func delete_slot(creative: bool) -> void:
-	var files: Array = ["user://creative_save.json", "user://creative_save.bin"] if creative else [PATH, BIN]
+	var files: Array = [spath(creative), spath(creative, 0, "bin")]
 	for p: String in files:
 		if FileAccess.file_exists(p):
 			DirAccess.remove_absolute(ProjectSettings.globalize_path(p))

@@ -63,7 +63,7 @@ func _btn(sh: Control, t: String, y: float) -> Button:
 	return b
 
 func _save_info() -> String:
-	var path := "user://creative_save.json" if main != null and bool(main.creative_mode) else SV.PATH
+	var path := SV.spath(main != null and bool(main.creative_mode))
 	var f := FileAccess.open(path, FileAccess.READ)
 	if f == null:
 		return ""
@@ -84,7 +84,7 @@ func _continue() -> void:
 func _new() -> void:
 	# Подтверждение проверяет именно активный слот: обычная и творческая
 	# кампании независимы и не должны случайно перезаписывать друг друга.
-	var active_save_path := "user://creative_save.json" if main != null and bool(main.creative_mode) else SV.PATH
+	var active_save_path := SV.spath(main != null and bool(main.creative_mode))
 	if FileAccess.file_exists(active_save_path) and not _confirm:
 		_confirm = true
 		_new_btn.text = "Точно? Сохранение этого режима сотрётся"
