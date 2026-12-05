@@ -13,6 +13,7 @@ var t_kind := ""           # "carcass" | "sled" | ""
 var t_node: Node3D         # туша (животное) или узел саней
 var t_s: Dictionary = {}   # структура саней
 var loaded: Dictionary = {}   # id структуры саней -> туша (животное)
+var _prev := Vector3.INF   # прошлая точка буксируемого: от неё до новой тянется борозда
 var _rope := MeshInstance3D.new()
 var _im := ImmediateMesh.new()
 
@@ -187,6 +188,7 @@ func _attach(kind: String, node: Node3D, s: Dictionary) -> void:
 	t_kind = kind
 	t_node = node
 	t_s = s
+	_prev = Vector3.INF
 	_rope.visible = true
 
 func release(msg: String) -> void:
@@ -196,6 +198,7 @@ func release(msg: String) -> void:
 	t_node = null
 	t_s = {}
 	_rope.visible = false
+	_prev = Vector3.INF
 	_im.clear_surfaces()
 	if msg != "":
 		main._say(msg)
@@ -240,7 +243,24 @@ func _process(delta: float) -> void:
 		_move_target(tp, yaw, delta)
 	else:
 		_move_target(tp, _cur_yaw(), delta)
+	_groove()
 	_draw_rope()
+
+## Борозда за тем, что тащат: два полоза у саней (глубже с грузом) или широкая полоса от туши.
+func _groove() -> void:
+	var np: Vector3 = t_node.position
+	if _prev != Vector3.INF and Vector2(np.x - _prev.x, np.z - _prev.z).length() > 0.03 and main.get("feet") != null:
+		if t_kind == "sled":
+			var yaw := float(t_s["yaw"])
+			var side := Vector2(cos(yaw), -sin(yaw))
+			var boost := 1.0 + clampf(_sled_load(t_s) / 80.0, 0.0, 1.0) * 0.8
+			for sgn: float in [-1.0, 1.0]:
+				var o := side * 0.4 * sgn
+				main.feet.drag_groove(_prev.x + o.x, _prev.z + o.y, np.x + o.x, np.z + o.y, 0.05, boost)
+		elif t_kind == "carcass":
+			var L := float(t_node.parts.get("L", 1.0))
+			main.feet.drag_groove(_prev.x, _prev.z, np.x, np.z, clampf(0.1 + L * 0.08, 0.14, 0.3), 1.0)
+	_prev = np
 
 func _cur_yaw() -> float:
 	if t_kind == "sled":

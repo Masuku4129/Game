@@ -21,6 +21,8 @@ const TRENCH := 0.5             # глубже — сплошная транше
 const SHALLOW := 0.14           # мельче — отпечаток стопы, глубже — овальная яма
 const VIS_R := 13.0             # дальше от героя следы плавно тают
 const RING := 8192
+const SKI_GAP := 0.13           # лыжня: две колеи на таком расстоянии от оси хода, м
+const SKI_HW := 0.05            # полуширина колеи лыжи, м (~10 см с осыпавшимися краями)
 
 var main: Node3D
 var fn := 0                     # вершин сетки земли по стороне
@@ -45,6 +47,9 @@ var _dir := Vector2(0, 1)
 var _step_acc := 0.0
 var _side := 1.0
 var _seg_last := Vector2(1e9, 0)  # последняя точка траншеи
+var _ski_last := Vector2(1e9, 0)  # последняя точка лыжни
+var _ski_acc := 0.0
+var _pole_side := 1.0
 var _animals := {}              # id зверя -> [последний след, сторона]
 var ring := PackedFloat32Array()  # для стирания: x, z, радиус, часы
 var ring_head := 0
@@ -276,12 +281,20 @@ func _track_hero() -> void:
 		_hp_last = hp
 		_step_acc = 0.0
 		_seg_last = Vector2(1e9, 0)
+		_ski_last = Vector2(1e9, 0)
 		return
 	if dl < 0.02:
 		return
 	# направление пути, сглаженное по пройденному расстоянию (не по повороту тела)
 	_dir = _dir.lerp(mv / dl, clampf(dl / 0.6, 0.0, 1.0)).normalized()
 	_hp_last = hp
+	if hero.on_skis():
+		# на лыжах вместо отпечатков шагов — лыжня: две сплошные параллельные колеи и лунки от палок
+		_ski_track(hp, _dir)
+		_step_acc = 0.0
+		_seg_last = Vector2(1e9, 0)
+		return
+	_ski_last = Vector2(1e9, 0)
 	_step_acc += dl
 	var sp: float = Vector2(hero.vel.x, hero.vel.z).length()
 	var stride := clampf(0.5 + sp * 0.08, 0.55, 0.9)
@@ -292,6 +305,36 @@ func _track_hero() -> void:
 		# --- build: каждый шаг понемногу натаптывает тропу ---
 		add_wear(hp.x, hp.z, 0.7, 0.018, 0.75)
 		_seg_last = Vector2(hp.x, hp.z)
+
+## Лыжня: колеи лыж лежат вдоль пути ровно и параллельно, неглубокие (лыжа не проваливается),
+## с лункой от палки примерно через метр, поочерёдно слева и справа.
+func _ski_track(hp: Vector3, dir: Vector2) -> void:
+	var cur := Vector2(hp.x, hp.z)
+	var sd := snow_depth(hp.x, hp.z)
+	if sd < 0.04 or _ski_last.x > 1e8 or cur.distance_to(_ski_last) > 2.0:
+		_ski_last = cur
+		return
+	var nrm := Vector2(-dir.y, dir.x)
+	var depth := minf(0.012 + sd * 0.18, 0.07)
+	for sgn: float in [-1.0, 1.0]:
+		var off: Vector2 = nrm * SKI_GAP * sgn
+		_paint_seg(_ski_last.x + off.x, _ski_last.y + off.y, cur.x + off.x, cur.y + off.y, SKI_HW, depth)
+	_ski_acc += cur.distance_to(_ski_last)
+	if _ski_acc >= 1.0:
+		_ski_acc = fmod(_ski_acc, 1.0)
+		_pole_side = -_pole_side
+		var pp := cur + nrm * 0.55 * _pole_side - dir * 0.15
+		_paint_oval(pp.x, pp.y, atan2(dir.x, dir.y), 0.055, 0.055, minf(sd * 0.6, 0.18), 1.0)
+	_ski_last = cur
+
+## Борозда от волочения (полоз саней, туша): на снегу и в грязи, на голой земле — лишь слегка вытаптывает.
+## boost > 1 — тяжёлый груз: борозда глубже.
+func drag_groove(x0: float, z0: float, x1: float, z1: float, hw: float, boost: float = 1.0) -> void:
+	var d := maxf(snow_depth(x1, z1) * 0.22, mud_depth(x1, z1) * 0.5) * boost
+	if d < 0.008:
+		add_wear(x1, z1, hw * 2.0, 0.02, 0.6)
+		return
+	_paint_seg(x0, z0, x1, z1, hw, minf(d, 0.09 * boost))
 
 ## Глубина следа героя в точке (0 — следа нет).
 func _print_depth(x: float, z: float, y: float) -> float:
