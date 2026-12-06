@@ -44,6 +44,57 @@ jobs:
             fi
           done
           exit "$parse_failed"
+      - name: "Сценарий: Android APK успешно собирается"
+        run: |
+          mkdir -p build
+          cd game
+          godot --headless --export-debug "Android" ../build/taiga.apk
+          test -s ../build/taiga.apk
+      - name: "Сценарий: исходники упаковываются для пользователя"
+        continue-on-error: true
+        run: |
+          test -s PROJECT_RULES.md && test -s VERSION_CONTROL.md && zip -qr build/taiga-project.zip game README.md PROJECT_RULES.md VERSION_CONTROL.md ART_DIRECTION.md CHANGELOG.md WORLD_SURVIVAL_OVERHAUL_2026-11-27.md .github/workflows
+          test -s build/taiga-project.zip
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: taiga-feature-apk-and-source
+          path: |
+            build/taiga.apk
+            build/taiga-project.zip
+          if-no-files-found: error
+          retention-days: 30
+      - name: "Публикация APK в релиз feature-latest (прямая ссылка без входа в аккаунт)"
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ github.ref_name == 'feature/station-rework' && 'station-latest' || 'feature-latest' }}
+          name: "Сборка ветки feature/world-survival-overhaul"
+          prerelease: true
+          target_commitish: ${{ github.sha }}
+          files: |
+            build/taiga.apk
+            build/taiga-project.zip
+
+  tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    container:
+      image: barichello/godot-ci:4.3
+    env:
+      GODOT_VERSION: "4.3"
+    steps:
+      - uses: actions/checkout@v4
+      - name: Setup Godot export templates
+        run: |
+          mkdir -p ~/.local/share/godot/export_templates/ ~/.config/
+          cp -r /root/.config/godot ~/.config/godot || true
+          cp -r /root/.local/share/godot/export_templates/${GODOT_VERSION}.stable ~/.local/share/godot/export_templates/ || true
+      - name: Import project resources
+        continue-on-error: true
+        run: |
+          cd game
+          timeout 600 godot --headless --import 2>&1 | tee /tmp/import.log
+          grep -E "Parse Error|Failed loading resource" /tmp/import.log || true
       - name: "Сценарии: полный набор игровых проверок"
         continue-on-error: true
         run: |
@@ -130,33 +181,3 @@ jobs:
           timeout 400 godot --headless --quit-after 1500 res://scenes/main.tscn 2>&1 | tee /tmp/smoke.log
           if grep -E "SCRIPT ERROR|Parse Error|Invalid call|Nonexistent|Modulo by zero" /tmp/smoke.log; then exit 1; fi
           grep -q "SCATTER_TREE_TOTAL=" /tmp/smoke.log
-      - name: "Сценарий: Android APK успешно собирается"
-        run: |
-          mkdir -p build
-          cd game
-          godot --headless --export-debug "Android" ../build/taiga.apk
-          test -s ../build/taiga.apk
-      - name: "Сценарий: исходники упаковываются для пользователя"
-        continue-on-error: true
-        run: |
-          test -s PROJECT_RULES.md && test -s VERSION_CONTROL.md && zip -qr build/taiga-project.zip game README.md PROJECT_RULES.md VERSION_CONTROL.md ART_DIRECTION.md CHANGELOG.md WORLD_SURVIVAL_OVERHAUL_2026-11-27.md .github/workflows
-          test -s build/taiga-project.zip
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: taiga-feature-apk-and-source
-          path: |
-            build/taiga.apk
-            build/taiga-project.zip
-          if-no-files-found: error
-          retention-days: 30
-      - name: "Публикация APK в релиз feature-latest (прямая ссылка без входа в аккаунт)"
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: ${{ github.ref_name == 'feature/station-rework' && 'station-latest' || 'feature-latest' }}
-          name: "Сборка ветки feature/world-survival-overhaul"
-          prerelease: true
-          target_commitish: ${{ github.sha }}
-          files: |
-            build/taiga.apk
-            build/taiga-project.zip
