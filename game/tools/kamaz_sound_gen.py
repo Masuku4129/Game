@@ -216,16 +216,7 @@ def make_body(L=FS * 6):
         tt = np.arange(d) / FS
         env = np.exp(-tt / rng.uniform(0.02, 0.06)) * (1 + np.sign(np.sin(2 * np.pi * rng.uniform(25, 60) * tt)) * 0.5)
         add_circ(x, tin[s:s + d] * env * rng.uniform(0.04, 0.12), rng.uniform(0, L))
-    for _ in range(7):                           # скрип: пила стик-слип на плавающей частоте
-        d = int(rng.uniform(0.18, 0.5) * FS)
-        tt = np.arange(d) / FS
-        f0 = rng.uniform(240, 520)
-        gl = f0 * (1 + rng.uniform(-0.25, 0.25) * tt / (d / FS))
-        ph = 2 * np.pi * np.cumsum(gl) / FS
-        saw = (ph / (2 * np.pi)) % 1.0 * 2 - 1
-        env = np.sin(np.pi * tt / (d / FS)) ** 1.5
-        w = bp(saw * env, 280.0, 3000.0, 1) * (0.5 + 0.5 * np.sin(2 * np.pi * rng.uniform(9, 17) * tt)) * rng.uniform(0.08, 0.2)
-        add_circ(x, w, rng.uniform(0, L))
+    # скрипы убраны: пила стик-слип резала слух (замечание игрока) — остаётся низкий гул и жестяной дребезг
     return circ(hp, x, 30.0, 1)
 
 
@@ -304,8 +295,8 @@ def make_starter():
     # вой стартёра и бендикса (частота растёт с оборотами)
     f_w = 160 + 2.2 * rpm_c
     ph_w = 2 * np.pi * np.cumsum(f_w) / FS
-    whirr = np.sin(ph_w) * 0.18 + np.sin(2 * ph_w) * 0.10 + np.sin(5 * ph_w) * 0.05
-    whirr += bp(RNG.standard_normal(n), 900, 2600, 1) * 0.04
+    whirr = np.sin(ph_w) * 0.07 + np.sin(2 * ph_w) * 0.03
+    whirr += bp(RNG.standard_normal(n), 400, 1400, 1) * 0.015
     ramp = np.clip((t - 0.05) / 0.08, 0, 1)
     x += whirr * ramp
     # плавный выход в конце (схватывание берёт на себя двигатель)
@@ -355,26 +346,17 @@ def make_door_slam():
 
 
 def make_door_open():
-    """Скрип петли и щелчок ручки: стик-слип на плавающей частоте, 0,8 с."""
-    rng = np.random.default_rng(101)
-    n = int(0.85 * FS)
+    """Открывание двери: щелчок ручки/замка и мягкий глухой ход двери на упор (без скрипа петли), 0,45 с."""
+    n = int(0.45 * FS)
     t = np.arange(n) / FS
-    # ручка
     x = np.zeros(n)
-    d = int(0.04 * FS)
+    d = int(0.03 * FS)
     tt = np.arange(d) / FS
-    x[:d] += bp(RNG.standard_normal(d), 900, 4000, 1) * np.exp(-tt / 0.006) * 0.5 + np.sin(2 * np.pi * 1700 * tt) * np.exp(-tt / 0.012) * 0.2
-    # петля: скрип 0,15–0,8 с
-    f = 380 + 160 * np.sin(2 * np.pi * 0.9 * t) + 70 * np.sin(2 * np.pi * 3.1 * t)
-    f = f * (1 - 0.15 * t)
-    ph = 2 * np.pi * np.cumsum(f) / FS
-    saw = ((ph / (2 * np.pi)) % 1.0) * 2 - 1
-    stick = 0.5 + 0.5 * np.sign(np.sin(2 * np.pi * 21 * t)) * 0.6
-    env = np.clip((t - 0.12) / 0.1, 0, 1) * np.clip((0.82 - t) / 0.15, 0, 1)
-    sq = bp(saw * stick * env, 260, 2400, 1) * 0.26
-    x += sq
-    # отбойник упора в конце
-    return hp(x, 40.0, 1)
+    x[:d] += bp(RNG.standard_normal(d), 700, 3200, 1) * np.exp(-tt / 0.005) * 0.45 + np.sin(2 * np.pi * 1250 * tt) * np.exp(-tt / 0.008) * 0.18
+    p = int(0.12 * FS)
+    tt2 = np.arange(n - p) / FS
+    x[p:] += np.sin(2 * np.pi * 70 * tt2) * np.exp(-tt2 / 0.06) * 0.5 + bp(RNG.standard_normal(n - p), 120, 700, 1) * np.exp(-tt2 / 0.025) * 0.25
+    return hp(x, 35.0, 1)
 
 
 def make_shift():

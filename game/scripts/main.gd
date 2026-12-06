@@ -909,7 +909,7 @@ func _make_environment() -> void:
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
 	env.reflected_light_source = Environment.REFLECTION_SOURCE_SKY
 	env.tonemap_mode = Environment.TONE_MAPPER_FILMIC
-	env.tonemap_exposure = 1.25
+	env.tonemap_exposure = 1.05
 	env.tonemap_white = 1.6
 	env.fog_enabled = true
 	env.fog_density = 1.0

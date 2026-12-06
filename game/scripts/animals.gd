@@ -86,7 +86,23 @@ func populate_all(label: Label = null) -> void:
 			label.text = "TAIGA\nЗаселение тайги… %d%%" % int(100.0 * float(i) / float(todo.size()))
 		await get_tree().process_frame
 
-func populate_stream_chunk(coord: Vector2i, chunk_seed: int) -> void:
+## slice=true (игровой поток заселения): работа делится по кадрам — 8 порций поиска мест и по одному зверю за кадр
+## (раньше весь участок за один кадр: 50–80 мс на ПК-замере, подвисание каждые несколько секунд езды).
+## Общий rng между кадрами подменяется: чужие обращения к нему не сбивают раскладку участка.
+func _slice_yield(ctx: Array) -> void:
+	if not ctx[0]:
+		return
+	var mine := rng.state
+	rng.state = ctx[1]
+	await get_tree().process_frame
+	ctx[1] = rng.state
+	rng.state = mine
+
+func _spawn_y(ctx: Array, kind: String, p: Vector3, sc: float, gid: int, tag: String) -> Node3D:
+	await _slice_yield(ctx)
+	return _spawn(kind, p, sc, gid, tag)
+
+func populate_stream_chunk(coord: Vector2i, chunk_seed: int, slice := false) -> void:
 	var key := "%d,%d" % [coord.x, coord.y]
 	if _built.has(key):
 		return
@@ -95,6 +111,7 @@ func populate_stream_chunk(coord: Vector2i, chunk_seed: int) -> void:
 		_restore_pending_chunk_animals(key)
 		return
 	streamed_chunks[key] = true
+	var ctx: Array = [slice, rng.state]
 	var previous_seed := rng.seed
 	rng.seed = chunk_seed ^ 0x35A91D7
 	var origin := Vector3(float(coord.x) * 64.0, 0.0, float(coord.y) * 64.0)
@@ -107,6 +124,8 @@ func populate_stream_chunk(coord: Vector2i, chunk_seed: int) -> void:
 	var open_candidates: Array = []
 	var waterside_candidates: Array = []
 	for attempt in range(176):
+		if attempt % 24 == 23:
+			await _slice_yield(ctx)
 		var x := origin.x + rng.randf_range(3.0, 61.0)
 		var z := origin.z + rng.randf_range(3.0, 61.0)
 		var y: float = main.height(x, z)
@@ -156,7 +175,7 @@ func populate_stream_chunk(coord: Vector2i, chunk_seed: int) -> void:
 		var p := center_pos
 		if i > 0:
 			p = _near(center_pos, 7.0)
-		moms.append(_spawn(herd_kind, p, rng.randf_range(0.82, 1.08), group_id, "chunk:%s:herd:%d" % [key, i]))
+		moms.append(await _spawn_y(ctx, herd_kind, p, rng.randf_range(0.82, 1.08), group_id, "chunk:%s:herd:%d" % [key, i]))
 	# Chunks spanning distinct habitats may support a second, smaller local group.
 	# Its species and center are selected from the secondary habitat pool, so a
 	# single chunk can transition from forest animals to open-ground animals.
@@ -177,7 +196,7 @@ func populate_stream_chunk(coord: Vector2i, chunk_seed: int) -> void:
 		var secondary_count := rng.randi_range(1, 2)
 		for secondary_i in range(secondary_count):
 			var secondary_pos := secondary_center if secondary_i == 0 else _near(secondary_center, 5.5)
-			_spawn(secondary_kind, secondary_pos, rng.randf_range(0.84, 1.06), group_id + 4, "chunk:%s:secondary:%d" % [key, secondary_i])	# Riparian encounters are independent of the forest/open-ground pairing:
+			await _spawn_y(ctx, secondary_kind, secondary_pos, rng.randf_range(0.84, 1.06), group_id + 4, "chunk:%s:secondary:%d" % [key, secondary_i])	# Riparian encounters are independent of the forest/open-ground pairing:
 	# small water-edge populations can occur even in otherwise inland chunks
 	# that include a narrow stream corridor.
 	if not waterside_candidates.is_empty() and rng.randf() < 0.16:
@@ -186,7 +205,7 @@ func populate_stream_chunk(coord: Vector2i, chunk_seed: int) -> void:
 		var bank_count := 1 if bank_species == "beaver" else rng.randi_range(1, 2)
 		for bank_i in range(bank_count):
 			var bank_pos := bank_center if bank_i == 0 else _near(bank_center, 4.5)
-			_spawn(bank_species, bank_pos, rng.randf_range(0.86, 1.05), group_id + 5, "chunk:%s:bank:%d" % [key, bank_i])
+			await _spawn_y(ctx, bank_species, bank_pos, rng.randf_range(0.86, 1.05), group_id + 5, "chunk:%s:bank:%d" % [key, bank_i])
 	# Мелкая живность населяет каждый подходящий лесной чанк; белки появляются
 	# только там, где уже создана древесная опора для карабканья.
 	if rng.randf() < 0.96:
@@ -198,7 +217,7 @@ func populate_stream_chunk(coord: Vector2i, chunk_seed: int) -> void:
 		var small_group := rng.randi_range(1, 3)
 		for small_i in range(small_group):
 			var small_pos := small_center if small_i == 0 else _near(small_center, 4.0)
-			_spawn(small_kind, small_pos, rng.randf_range(0.88, 1.08), -1, "chunk:%s:small:%d" % [key, small_i])
+			await _spawn_y(ctx, small_kind, small_pos, rng.randf_range(0.88, 1.08), -1, "chunk:%s:small:%d" % [key, small_i])
 	# Независимые одиночные встречи добавляют разнообразие между стадами:
 	# лесные хищники, росомаха и кабарга имеют собственные предпочтения среды.
 	var forest_k: float = main.forest_density(center_pos.x, center_pos.z)
@@ -217,12 +236,12 @@ func populate_stream_chunk(coord: Vector2i, chunk_seed: int) -> void:
 	if extra_kind != "" and rng.randf() < extra_chance:
 		var extra_pool: Array = bog_candidates if extra_kind == "wolverine" and not bog_candidates.is_empty() else forest_candidates if extra_kind == "lynx" and not forest_candidates.is_empty() else open_candidates if extra_kind == "fox" and not open_candidates.is_empty() else candidates
 		var extra_pos: Vector3 = extra_pool[rng.randi_range(0, extra_pool.size() - 1)]
-		_spawn(extra_kind, extra_pos, rng.randf_range(0.9, 1.1), group_id + 2, "chunk:%s:extra:%s" % [key, extra_kind])
+		await _spawn_y(ctx, extra_kind, extra_pos, rng.randf_range(0.9, 1.1), group_id + 2, "chunk:%s:extra:%s" % [key, extra_kind])
 	# Лиса или волк появляются редко, чтобы не создавать искусственную плотность хищников.
 	if rng.randf() < 0.20:
 		var predator := "fox" if zone_id != 4 or rng.randf() < 0.5 else "wolf"
 		var predator_pos: Vector3 = candidates[rng.randi_range(0, candidates.size() - 1)]
-		moms.append(_spawn(predator, predator_pos, rng.randf_range(0.9, 1.08), group_id + 1, "chunk:%s:predator:0" % key))
+		moms.append(await _spawn_y(ctx, predator, predator_pos, rng.randf_range(0.9, 1.08), group_id + 1, "chunk:%s:predator:0" % key))
 	# Rare ground birds appear on forest edges as a separate encounter from
 	# the ambient airborne flock; deterministic IDs keep them stable when chunks reload.
 	if not forest_candidates.is_empty() and rng.randf() < 0.075:
@@ -230,7 +249,7 @@ func populate_stream_chunk(coord: Vector2i, chunk_seed: int) -> void:
 		var bird_center: Vector3 = forest_candidates[rng.randi_range(0, forest_candidates.size() - 1)]
 		for bird_i in range(bird_group):
 			var bird_pos := bird_center if bird_i == 0 else _near(bird_center, 5.0)
-			_spawn("capercaillie", bird_pos, rng.randf_range(0.88, 1.06), group_id + 3, "chunk:%s:groundbird:%d" % [key, bird_i])
+			await _spawn_y(ctx, "capercaillie", bird_pos, rng.randf_range(0.88, 1.06), group_id + 3, "chunk:%s:groundbird:%d" % [key, bird_i])
 	_chunk_young(key, chunk_seed, moms)
 	rng.seed = previous_seed
 
@@ -608,7 +627,10 @@ const ANIMAL_BUDGET_US := 4500   # потолок времени на тики �
 var _rot := 0
 var stream_enabled := OS.get_environment("NO_STREAM") == ""   # NO_STREAM=1 — для A/B-замеров
 var _stream_acc := 0.0
+var _pop_busy := false
 func _stream_chunks(hp: Vector3, delta: float) -> void:
+	if _pop_busy:
+		return
 	_stream_acc -= delta
 	if _stream_acc > 0.0:
 		return
@@ -632,7 +654,9 @@ func _stream_chunks(hp: Vector3, delta: float) -> void:
 				best = Vector2i(cx, cz)
 	if bd < 1.0e11:
 		var cs: int = hash(Vector3i(int(main.map_seed) & 0x7fffffff, best.x, best.y))
-		populate_stream_chunk(best, cs)
+		_pop_busy = true
+		await populate_stream_chunk(best, cs, true)
+		_pop_busy = false
 
 func _process(delta: float) -> void:
 	if main == null or main.hero == null or main.get("boot_done") == false:

@@ -92,7 +92,12 @@ static func tile_step(job: Dictionary, budget_us: int) -> bool:
 		var fd: float = main.forest_density(x, z)
 		var mud := clampf((wy + 1.2 - y) / 1.5, 0.0, 1.0)
 		var leaves := clampf(main.n_detail.get_noise_2d(x * 2.0, z * 2.0) * 0.8 + fd * 0.5, 0.0, 1.0)
-		col[i] = Color(fd, mud, leaves)
+		var road_a := 1.0
+		if main.road != null and main.road.station_mode:
+			var rdd: float = main.road.dist(x, z)
+			if rdd < 12.0:
+				road_a = 1.0 - clampf(main.road.trail_k(x, z, rdd).x, 0.0, 1.0)
+		col[i] = Color(fd, mud, leaves, road_a)
 		var zn: int = zone_h(main, x, z, y)
 		zu[i] = Vector2(1.0 if zn == 1 else 0.0, 1.0 if zn == 2 else 0.0)
 		zu2[i] = Vector2(clampf(swamp_depth(main, x, z, y) / 1.45, 0.0, 1.0) if zn == 2 else 0.0, 1.0 if zn == 4 else 0.0)

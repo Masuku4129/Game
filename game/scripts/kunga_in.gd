@@ -18,7 +18,7 @@ const HEATER_POS := Vector2(-0.98, 1.85)   # отопитель (x, z) — вн�
 var vehicle
 var main: Node3D
 var inside := false
-var heater := false
+var heater := true
 var org := Vector3.ZERO
 var root_i: Node3D
 var _walls: Array = []
@@ -906,7 +906,7 @@ func outside_pos() -> Vector3:
 func warm_bonus() -> float:
 	if not inside:
 		return 0.0
-	return 0.3 + (0.25 if heater and vehicle.fuel > 0.0 else 0.0)
+	return 0.3 + (0.4 if heater and vehicle.fuel > 0.0 else 0.0)
 
 func toggle_heater() -> void:
 	heater = not heater
@@ -927,7 +927,7 @@ func actions() -> Array:
 
 func _process(delta: float) -> void:
 	_t += delta
-	if heater and vehicle.fuel > 0.0:
+	if heater and inside and vehicle.fuel > 0.0:
 		vehicle.fuel = maxf(0.0, vehicle.fuel - vehicle.FUEL_MAX * 0.00003 * delta)
 		if vehicle.fuel <= 0.0:
 			heater = false

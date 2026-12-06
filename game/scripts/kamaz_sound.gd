@@ -344,7 +344,7 @@ func update(state, delta: float) -> void:
 	_loop("wind", wind * 0.4, 0.9 + 0.25 * clampf(spd / 9.0, 0.0, 1.0), delta, 3.0)
 
 	# ---------- тормоза: скрип колодок на малой скорости при торможении
-	var brk := _ss(0.25, 0.7, brake) * _ss(0.4, 1.2, spd) * (1.0 - _ss(3.5, 7.0, spd)) * 0.24
+	var brk := _ss(0.25, 0.7, brake) * _ss(0.4, 1.2, spd) * (1.0 - _ss(3.5, 7.0, spd)) * 0.05
 	if not driving:
 		brk = 0.0
 	_loop("brake", brk, 0.78 + 0.45 * clampf(spd / 4.0, 0.0, 1.0), delta, 10.0)

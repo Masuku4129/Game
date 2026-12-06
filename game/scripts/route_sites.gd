@@ -797,12 +797,8 @@ func _build_dress() -> void:
 		var chunk: Array = poles.slice(g, mini(poles.size(), g + 7))
 		_pole_run(dr, chunk)
 		g += 6
-	# --- знаки: километровые щиты «Метеостанция N км», шевроны на поворотах ---
-	var k_i := 400
-	while k_i < n - 200:
-		_sign_km(dr, k_i, (float(n) - float(k_i)) / 1000.0)
-		k_i += 400
-	_chevrons(dr)
+	# указатели (километровые щиты, шевроны) убраны по просьбе игрока: дорогу ищем по колее и вешкам
+
 
 func _pole_run(parent: Node3D, pts: Array) -> void:
 	if pts.size() < 1:

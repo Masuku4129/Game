@@ -25,6 +25,12 @@ func _run() -> void:
 	if "budget_scale" in ws:
 		ws.budget_scale = 1.0 / slow
 	var h = m.hero
+	# BENCH_OFF=animals,weather,… — отключить обработку узлов main (поиск источника провалов кадра)
+	for nm in OS.get_environment("BENCH_OFF").split(",", false):
+		var nd = m.get(nm)
+		if nd is Node:
+			(nd as Node).process_mode = Node.PROCESS_MODE_DISABLED
+			print("OFF ", nm)
 	# ждём, пока очередь опустеет на старте
 	for i in 600:
 		await process_frame
