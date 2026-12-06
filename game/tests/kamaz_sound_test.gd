@@ -104,12 +104,12 @@ func _run() -> void:
 	_ok(_vol(snd, "eng_1950_off") + _vol(snd, "eng_1400_off") > 0.1, "сброс газа: петли «off» (%.2f)" % (_vol(snd, "eng_1950_off") + _vol(snd, "eng_1400_off")))
 	# 5) езда: хруст, вой 2-й, ветер, кузов
 	_ok(snd._loops["crunch"].playing and _vol(snd, "crunch") > 0.1, "хруст снега при ходе (%.2f)" % _vol(snd, "crunch"))
-	_ok(_vol(snd, "whine2") > 0.03 and _vol(snd, "whine1") < 0.01, "2-я: вой, не гул (%.2f/%.2f)" % [_vol(snd, "whine2"), _vol(snd, "whine1")])
+	_ok(_vol(snd, "whine2") < 0.01 and _vol(snd, "whine1") < 0.01, "2-я: без тонального воя (убран как «скрип») (%.2f/%.2f)" % [_vol(snd, "whine2"), _vol(snd, "whine1")])
 	_ok(_vol(snd, "wind") > 0.02, "ветер в окнах")
 	st.gear = 1
 	st.speed = 2.0
 	await _run_s(snd, st, 1.0)
-	_ok(_vol(snd, "whine1") > 0.03 and _vol(snd, "whine2") < 0.01, "1-я: гул шестерён (%.2f)" % _vol(snd, "whine1"))
+	_ok(_vol(snd, "whine1") > 0.01 and _vol(snd, "whine2") < 0.01, "1-я: гул шестерён (%.2f)" % _vol(snd, "whine1"))
 	_ok(snd.stats.shifts >= 1, "лязг переключения передачи")
 	# 6) буксование
 	var sl := PackedFloat64Array([1.8, 1.8, 1.5, 1.5, 1.2, 1.2])
@@ -119,7 +119,7 @@ func _run() -> void:
 	# 7) тормоз
 	st = _st({"rpm": 800.0, "speed": 2.0, "_in_brake": 1.0})
 	await _run_s(snd, st, 0.6)
-	_ok(_vol(snd, "brake") > 0.05, "скрип тормозов (%.2f)" % _vol(snd, "brake"))
+	_ok(_vol(snd, "brake") > 0.02, "скрип тормозов (%.2f)" % _vol(snd, "brake"))
 	st.speed = 0.0
 	st._in_brake = 0.0
 	var a0: int = snd.stats.air

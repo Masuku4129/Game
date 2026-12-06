@@ -31,7 +31,7 @@ const TRAVEL_UP := 0.2
 const TRAVEL_DOWN := 0.24
 const N_STATIC := MASS * G / 6.0
 # --- трансмиссия ---
-const RATIO := {1: 44.0, 2: 20.0, 3: 88.0}   # полное передаточное число (КПП × раздатка × главная); 3 — пониженный ряд для подъёмов и глубокого снега (автоматически)
+const RATIO := {1: 44.0, 2: 20.0, 3: 88.0, 4: 12.0}   # полное передаточное число (КПП × раздатка × главная); 3 — пониженный ряд для подъёмов и глубокого снега (автоматически)
 const ETA := 0.85
 const RPM_IDLE := 700.0
 const RPM_MAX := 2600.0
@@ -261,9 +261,9 @@ func _build_interior() -> void:
 	for sx in [-1.02, 1.02]:
 		_prim(A, box.call(Vector3(0.06, 0.8, 1.35)), T.call(Vector3(sx, 1.85, -2.7)), panel)
 		_prim(A, box.call(Vector3(0.09, 0.07, 1.0)), T.call(Vector3(sx * 0.985, 1.98, -2.7)), dark)   # подлокотник
-	_prim(A, box.call(Vector3(2.05, 0.06, 1.55)), T.call(Vector3(0, 2.95, -2.65)), Color(0.34, 0.35, 0.30))
+	_prim(A, box.call(Vector3(1.9, 0.05, 1.45)), T.call(Vector3(0, 2.84, -2.65)), Color(0.34, 0.35, 0.30))
 	for sx in [-0.55, 0.55]:
-		_prim(A, box.call(Vector3(0.5, 0.03, 0.22)), T.call(Vector3(sx, 2.86, -3.2), 0.25), dark)
+		_prim(A, box.call(Vector3(0.5, 0.03, 0.22)), T.call(Vector3(sx, 2.76, -3.2), 0.25), dark)
 	_prim(A, box.call(Vector3(2.05, 1.5, 0.08)), T.call(Vector3(0, 2.0, -1.88)), panel)
 	# коврики и ящики за сиденьями: спальник, аптечка, ящик с инструментом
 	_prim(A, box.call(Vector3(1.9, 0.2, 0.5)), T.call(Vector3(0, 1.55, -1.64)), seat)
@@ -563,7 +563,7 @@ func do_action() -> void:
 		_board()
 
 func shift_gear() -> void:
-	gear = 2 if gear == 1 else 1
+	gear = 2 if gear == 1 else 1   # ручное переключение: понижающая/обычная; 4-ю включает автомат
 	_refresh_ui()
 
 func toggle_diff() -> void:
@@ -576,7 +576,7 @@ func toggle_diff() -> void:
 func warm_bonus() -> float:
 	var w := 0.0
 	if driving and heater and not broken:
-		w = 0.62   # печка кабины реально прогревает: при -25 °C держит около 0.5 тепла (раньше +0.22 не хватало даже до «не мёрзнете»)
+		w = 0.8   # печка кабины реально прогревает: при -25 °C держит около 0.5 тепла (раньше +0.22 не хватало даже до «не мёрзнете»)
 	if kunga != null:
 		w = maxf(w, kunga.warm_bonus())
 	return w
@@ -736,6 +736,11 @@ func _auto(delta: float) -> void:
 		if gear == 2:
 			if v < 1.9 or (snow_k > 0.75 and v < 4.5) or _lowacc_t > 0.8:
 				want = 1
+			elif v > 6.6 and snow_k < 0.3 and not stuck and slope < 0.05:
+				want = 4
+		elif gear == 4:
+			if v < 4.3 or snow_k > 0.5 or stuck or slope > 0.08 or _lowacc_t > 0.6:
+				want = 2
 		elif gear == 1:
 			if v > 3.3 and snow_k < 0.55 and not stuck and slope < 0.06:
 				want = 2
@@ -775,6 +780,7 @@ var _ice_t := 0.0
 var _ice_br_t := 0.0    # после провала льда колёса в воде: сцепление хуже, время, с
 
 func _stall_tick(dt: float) -> void:
+	main.veg_lite = driving and absf(speed) > 2.0
 	if driving and _in_gas > 0.3 and absf(speed) < 0.25 and _dig_t <= 0.0:
 		_stall_t += dt
 	else:

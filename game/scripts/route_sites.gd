@@ -144,7 +144,8 @@ static func plan(road, main: Node3D) -> void:
 		road.sites.append({"id": sp["id"], "name": sp["name"], "kind": kind, "i": bi, "side": bside, "pos": Vector3(p.x, h, p.y), "yaw": yaw, "r": float(sp["r"]), "c": c, "score": best})
 		road.plats.append([c.x, c.y, float(sp["r"]), h, 24.0])
 		road.pads.append([c.x, c.y, float(sp["r"]) * 0.6])
-		if kind == "fork":
+		# тупиковая ветка с завалом убрана: игрок принимал её за «дорога ведёт в тупик»
+		if kind == "fork" and false:
 			_plan_spur(road, main, road.sites[road.sites.size() - 1], bi, t)
 
 ## Тупиковая ветка от развилки: уходит наружу поворота и упирается в снежный завал.

@@ -499,7 +499,7 @@ static func veg_begin(main: Node3D, cx: int, cz: int, rules: Array, var_counts: 
 	var eco = main.eco.fork()
 	eco.set_tile(tile)
 	return {"main": main, "eco": eco, "cx": cx, "cz": cz, "rules": rules, "vc": var_counts, "tile": tile, "q": 0, "ri": -1,
-		"data": PackedFloat32Array(), "n": 0, "trees": 0, "rng": null, "fl": {}, "serial": 0, "out": {}}
+		"data": PackedFloat32Array(), "n": 0, "trees": 0, "rng": null, "fl": {}, "serial": 0, "out": {}, "lite": bool(main.get("veg_lite"))}
 
 static func veg_step(job: Dictionary, budget_us: int) -> bool:
 	var t0 := Time.get_ticks_usec()
@@ -547,6 +547,8 @@ static func veg_step(job: Dictionary, budget_us: int) -> bool:
 					attempts = int(round(float(attempts) * main.FOREST_DENSITY_V3))
 				var v3_tree: bool = kind in main.TREE_KINDS and rule.begins_with("e_")
 				var is_tree: bool = kind in main.TREE_KINDS
+				if bool(job.get("lite", false)) and not is_tree:
+					attempts = maxi(1, attempts / 10)   # КамАЗ едет: кусты, трава, мусор — в 10 раз реже (деревья остаются)
 				var spaced: bool = is_tree or kind in NO_SPACING
 				var sc: Vector2 = r[2]
 				var k0: int = job["k"]

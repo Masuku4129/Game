@@ -78,6 +78,25 @@ static func build() -> Node3D:
 		idx.resize(ni)
 		for i in ni:
 			idx[i] = ib[i * 2] | (ib[i * 2 + 1] << 8)
+		# куски крыла, попавшие в сетку колеса (радиус больше шины), отделяем: иначе они вращаются и «отрываются» от корпуса
+		var fend := PackedInt32Array()
+		if nm.begins_with("wheel_"):
+			var keep := PackedInt32Array()
+			for t in range(0, ni, 3):
+				var rmax := 0.0
+				for k in 3:
+					var vv: Vector3 = vs[idx[t + k]]
+					rmax = maxf(rmax, Vector2(vv.y, vv.z).length())
+				var dst: PackedInt32Array = fend if rmax > 0.645 else keep
+				dst.append(idx[t])
+				dst.append(idx[t + 1])
+				dst.append(idx[t + 2])
+				if rmax > 0.645:
+					fend = dst
+				else:
+					keep = dst
+			idx = keep
+			ni = idx.size()
 		# три поверхности: корпус, фары, габариты — по свечению первой вершины треугольника
 		var groups: Array = [PackedInt32Array(), PackedInt32Array(), PackedInt32Array()]
 		for t in range(0, ni, 3):
@@ -113,8 +132,47 @@ static func build() -> Node3D:
 		holder.position = pv
 		if nm.begins_with("wheel_"):
 			mi.name = "spin"
+			# колесо двустороннее и с тёмной «заливкой» диска: при повороте не видно пустоты внутри
+			var bb: AABB = mesh.get_aabb()
+			for si in mesh.get_surface_count():
+				var m2 := (mesh.surface_get_material(si) as StandardMaterial3D).duplicate() as StandardMaterial3D
+				m2.cull_mode = BaseMaterial3D.CULL_DISABLED
+				mesh.surface_set_material(si, m2)
+			var cyl := CylinderMesh.new()
+			cyl.top_radius = 0.5
+			cyl.bottom_radius = 0.5
+			cyl.height = bb.size.x * 0.9
+			cyl.radial_segments = 14
+			cyl.rings = 1
+			var cm := StandardMaterial3D.new()
+			cm.albedo_color = Color(0.07, 0.07, 0.075)
+			cm.roughness = 1.0
+			cyl.material = cm
+			var fill := MeshInstance3D.new()
+			fill.mesh = cyl
+			fill.name = "fill"
+			fill.rotation = Vector3(0, 0, PI / 2)
+			fill.position = Vector3(bb.position.x + bb.size.x * 0.5, 0, 0)
+			mi.add_child(fill)
 		holder.add_child(mi)
 		root.add_child(holder)
+		if not fend.is_empty():
+			var fm := ArrayMesh.new()
+			var fa := []
+			fa.resize(Mesh.ARRAY_MAX)
+			fa[Mesh.ARRAY_VERTEX] = vs
+			fa[Mesh.ARRAY_NORMAL] = ns
+			fa[Mesh.ARRAY_TEX_UV] = uvs
+			fa[Mesh.ARRAY_INDEX] = fend
+			fm.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, fa)
+			fm.surface_set_material(0, mat_body)
+			var fh := Node3D.new()
+			fh.name = "fender_" + nm
+			fh.position = pv
+			var fmi := MeshInstance3D.new()
+			fmi.mesh = fm
+			fh.add_child(fmi)
+			root.add_child(fh)
 	return root
 
 static func _s8(b: int) -> float:

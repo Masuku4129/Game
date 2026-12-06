@@ -629,8 +629,8 @@ var stream_enabled := OS.get_environment("NO_STREAM") == ""   # NO_STREAM=1 — 
 var _stream_acc := 0.0
 var _pop_busy := false
 func _stream_chunks(hp: Vector3, delta: float) -> void:
-	if _pop_busy:
-		return
+	if _pop_busy or bool(main.get("veg_lite")):
+		return   # пока КамАЗ едет, новых зверей не заселяем (догонит на остановке)
 	_stream_acc -= delta
 	if _stream_acc > 0.0:
 		return

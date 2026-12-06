@@ -12,6 +12,7 @@ const STATION_START := Vector3(0.0, 0.0, 1340.0)   # старт у южного 
 var streamed := false      # gen_ver >= 5: рельеф и растительность кусками вокруг героя (world_scene.gd)
 var wscene: Node3D
 var station: Node3D        # station.gd: полярная станция (только «Станция»)
+var veg_lite := false       # КамАЗ едет: чанки строятся облегчённо (мелкая растительность в 10 раз реже), зверей не заселяем
 var route: Node3D          # route_sites.gd: места вдоль дороги, ЛЭП, вешки, знаки (только «Станция»)
 const PENDING_SEED_PATH := "user://pending_world_seed.txt"
 var map_seed: int = MAP_SEED
@@ -1604,14 +1605,18 @@ func _update_stats(dt: float) -> void:
 	# --- build: костёр, шалаш, изба с печью греют; укрытие ослабляет ветер ---
 	if camp != null:
 		target_w = clampf(target_w + camp.warm_bonus() + weather.wind * 0.05 * (1.0 - camp.wind_k()), 0.02, 0.98)
+	var veh_heat := 0.0
 	if vehicle != null:
-		target_w = clampf(target_w + vehicle.warm_bonus(), 0.02, 0.98)
+		veh_heat = vehicle.warm_bonus()
+		if veh_heat > 0.0:
+			# в закрытой кабине/кунге ветер не дует: возвращаем его вычет и греем быстрее
+			target_w = clampf(target_w + veh_heat + weather.wind * 0.05, 0.02, 0.98)
 	if station != null:
 		target_w = clampf(target_w + station.warm_bonus(), 0.02, 0.98)
 	# --- /build ---
 	if survival != null:
 		survival.tick(dt)
-	warmth = lerpf(warmth, target_w, 0.01 * dt * 4.0)
+	warmth = lerpf(warmth, target_w, 0.01 * dt * (12.0 if veh_heat > 0.0 and target_w > warmth else 4.0))
 	if hero.moving:
 		# шаг почти не утомляет; бег, лазание и плавание — заметно
 		var drain := 0.0015

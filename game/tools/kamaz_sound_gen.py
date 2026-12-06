@@ -267,6 +267,24 @@ def make_whine(base, harm, L=FS * 2, mod=6.0, seed=70):
 
 
 # --------------------------------------------------------------------------- разовые
+def _seam(x, ms=25.0, cyc=None):
+    """Бесшовная петля. Обрезаем ЦЕЛОЕ число циклов зажигания (cyc — длина цикла в семплах), иначе фаза двигателя скачет на каждом круге;
+    начало плавно подмешивается к срезанному хвосту, который отличается ровно на целое число циклов."""
+    n = int(ms / 1000.0 * FS)
+    if len(x) < 6 * n:
+        return x
+    if cyc is None:
+        trim = n
+    else:
+        trim = int(round(np.ceil(n / cyc) * cyc))
+    fi = np.sin(np.linspace(0, np.pi / 2, n))
+    fo = np.cos(np.linspace(0, np.pi / 2, n))
+    L = len(x)
+    y = x[:L - trim].copy()
+    y[:n] = x[:n] * fi + x[L - trim:L - trim + n] * fo
+    return y
+
+
 def make_starter():
     """Стартёр: щелчок втягивающего реле, раскрутка с компрессионными «ту-ту-ту» (4/оборот), вой бендикса; кончается за миг до схватывания."""
     rng = np.random.default_rng(81)
@@ -409,18 +427,20 @@ def main():
         import kamaz_engine_psola as KP
         from scipy.signal import butter as _bt, sosfiltfilt as _sf
         srcs = {"on": KP.Source(KP.load_ogg(load_ogg, FS), FS), "off": KP.Source(KP.load_ogg(idle_ogg, FS), FS)}
-        hp_sos = _bt(2, 700.0, btype="high", fs=FS, output="sos")
+        hp_sos = _bt(2, 1500.0, btype="high", fs=FS, output="sos")
+        lp_sos = _bt(2, 7000.0, btype="low", fs=FS, output="sos")
         for rpm, _nc in bands:
             k = (rpm - 700.0) / 1850.0
             for name in ("on", "off"):
                 y = KP.render(srcs[name], float(rpm))
                 # с ростом оборотов двигатель звучит ярче и громче (в записях обороты постоянны)
-                y = y + (0.9 * k) * _sf(hp_sos, y)
+                y = y + (0.22 * k) * _sf(hp_sos, y)      # было 0.9 с срезом 700 Гц: визгливый «скрип» на скорости
+                y = _sf(lp_sos, y)
                 y = y - np.mean(y)
                 tgt = (0.16 if name == "on" else 0.11) * (1.0 + 0.55 * k)
                 eng[(rpm, name)] = y * (tgt / max(np.sqrt(np.mean(y ** 2)), 1e-9))
         for (rpm, name), x in eng.items():
-            sounds["eng_%d_%s" % (rpm, name)] = (np.clip(x * 1.6, -0.97, 0.97), True)
+            sounds["eng_%d_%s" % (rpm, name)] = (_seam(np.tanh(x * 1.7) * 0.80, cyc=FS * 120.0 / rpm), True)   # мягкий лимитер вместо жёсткого клиппинга (был ±0.97 «квадрат»)
     else:
         for rpm, nc in bands:
             for name, load in (("on", 1.0), ("off", 0.0)):
