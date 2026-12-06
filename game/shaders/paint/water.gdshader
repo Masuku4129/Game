@@ -2,7 +2,8 @@ shader_type spatial;
 render_mode blend_mix, depth_draw_never, cull_disabled, specular_schlick_ggx;
 // Прозрачная река: у берега видно дно, глубже — бирюзово-зелёная толща, блики мазками.
 // глубина из карты высот рельефа (на телефоне буфер глубины недоступен прозрачным)
-uniform sampler2D hmap : filter_linear, repeat_disable;
+uniform sampler2D hmap : filter_linear, repeat_enable;
+uniform float torus = 0.0;     // 1: hmap — «бублик» 384² с периодом hsize (потоковый мир)
 uniform float hsize = 512.0;
 uniform vec3 shallow = vec3(0.22, 0.36, 0.32);
 uniform vec3 deep = vec3(0.045, 0.15, 0.17);
@@ -110,7 +111,7 @@ void fragment() {
 	if (in_zone(wp.xz) != (strip > 0.5)) {
 		discard;
 	}
-	float gy = texture(hmap, wp.xz / hsize + 0.5).r;
+	float gy = texture(hmap, torus > 0.5 ? wp.xz / hsize + vec2(0.5 / 384.0) : wp.xz / hsize + 0.5).r;
 	float depth = clamp(wp.y - gy, 0.0, 10.0);
 	float k = smoothstep(0.0, 2.2, depth);
 	vec2 flow = vec2(TIME * 0.35, 0.0);

@@ -73,8 +73,9 @@ func _ready() -> void:
 	m.set_shader_parameter("track_near", ttex)
 	m.set_shader_parameter("track_span", SPAN)
 	m.set_shader_parameter("track_life", LIFE)
-	m.set_shader_parameter("tsize", main.SIZE)
-	m.set_shader_parameter("tseg", float(main.SEG))
+	if not main.streamed:
+		m.set_shader_parameter("tsize", main.SIZE)
+		m.set_shader_parameter("tseg", float(main.SEG))
 	m.set_shader_parameter("track_res", TEX)
 	m.set_shader_parameter("track_r", VIS_R)
 	_test = OS.get_environment("TRACKS_TEST")
@@ -84,6 +85,9 @@ func _ready() -> void:
 
 ## Карта сугробов и грязи по вершинам сетки земли (та же разбивка, что у меша).
 func _build_field() -> void:
+	if main.streamed:
+		_build_field_torus()
+		return
 	fn = main.SEG + 1
 	fstep = main.SIZE / main.SEG
 	half = main.SIZE * 0.5
@@ -141,6 +145,76 @@ func _build_field() -> void:
 	field_tex = ImageTexture.create_from_image(img)
 	main.terrain_mat.set_shader_parameter("field_tex", field_tex)
 
+## «Станция»: карта поля — бублик 384² (период 512 м, шаг 4/3 м), чанк заполняет свои 96×96 клеток при загрузке.
+## Износ (тропы) вне загруженной области не хранится: при повторной загрузке чанка клетки свежие.
+const TORUS := 384
+const PERC := 96
+var streamed := false
+var _nz: FastNoiseLite
+var _nm: FastNoiseLite
+
+func _build_field_torus() -> void:
+	streamed = true
+	fn = TORUS
+	fstep = 512.0 / TORUS
+	half = 256.0
+	fdata.resize(fn * fn * 4)
+	for i in fn * fn:
+		fdata[i * 4 + 3] = 255
+	_nz = FastNoiseLite.new()
+	_nz.seed = 7311
+	_nz.frequency = 0.045
+	_nz.fractal_octaves = 3
+	_nm = FastNoiseLite.new()
+	_nm.seed = 913
+	_nm.frequency = 0.035
+	_nm.fractal_octaves = 2
+	field_tex = ImageTexture.create_from_image(Image.create_from_data(fn, fn, false, Image.FORMAT_RGBA8, fdata))
+	main.terrain_mat.set_shader_parameter("field_tex", field_tex)
+	if main.wscene != null:
+		for k in main.wscene.tiles:
+			fill_chunk(k, main.wscene.tiles[k])
+		main.wscene.on_chunk_ready = fill_chunk
+	_wear_dirty = true
+
+func fill_chunk(k: Vector2i, tile: Dictionary) -> void:
+	var wy: float = main.WATER_Y
+	var wdir := Vector2(1.0, 0.3).normalized()
+	var WC = main.wscene.WC
+	for jz in PERC:
+		for jx in PERC:
+			var x: float = float(k.x * PERC + jx) * fstep
+			var z: float = float(k.y * PERC + jz) * fstep
+			var y: float = WC.th(tile, x, z)
+			var gx: float = (WC.th(tile, x + fstep, z) - WC.th(tile, x - fstep, z)) / (2.0 * fstep)
+			var gz: float = (WC.th(tile, x, z + fstep) - WC.th(tile, x, z - fstep)) / (2.0 * fstep)
+			var ny := 1.0 / sqrt(1.0 + gx * gx + gz * gz)
+			var fd: float = WC.tfd(tile, x, z)
+			var avg: float = (WC.th(tile, x + 4.0, z) + WC.th(tile, x - 4.0, z) + WC.th(tile, x, z + 4.0) + WC.th(tile, x, z - 4.0)) * 0.25
+			var hollow := clampf((avg - y) * 0.35, -0.3, 0.4)
+			var lee := clampf(-(gx * wdir.x + gz * wdir.y) * 3.0, -0.5, 0.8)
+			var dn := _nz.get_noise_2d(x, z) * 0.5 + 0.5
+			var drift := lerpf(1.0, 0.28, fd) * (0.45 + dn * 0.75) * (1.0 + lee * 0.6) + hollow
+			drift *= smoothstep(0.62, 0.9, ny)
+			drift *= smoothstep(wy + 0.3, wy + 1.3, y)
+			drift = clampf(drift, 0.0, 1.4)
+			var low := smoothstep(wy + 2.2, wy + 0.5, y)
+			var mn := _nm.get_noise_2d(x, z) * 0.5 + 0.5
+			var patch := smoothstep(0.62, 0.78, mn + hollow * 0.4) * (1.0 - fd * 0.6)
+			var mf := clampf(maxf(low * 0.95, patch), 0.0, 1.0) * smoothstep(0.85, 0.96, ny)
+			var i := (posmod(k.y * PERC + jz, fn) * fn + posmod(k.x * PERC + jx, fn)) * 4
+			fdata[i] = int(clampf(fd, 0.0, 1.0) * 255.0)
+			fdata[i + 1] = int(drift / 1.4 * 255.0)
+			fdata[i + 2] = int(mf * 255.0)
+			fdata[i + 3] = 255
+			if main.road != null and main.road.on:
+				var rd: float = main.road.dist(x, z)
+				if rd <= main.road.HALF_W * 1.45:
+					var rw: float = 0.85 * (1.0 - smoothstep(main.road.HALF_W * 0.7, main.road.HALF_W * 1.45, rd))
+					fdata[i + 3] = int(round((1.0 - rw) * 255.0))
+	_wear_dirty = true
+	_wear_t = 0.0
+
 func _build_patch() -> void:
 	var m := CELLS + 1
 	var e := SPAN / CELLS
@@ -178,6 +252,24 @@ func _build_patch() -> void:
 
 ## Значение канала ch карты поля в точке (по тем же треугольникам, что и меш).
 func _field(x: float, z: float, ch: int) -> float:
+	if streamed:
+		var tx := x / fstep
+		var tz := z / fstep
+		var ix0 := floori(tx)
+		var iz0 := floori(tz)
+		var ax := tx - ix0
+		var az := tz - iz0
+		var x0 := posmod(ix0, fn)
+		var x1 := posmod(ix0 + 1, fn)
+		var z0 := posmod(iz0, fn)
+		var z1 := posmod(iz0 + 1, fn)
+		var va := float(fdata[(z0 * fn + x0) * 4 + ch])
+		var vb := float(fdata[(z0 * fn + x1) * 4 + ch])
+		var vc := float(fdata[(z1 * fn + x0) * 4 + ch])
+		var vd := float(fdata[(z1 * fn + x1) * 4 + ch])
+		if ax + az <= 1.0:
+			return (va + ax * (vb - va) + az * (vc - va)) / 255.0
+		return (vd + (1.0 - ax) * (vc - vd) + (1.0 - az) * (vb - vd)) / 255.0
 	var gx := clampf((x + half) / fstep, 0.0, fn - 1.0001)
 	var gz := clampf((z + half) / fstep, 0.0, fn - 1.0001)
 	var ix := int(gx)
@@ -245,19 +337,25 @@ func wear_at(x: float, z: float) -> float:
 
 ## Добавить износ в круге радиуса r (по узлам сетки поля), не выше cap.
 func add_wear(x: float, z: float, r: float, amount: float, cap: float = 1.0) -> void:
-	var i0 := maxi(0, int(floor((x - r + half) / fstep)))
-	var i1 := mini(fn - 1, int(ceil((x + r + half) / fstep)))
-	var j0 := maxi(0, int(floor((z - r + half) / fstep)))
-	var j1 := mini(fn - 1, int(ceil((z + r + half) / fstep)))
+	var off := 0.0 if streamed else half
+	var i0 := int(floor((x - r + off) / fstep))
+	var i1 := int(ceil((x + r + off) / fstep))
+	var j0 := int(floor((z - r + off) / fstep))
+	var j1 := int(ceil((z + r + off) / fstep))
+	if not streamed:
+		i0 = maxi(0, i0)
+		j0 = maxi(0, j0)
+		i1 = mini(fn - 1, i1)
+		j1 = mini(fn - 1, j1)
 	for j in range(j0, j1 + 1):
 		for i in range(i0, i1 + 1):
-			var px := i * fstep - half
-			var pz := j * fstep - half
+			var px := i * fstep - off
+			var pz := j * fstep - off
 			var d := Vector2(px - x, pz - z).length()
 			var rr := r + fstep * 0.5
 			if d > rr:
 				continue
-			var k := (j * fn + i) * 4 + 3
+			var k := (posmod(j, fn) * fn + posmod(i, fn)) * 4 + 3
 			var w := 1.0 - float(fdata[k]) / 255.0
 			if w >= cap:
 				continue

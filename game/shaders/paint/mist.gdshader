@@ -3,7 +3,8 @@ render_mode blend_mix, depth_draw_never, cull_disabled, unshaded, shadows_disabl
 // Стелющийся туман: несколько полупрозрачных слоёв у земли. Лежит только в низинах и над рекой —
 // толщина под слоем берётся из карты высот (на телефоне прозрачным буфер глубины недоступен).
 // Клочья плывут по ветру, у края области слой растворяется в общей дымке.
-uniform sampler2D hmap : filter_linear, repeat_disable;
+uniform sampler2D hmap : filter_linear, repeat_enable;
+uniform float torus = 0.0;
 uniform float hsize = 512.0;
 uniform float water_y = -2.0;
 uniform float mist = 0.0;
@@ -34,7 +35,7 @@ void vertex() {
 }
 
 void fragment() {
-	float gh = texture(hmap, wp.xz / hsize + 0.5).r;
+	float gh = texture(hmap, torus > 0.5 ? wp.xz / hsize + vec2(0.5 / 384.0) : wp.xz / hsize + 0.5).r;
 	float gy = max(gh, water_y);
 	float above = wp.y - gy;
 	// слой виден там, где земля под ним: мягко у самой земли, гуще в глубоких низинах

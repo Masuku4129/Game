@@ -186,6 +186,8 @@ func surface_y(x: float, z: float) -> float:
 	return y + 0.008
 
 func _tri_h(x: float, z: float) -> float:
+	if main.streamed:
+		return main.grid_height(x, z)
 	var hs: PackedFloat32Array = main.terrain_hs
 	var seg: int = main.SEG
 	var n := seg + 1

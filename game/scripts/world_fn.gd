@@ -15,12 +15,14 @@ const WATER_Y := -2.0
 const LAKE_CELL := 1000.0
 const POND_CELL := 200.0
 const BOG_CELL := 64.0
-const EDGE0 := 4700.0             # начало скальной стены края мира
-const EDGE1 := 4760.0
-const EDGE_FOG0 := 4560.0         # туман/бурелом перед стеной
+
 const CREEKS := 8
 
 var seed := 0
+var half := HALF                  # половина мира: 5000 (gen_ver 4) или 1500 («Станция», gen_ver 5)
+var EDGE0 := 4700.0               # начало скальной стены края мира
+var EDGE1 := 4760.0
+var EDGE_FOG0 := 4560.0           # туман/бурелом перед стеной
 var n_ridge := FastNoiseLite.new()
 var n_mount := FastNoiseLite.new()
 var n_reg_wet := FastNoiseLite.new()
@@ -30,8 +32,18 @@ var n_shape := FastNoiseLite.new()
 var creeks: Array = []            # [{x0, p1, p2, p3, w, north, lake: Vector3(x, z, r)}]
 var creek_lakes: Array = []       # Vector3(x, z, r): озёра на ручьях (приток в большое озеро)
 
-func setup(map_seed: int) -> void:
+func setup(map_seed: int, world_half: float = HALF) -> void:
 	seed = map_seed
+	half = world_half
+	if half < 2000.0:   # карта 3×3 км: стена тоньше, дорога подходит к самому краю
+		EDGE0 = half - 110.0
+		EDGE1 = half - 50.0
+		EDGE_FOG0 = half - 230.0
+	else:
+		EDGE0 = half - 300.0
+		EDGE1 = half - 240.0
+		EDGE_FOG0 = half - 440.0
+	var sc := half / HALF               # масштаб расстановки ручьёв под размер мира
 	n_ridge.seed = map_seed + 3101; n_ridge.frequency = 0.00052; n_ridge.fractal_octaves = 3
 	n_mount.seed = map_seed + 3203; n_mount.frequency = 0.00030; n_mount.fractal_octaves = 2
 	n_reg_wet.seed = map_seed + 3307; n_reg_wet.frequency = 0.00026; n_reg_wet.fractal_octaves = 2
@@ -41,16 +53,16 @@ func setup(map_seed: int) -> void:
 	creeks.clear()
 	creek_lakes.clear()
 	for i in CREEKS:
-		var x0 := -4200.0 + float(i) * 1200.0 + (_rf(i, 11, 5) - 0.5) * 500.0
+		var x0 := (-4200.0 + float(i) * 1200.0 + (_rf(i, 11, 5) - 0.5) * 500.0) * sc
 		var c := {"x0": x0, "p1": _rf(i, 12, 5) * TAU, "p2": _rf(i, 13, 5) * TAU, "p3": _rf(i, 14, 5) * TAU,
 			"w": 3.0 + _rf(i, 15, 5) * 6.0, "north": (i % 2) == 0}
-		if absf(x0) < 400.0:
-			x0 += 700.0 if x0 >= 0.0 else -700.0   # не лезем в стартовую область
+		if absf(x0) < 400.0 * sc + 60.0:
+			x0 += (700.0 * sc + 60.0) * (1.0 if x0 >= 0.0 else -1.0)   # не лезем в стартовую область
 			c["x0"] = x0
 		creeks.append(c)
 		# озеро на ручье: на расстоянии 900..3600 м от реки
 		if _rf(i, 16, 5) < 0.85:
-			var zl := (900.0 + _rf(i, 17, 5) * 2700.0) * (-1.0 if c["north"] else 1.0)
+			var zl := (900.0 + _rf(i, 17, 5) * 2700.0) * sc * (-1.0 if c["north"] else 1.0)
 			var r := 70.0 + _rf(i, 18, 5) * 90.0
 			creek_lakes.append(Vector3(creek_x(c, zl), zl, r))
 
@@ -165,7 +177,7 @@ func creeks_k(x: float, z: float, river_zc: float) -> Vector2:
 		var d := absf(x - creek_x(c, z)) / sqrt(1.0 + dxc * dxc)
 		var w: float = c["w"]
 		# ручей чуть расширяется вниз по течению (к реке)
-		var tz := clampf(absf(z - river_zc) / 4000.0, 0.0, 1.0)
+		var tz := clampf(absf(z - river_zc) / (4000.0 * (half / HALF)), 0.0, 1.0)
 		w *= lerpf(1.35, 0.8, tz)
 		k = maxf(k, (1.0 - smoothstep(w * 0.45, w * 1.5, d)) * gate)
 		m = maxf(m, (1.0 - smoothstep(w * 1.5, w * 6.0, d)) * gate)
@@ -184,7 +196,7 @@ func mountain_k(x: float, z: float) -> float:
 
 ## --- рельеф ---
 ## Добавка к высоте. water_mask — max(mask озёр/ручьёв, русло реки) 0..1: рядом с водой хребты глушатся (долины).
-func relief(x: float, z: float, water_mask: float) -> float:
+func relief(x: float, z: float, water_mask: float, damp: float = 0.0) -> float:
 	var fk := far_k(x, z)
 	var h := 0.0
 	if fk > 0.0:
@@ -192,7 +204,7 @@ func relief(x: float, z: float, water_mask: float) -> float:
 		r = r * r * r
 		var mk := mountain_k(x, z)
 		var hill := (n_reg_alp.get_noise_2d(x, z) * 0.5 + 0.5) * 4.0 * fk   # пологие холмы/плато вне хребтов
-		h = (46.0 * mk * r + hill) * (1.0 - water_mask)
+		h = (46.0 * mk * r + hill) * (1.0 - water_mask) * (1.0 - 0.85 * damp)
 	var wk := wall_k(x, z)
 	if wk > 0.0:
 		h += 78.0 * wk

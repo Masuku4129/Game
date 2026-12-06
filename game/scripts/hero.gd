@@ -572,6 +572,7 @@ const FALL_SAFE := 7.0   # м/с удара (≈2,5 м свободного па
 
 ## Урон от падения: растёт с высотой; снег и мелкая вода смягчают удар, глубокая вода гасит совсем.
 func _fall_damage(impact: float) -> void:
+
 	var v := impact * (1.0 - clampf(maxf(sink, depth * 0.6), 0.0, 0.5) * 0.8)
 	if v <= FALL_SAFE or bool(main.creative_mode):
 		return
@@ -762,8 +763,9 @@ func _process(delta: float) -> void:
 		gear.call("tick", pack_stage)
 	_process_main(delta)
 	# Diagnostic map is finite: prevent walking beyond the 1 km square edge.
-	position.x = clampf(position.x, -WORLD_HALF_EXTENT + WORLD_EDGE_MARGIN, WORLD_HALF_EXTENT - WORLD_EDGE_MARGIN)
-	position.z = clampf(position.z, -WORLD_HALF_EXTENT + WORLD_EDGE_MARGIN, WORLD_HALF_EXTENT - WORLD_EDGE_MARGIN)
+	var lim: float = maxf(WORLD_HALF_EXTENT, float(main.world_half())) - WORLD_EDGE_MARGIN
+	position.x = clampf(position.x, -lim, lim)
+	position.z = clampf(position.z, -lim, lim)
 	_animate_model(delta)
 
 func _process_main(delta: float) -> void:

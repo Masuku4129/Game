@@ -7,6 +7,10 @@ const SEG := 384
 const WATER_Y := -2.0
 const CELL := 64.0
 const MAP_SEED := 20261127 # fallback для старых сохранений
+const STATION_SEED := 20261206   # «Станция» (gen_ver 5): единственная фиксированная карта 3×3 км
+const STATION_START := Vector3(0.0, 0.0, 1340.0)   # старт у южного края карты
+var streamed := false      # gen_ver >= 5: рельеф и растительность кусками вокруг героя (world_scene.gd)
+var wscene: Node3D
 const PENDING_SEED_PATH := "user://pending_world_seed.txt"
 var map_seed: int = MAP_SEED
 const MapFog := preload("res://scripts/map_fog.gd")
@@ -128,14 +132,26 @@ func _ready() -> void:
 	add_child(weather)
 	_make_environment()
 	boot_label.text = "TAIGA\nФормирование рельефа…"
-	road = preload("res://scripts/road.gd").new()
-	road.generate(self)   # до рельефа: полотно, брод и насыпь вписываются в height()
-	await _make_terrain()
-	_make_water()
-	_make_edge_skirt()
-	road.add_props(self)
+	if streamed:
+		# «Станция»: рельеф кусками вокруг героя (world_scene.gd), дорога и растительность — следующими этапами
+		wscene = preload("res://scripts/world_scene.gd").new()
+		wscene.name = "WorldScene"
+		add_child(wscene)
+		road = preload("res://scripts/road.gd").new()
+		road.generate_station(self)   # до рельефа: трасса, площадки, брод и насыпь вписываются в height()
+		wscene.setup(self)
+		await wscene.prime(STATION_START, boot_label)
+		road.add_props(self)
+	else:
+		road = preload("res://scripts/road.gd").new()
+		road.generate(self)   # до рельефа: полотно, брод и насыпь вписываются в height()
+		await _make_terrain()
+		_make_water()
+		_make_edge_skirt()
+		road.add_props(self)
 	boot_label.text = "TAIGA\nСоздание леса и растительности…"
-	await _scatter_all(boot_label)
+	if not streamed:
+		await _scatter_all(boot_label)
 	locations.build_props()
 	grass_mesh_vars = [pv.tuft(1500), pv.tuft(1503, 1.3), pv.tuft(1504, 0.8)]
 	hero = preload("res://scripts/hero.gd").new()
@@ -291,6 +307,9 @@ func _ready() -> void:
 ## Место КамАЗа: ровная точка в 7–16 м от старта героя, без препятствий и не у воды.
 ## Где поставить КамАЗ и куда он смотрит: на дороге в 14 м от старта, носом вдоль дороги.
 func _car_pose() -> Array:
+	if streamed:
+		var cz := STATION_START.z - 12.0
+		return [Vector3(STATION_START.x + 4.0, 0.0, cz), 0.0]
 	if road != null and road.dense.size() > 40:
 		var rp: Dictionary = road.at(14)
 		var q: Vector2 = rp["pos"]
@@ -319,6 +338,8 @@ func _car_spot() -> Vector3:
 	return o + Vector3(8, 0, 0)
 
 func _find_start() -> Vector3:
+	if streamed:
+		return Vector3(STATION_START.x, height(STATION_START.x, STATION_START.z), STATION_START.z)
 	if road != null and road.dense.size() > 20:
 		# старт — у обочины дороги, чуть в стороне от оси
 		var rp: Dictionary = road.at(0)
@@ -584,6 +605,11 @@ func block_push(x: float, z: float, rad: float, fy: float = 1e9) -> Vector3:
 func _resolve_world_seed() -> void:
 	# Новый мир получает собственный seed; продолжение читает seed до генерации рельефа.
 	gen_ver = GEN_VER
+	if OS.get_environment("STATION") != "":
+		gen_ver = 5
+		map_seed = STATION_SEED
+		streamed = true
+		return
 	if FileAccess.file_exists(PENDING_SEED_PATH):
 		var pending := FileAccess.open(PENDING_SEED_PATH, FileAccess.READ)
 		if pending != null:
@@ -607,6 +633,7 @@ func _resolve_world_seed() -> void:
 				if md.has("map_seed"):
 					map_seed = int(md["map_seed"])
 					gen_ver = int(md.get("gen_ver", 1))   # сохранение без gen_ver — прежняя раскладка леса
+					streamed = gen_ver >= 5
 					return
 	var rng := RandomNumberGenerator.new()
 	rng.randomize()
@@ -622,13 +649,13 @@ func fog_map():
 
 func _reveal_map_area() -> void:
 	# Туман войны: открываем клетки 8 м вокруг героя (map_fog.gd)
-	if hero == null or terrain_hs.is_empty():
+	if hero == null or streamed or terrain_hs.is_empty():
 		return
 	fog_map().reveal(hero.position)
 
 ## Половина размера мира, м: 256 для gen_ver <= 3 (мир 512 м), 5000 для gen_ver >= 4 (10×10 км).
 func world_half() -> float:
-	return WorldFn.HALF if wf != null else SIZE * 0.5
+	return wf.half if wf != null else SIZE * 0.5
 
 ## Мягкая граница мира: 0 в глубине, 1 у самого края (последние ~30 м — непролазный бурелом и туман).
 func edge_k(x: float, z: float) -> float:
@@ -653,7 +680,7 @@ func _setup_noise() -> void:
 	wf = null
 	if gen_ver >= 4:
 		wf = WorldFn.new()
-		wf.setup(map_seed)
+		wf.setup(map_seed, 1500.0 if gen_ver >= 5 else WorldFn.HALF)
 
 ## Уровень воды в точке: у бобровых плотин выше (пруд) или ниже (после плотины).
 func water_level(x: float, z: float) -> float:
@@ -793,7 +820,7 @@ func height(x: float, z: float) -> float:
 		var ww := wf_water(x, z)
 		rdist = river_dist(x, z)
 		lk_new = ww.x
-		h += wf.relief(x, z, maxf(ww.y, 1.0 - smoothstep(40.0, 220.0, rdist)))
+		h += wf.relief(x, z, maxf(ww.y, 1.0 - smoothstep(40.0, 220.0, rdist)), road.corridor_k(x, z) if road != null else 0.0)
 	# болотистая низина: ровная мочажина чуть выше воды, в ней озерки-окна
 	var wk := wet_k(x, z, h)
 	if wk > 0.0:
@@ -1380,6 +1407,8 @@ func push_atmo_globals() -> void:
 		_g_frost = fr
 		RenderingServer.global_shader_parameter_set("frost_k", fr)
 func _process(delta: float) -> void:
+	if streamed and wscene != null and hero != null:
+		wscene.tick(hero.position, delta)
 	_dbgf += 1
 	if weather != null:
 		# фаза покачивания = интеграл скорости ветра; кратна TAU*100, чтобы не было шва при обороте
@@ -1592,6 +1621,8 @@ func _update_stats(dt: float) -> void:
 
 ## Высота видимой земли: билинейно по сетке рельефа (как её рисует сетка, в десятки раз быстрее height()).
 func grid_height(x: float, z: float) -> float:
+	if streamed:
+		return wscene.height_at(x, z)
 	var n := SEG + 1
 	var fx := clampf((x + SIZE * 0.5) / (SIZE / SEG), 0.0, SEG - 0.001)
 	var fz := clampf((z + SIZE * 0.5) / (SIZE / SEG), 0.0, SEG - 0.001)

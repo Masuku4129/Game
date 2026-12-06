@@ -24,13 +24,15 @@ uniform sampler2D hmap_tex : filter_nearest;
 uniform sampler2D zone_tex : filter_nearest;
 uniform float tsize = 512.0;
 uniform float tseg = 384.0;
+uniform float torus = 0.0;     // 1: карты-окна «бублик» 384² с периодом tsize (потоковый мир), индекс — по модулю
+const float ZERO = 0.0;
 uniform float snow_m = 0.0;   // глубина снега (м) при множителе 1
 uniform float mud_m = 0.0;    // глубина грязи (м) при грязевитости 1
 // следы: r — глубина (×1.25 м), g — отметка «часов засыпания» (0..255)
 uniform sampler2D track_tex : filter_linear, repeat_enable;
 uniform sampler2D track_near : filter_nearest, repeat_enable;
 // гарь после лесного пожара (wildfire.gd): r — обугленность, g — заросль кипреем; 4 м на пиксель
-uniform sampler2D burn_map : filter_linear, hint_default_black;
+uniform sampler2D burn_map : filter_linear, hint_default_black, repeat_enable;
 uniform float burn_size = 512.0;
 uniform float track_span = 40.0;
 uniform float track_clock = 0.0;
@@ -52,15 +54,28 @@ varying float v_patch;
 varying float v_wear;  // build: тропа/расчистка (1 - field.a)
 
 // Значение в точке по треугольникам той же разбивки, что у сетки земли.
+ivec2 wrapi(ivec2 i) {
+	int n = int(tseg);
+	if (torus > 0.5) {
+		return ((i % n) + n) % n;
+	}
+	return clamp(i, ivec2(0), ivec2(n));
+}
+
 vec4 tri4(sampler2D t, vec2 xz) {
-	vec2 g = (xz + tsize * 0.5) / (tsize / tseg);
-	g = clamp(g, vec2(0.0), vec2(tseg - 0.0001));
+	vec2 g;
+	if (torus > 0.5) {
+		g = xz / (tsize / tseg);
+	} else {
+		g = (xz + tsize * 0.5) / (tsize / tseg);
+		g = clamp(g, vec2(0.0), vec2(tseg - 0.0001));
+	}
 	ivec2 i = ivec2(floor(g));
 	vec2 f = g - vec2(i);
-	vec4 a = texelFetch(t, i, 0);
-	vec4 b = texelFetch(t, i + ivec2(1, 0), 0);
-	vec4 c = texelFetch(t, i + ivec2(0, 1), 0);
-	vec4 d = texelFetch(t, i + ivec2(1, 1), 0);
+	vec4 a = texelFetch(t, wrapi(i), 0);
+	vec4 b = texelFetch(t, wrapi(i + ivec2(1, 0)), 0);
+	vec4 c = texelFetch(t, wrapi(i + ivec2(0, 1)), 0);
+	vec4 d = texelFetch(t, wrapi(i + ivec2(1, 1)), 0);
 	if (f.x + f.y <= 1.0) {
 		return a + f.x * (b - a) + f.y * (c - a);
 	}
@@ -114,12 +129,14 @@ void vertex() {
 		wn = normalize((MODEL_MATRIX * vec4(NORMAL, 0.0)).xyz);
 		// вершина крупной сетки стоит ровно в узле карты поля
 		float step_m = tsize / tseg;
-		ivec2 g0 = clamp(ivec2(round((wp.xz + tsize * 0.5) / step_m)), ivec2(0), ivec2(int(tseg)));
-		ivec2 gi = clamp(g0, ivec2(1), ivec2(int(tseg) - 1));
+		vec2 gq = torus > 0.5 ? wp.xz / step_m : (wp.xz + tsize * 0.5) / step_m;
+		ivec2 g0r = ivec2(round(gq));
+		ivec2 g0 = wrapi(g0r);
+		ivec2 gi = torus > 0.5 ? g0r : clamp(g0, ivec2(1), ivec2(int(tseg) - 1));
 		vec4 f = texelFetch(field_tex, g0, 0);
 		zw = texelFetch(zone_tex, g0, 0);
-		float sx = texelFetch(field_tex, gi + ivec2(1, 0), 0).g - texelFetch(field_tex, gi - ivec2(1, 0), 0).g;
-		float sz = texelFetch(field_tex, gi + ivec2(0, 1), 0).g - texelFetch(field_tex, gi - ivec2(0, 1), 0).g;
+		float sx = texelFetch(field_tex, wrapi(gi + ivec2(1, 0)), 0).g - texelFetch(field_tex, wrapi(gi - ivec2(1, 0)), 0).g;
+		float sz = texelFetch(field_tex, wrapi(gi + ivec2(0, 1)), 0).g - texelFetch(field_tex, wrapi(gi - ivec2(0, 1)), 0).g;
 		float k = snow_m * 1.4;
 		v_wear = 1.0 - f.a;
 		v_sd = k * f.g * (1.0 - 0.85 * v_wear);
@@ -177,7 +194,7 @@ void fragment() {
 		c = mix(c, ash, kb);
 	}
 	// свежая гарь после пожара: уголь и пепел; через дни — молодая поросль, потом розовый кипрей
-	vec2 bm = texture(burn_map, (wp.xz + burn_size * 0.5) / burn_size).rg;
+	vec2 bm = texture(burn_map, torus > 0.5 ? wp.xz / burn_size : (wp.xz + burn_size * 0.5) / burn_size).rg;
 	float bch = smoothstep(0.3, 0.6, bm.r + (s - 0.5) * 0.45);
 	if (bch > 0.001) {
 		vec3 coal = mix(lin(vec3(0.05, 0.045, 0.04)), lin(vec3(0.2, 0.19, 0.18)), smoothstep(0.55, 0.8, vnoise(wp.xz * 1.9 + 7.0)) * 0.8);
