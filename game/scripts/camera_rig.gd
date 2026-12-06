@@ -55,7 +55,7 @@ func _unhandled_input(e: InputEvent) -> void:
 		if touches.size() == 1:
 			rotation.y -= e.relative.x * 0.006
 			# вверх-вниз пальцем — наклон камеры от 25° до 45°
-			pitch = clampf(pitch + e.relative.y * 0.08, 25.0, 45.0)
+			pitch = 45.0   # вид сверху строго под 45° (концепт «метеостанция»)
 		elif touches.size() == 2:
 			var p: Array = touches.values()
 			var d: float = p[0].distance_to(p[1])

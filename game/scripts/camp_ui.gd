@@ -21,7 +21,7 @@ var ctx_acts: Array = []
 var bar: Sheet
 const BUILD_TABS := [
 	["Убежища", ["campfire", "leanto", "tree_shelter", "snow_shelter", "cache"]],
-	["Дом", ["cabin", "chop_block", "drying_rack", "smokehouse", "clay_oven", "cellar"]],
+	["Дом", ["chop_block", "drying_rack", "smokehouse", "clay_oven"]],
 	["Хозяйство", ["fence", "well", "sled", "garden_bed", "snare", "deadfall"]],
 ]
 var tab_btns: Array = []

@@ -36,8 +36,8 @@ const LightCalc := preload("res://scripts/light_calc.gd")
 ## Озёра: [x, z, радиус, м]. Вдали от русла и от старта.
 const LAKES := [[-174.0, -112.0, 38.0], [148.0, 132.0, 41.0], [-92.0, 184.0, 32.0], [172.0, -176.0, 35.0]]
 
-var t_hours := 9.0
-var day_count := 40   # новая игра начинается летом (день 4 лета), а не осенью
+var t_hours := 14.0   # старт днём на дороге: к вечеру начнётся буря
+var day_count := 1   # концепт «метеостанция»: всегда зима (weather.winter_lock)
 var day_factor := 1.0
 var hero
 var rig

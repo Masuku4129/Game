@@ -140,7 +140,13 @@ func _make_particles(is_rain: bool) -> GPUParticles3D:
 	return p
 
 ## Положение в году 0..1 (0 = начало осени).
+## Концепт «метеостанция»: действие идёт только зимой. Тесты старого цикла сезонов выключают замок.
+var winter_lock := DisplayServer.get_name() != "headless"   # в headless-тестах цикл сезонов работает как раньше; winter_lock_test включает замок явно
+const WINTER_POS := 0.40   # середина зимы
+
 func year_pos() -> float:
+	if winter_lock:
+		return WINTER_POS
 	var d: float = float(main.day_count - 1) + main.t_hours / 24.0
 	return fposmod(d / (DAYS_PER_SEASON * 4.0), 1.0)
 

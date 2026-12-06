@@ -7,7 +7,7 @@ func _initialize() -> void:
 	for t in UI.BUILD_TABS:
 		for k in t[1]:
 			on_tabs[k] = true
-	var skip := {"chop_block": false, "cellar": true}   # погреб теперь внутри избы
+	var skip := {"cabin": true, "cellar": true}   # избы больше нет (концепт «метеостанция»); погреб внутри избы
 	var fails := 0
 	for k in ST.ORDER:
 		if not on_tabs.has(k) and not skip.get(k, false):
