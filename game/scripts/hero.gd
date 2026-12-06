@@ -596,6 +596,10 @@ func action_label() -> String:
 		var fl0: String = main.fishing.action_label()
 		if fl0 != "" and (fl0 != "Закинуть удочку" or not on_raft):
 			return fl0
+	if main.vehicle != null:
+		var vl: String = main.vehicle.action_label()
+		if vl != "":
+			return vl
 	if main.raft != null:
 		var rl: String = main.raft.action_label()
 		if rl != "":
@@ -642,6 +646,9 @@ func do_action() -> void:
 		return
 	if main.fishing != null and main.fishing.action_label() != "" and not (on_raft and main.fishing.st == 0):
 		main.fishing.do_action()
+		return
+	if main.vehicle != null and main.vehicle.action_label() != "":
+		main.vehicle.do_action()
 		return
 	if main.raft != null and main.raft.action_label() != "":
 		main.raft.do_action()
@@ -784,6 +791,9 @@ func _process_main(delta: float) -> void:
 		main.hunt.hero_tick(delta)
 		return
 	# --- /hunt ---
+	if main.vehicle != null and main.vehicle.driving:
+		main.vehicle.hero_tick(delta)
+		return
 	if on_raft:
 		main.raft.hero_tick(delta)
 		return

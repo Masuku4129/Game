@@ -84,6 +84,7 @@ var inventory  # короб: inventory.gd
 var survival  # survival.gd: промокание, груз, подсказки, значки состояний
 var ail  # health.gd: болезни и лечение (простуда, обморожение, отравление, заражение ран…)
 var raft  # raft.gd: плот
+var vehicle  # vehicle.gd: КамАЗ-5350 с кунгом
 var fishing  # fishing.gd: удочка и подлёдный лов
 var preserve  # preserve.gd: порча мяса и рыбы
 var garden  # garden.gd: огород (грядки, посев, урожай)
@@ -282,6 +283,20 @@ func _ready() -> void:
 		weather.storm._lazy()   # прогрев: свет/слои молнии создаются при загрузке, а не в момент первого удара
 	boot_done = true
 
+
+## Место КамАЗа: ровная точка в 7–16 м от старта героя, без препятствий и не у воды.
+func _car_spot() -> Vector3:
+	var o: Vector3 = hero.position
+	for r in range(7, 40, 3):
+		for k in 12:
+			var a := TAU * float(k) / 12.0 + 0.8
+			var x := o.x + cos(a) * float(r)
+			var z := o.z + sin(a) * float(r)
+			if absf(x) > world_half() - 30.0 or absf(z) > world_half() - 30.0:
+				continue
+			if ground_at(x, z) > WATER_Y + 0.6 and ground_normal(x, z).y > 0.97 and not blocked(x, z, 3.2, ground_at(x, z)):
+				return Vector3(x, 0.0, z)
+	return o + Vector3(8, 0, 0)
 
 func _find_start() -> Vector3:
 	for r in range(0, 120, 3):
@@ -3005,6 +3020,9 @@ func _core_setup(_ui: CanvasLayer) -> void:
 	raft = preload("res://scripts/raft.gd").new()
 	raft.main = self
 	add_child(raft)
+	vehicle = preload("res://scripts/vehicle.gd").new()
+	add_child(vehicle)
+	vehicle.setup(self, _car_spot(), 0.6)
 	fishing = preload("res://scripts/fishing.gd").new()
 	fishing.main = self
 	add_child(fishing)
@@ -3104,7 +3122,7 @@ func to_save() -> Dictionary:
 	var t: Node = hero.tools
 	return {"t_hours": t_hours, "day": day_count, "map_seed": map_seed, "gen_ver": gen_ver, "fog": fog_map().to_save(), "picked": _picked.keys(), "hunger": hunger, "thirst": thirst, "warmth": warmth,
 		"stamina": stamina, "health": health, "bleed": bleed, "injuries": injuries.duplicate(),
-		"inv": inv.duplicate(), "worn": worn.duplicate(true), "skis_on": skis_on, "pos": SV.enc(_save_pos()), "yaw": float(hero.body.rotation.y),
+		"inv": inv.duplicate(), "worn": worn.duplicate(true), "skis_on": skis_on, "car": [vehicle.position.x, vehicle.position.z, vehicle.yaw, vehicle.fuel, vehicle.missing.duplicate()] if vehicle != null else [], "pos": SV.enc(_save_pos()), "yaw": float(hero.body.rotation.y),
 		"cam_yaw": float(rig.rotation.y), "held": String(t.held) if t != null else "",
 		"belt": (t.belt as Array).duplicate() if t != null else [], "lamp_h": _lamp_h, "torch_left": float(t.get("torch_left")) if t != null and t.get("torch_left") != null else 0.0,
 		"back": String(t.get("back")) if t != null and t.get("back") != null else "",
@@ -3160,6 +3178,16 @@ func from_save(d: Dictionary) -> void:
 		skis_on = true
 	if hero != null:
 		hero.refresh_clothing()
+	var cs: Array = d.get("car", [])
+	if vehicle != null and cs.size() >= 4:
+		vehicle.position = Vector3(float(cs[0]), ground_at(float(cs[0]), float(cs[1])), float(cs[1]))
+		vehicle.yaw = float(cs[2])
+		vehicle.fuel = float(cs[3])
+		if cs.size() >= 5:
+			vehicle.missing = Array(cs[4])
+			vehicle.broken = not vehicle.missing.is_empty()
+		vehicle.driving = false
+		vehicle._settle()
 	var p: Vector3 = SV.dec(d.get("pos", SV.enc(hero.position)))
 	hero.position = p
 	hero.vel = Vector3.ZERO
