@@ -25,26 +25,36 @@ var finish_t := 0.0
 var free_cam := false
 var test_mode := false          # тесты: без вступления
 var _boot_t := 0.0
+var _last_dec := -1
 var _finish_pos := Vector3.ZERO
 
 func _ready() -> void:
 	Engine.max_fps = 60
+	var prev := Trace.reset()
+	Trace.mark("start")
 	_build_env()
+	Trace.mark("env")
 	_build_ui()
+	Trace.mark("ui")
+	_show_prev_crash(prev)
 	world = World.new()
 	add_child(world)
 	world.start()
+	Trace.mark("world.start")
 	var m := Truck.new()
 	truck = m
 	add_child(truck)
+	Trace.mark("truck")
 	var model := KamazModel.build()
 	if model:
 		truck.attach_model(model)
+	Trace.mark("model")
 	truck.place(START_X, START_Z, 0.0)
 	truck.freeze = false
 	var SND = load("res://scripts/kamaz_sound.gd")
 	snd = SND.new()
 	snd.setup(truck)
+	Trace.mark("sound")
 	cam = Camera3D.new()
 	cam.fov = 66.0
 	cam.near = 0.12
@@ -54,6 +64,19 @@ func _ready() -> void:
 	_cam_pos = truck.global_position + Vector3(0, 4.0, 9.0)
 	cam.global_position = _cam_pos
 	_finish_pos = Vector3(Terrain.TX1, 0.0, Terrain.zc(Terrain.TX1))
+
+func _show_prev_crash(prev: String) -> void:
+	if prev.strip_edges() == "" or prev.contains("drive"):
+		return
+	var lines := prev.strip_edges().split("\n")
+	var l := Label.new()
+	l.text = "Прошлый запуск оборвался после этапа: %s\n%s" % [lines[lines.size() - 1], Trace.prev_log_tail()]
+	l.add_theme_font_size_override("font_size", 20)
+	l.position = Vector2(20, 20)
+	l.size = Vector2(1500, 200)
+	l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	layer.add_child(l)
+	get_tree().create_timer(25.0).timeout.connect(l.queue_free)
 
 func _build_env() -> void:
 	var env := Environment.new()
@@ -133,6 +156,10 @@ func _process(dt: float) -> void:
 			_boot_t += dt
 			world.pump(7.0)
 			load_bar.value = world.progress() * 100.0
+			var dec := int(world.progress() * 10.0)
+			if dec != _last_dec:
+				_last_dec = dec
+				Trace.mark("load %d0%%" % dec)
 			if world.ready_all and _boot_t > 0.2:
 				layer.get_node("Load").queue_free()
 				_begin_intro()
@@ -150,6 +177,7 @@ func _process(dt: float) -> void:
 		_update_camera(dt)
 
 func _begin_intro() -> void:
+	Trace.mark("world.ready")
 	st = St.INTRO
 	_t = 0.0
 	props = Props.new()
@@ -220,6 +248,7 @@ func _start_drive() -> void:
 	if _door_l:
 		_door_l.rotation.y = 0.0
 	_drive_t = 0.0
+	Trace.mark("drive")
 	st = St.DRIVE
 	truck.enabled = true
 	truck.gi = 2
