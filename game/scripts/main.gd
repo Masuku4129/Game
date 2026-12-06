@@ -128,11 +128,11 @@ func _ready() -> void:
 	add_child(weather)
 	_make_environment()
 	boot_label.text = "TAIGA\nФормирование рельефа…"
+	road = preload("res://scripts/road.gd").new()
+	road.generate(self)   # до рельефа: полотно, брод и насыпь вписываются в height()
 	await _make_terrain()
 	_make_water()
 	_make_edge_skirt()
-	road = preload("res://scripts/road.gd").new()
-	road.generate(self)
 	road.add_props(self)
 	boot_label.text = "TAIGA\nСоздание леса и растительности…"
 	await _scatter_all(boot_label)
@@ -730,6 +730,8 @@ func zone(x: float, z: float) -> int:
 ## Глубина трясины: только заболоченная зона; неоднородные окна топкого грунта.
 ## Возвращает глубину потенциального провала в метрах (0..1.45), не подменяя уровень воды.
 func swamp_depth_at(x: float, z: float) -> float:
+	if road != null and road.on and road.dist(x, z) < road.HALF_W + 3.0:
+		return 0.0      # насыпь дороги держит
 	if zone(x, z) != 2:
 		return 0.0
 	# Топь — только в настоящем болоте (мочажинная низина), а не на берегу: у русла, у озёр и в полосе
@@ -799,7 +801,10 @@ func height(x: float, z: float) -> float:
 		h = lerpf(h, WATER_Y - 0.9, smoothstep(-0.18, 0.08, n_detail.get_noise_2d(x * 0.25 + 90.0, z * 0.25)) * wk)
 	h = lerpf(h, WATER_Y - 2.2, maxf(_old_lake_k(x, z), lk_new))
 	var r := 1.0 - smoothstep(7.0, 26.0, rdist if rdist >= 0.0 else river_dist(x, z))
-	return lerpf(h, WATER_Y - 2.5, r)
+	h = lerpf(h, WATER_Y - 2.5, r)
+	if road != null and road.on:
+		h = road.mod_h(x, z, h)
+	return h
 
 func normal_at(x: float, z: float) -> Vector3:
 	var e := 1.0
@@ -1536,6 +1541,8 @@ func _update_stats(dt: float) -> void:
 	# --- build: костёр, шалаш, изба с печью греют; укрытие ослабляет ветер ---
 	if camp != null:
 		target_w = clampf(target_w + camp.warm_bonus() + weather.wind * 0.05 * (1.0 - camp.wind_k()), 0.02, 0.98)
+	if vehicle != null:
+		target_w = clampf(target_w + vehicle.warm_bonus(), 0.02, 0.98)
 	# --- /build ---
 	if survival != null:
 		survival.tick(dt)

@@ -4,6 +4,7 @@ class Stub extends Node3D:
 	const WATER_Y := -2.0
 	var feet = null
 	var hero = null
+	var blockers := {}
 	func ground_at(x: float, z: float) -> float:
 		return 0.5 * exp(-((x - 3.0) * (x - 3.0) + (z + 2.0) * (z + 2.0)) / 5.0)
 	func ground_normal(_x: float, _z: float) -> Vector3:

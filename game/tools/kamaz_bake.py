@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Запекание КамАЗа из исходного GLB (AI-модель, одна сетка с текстурой) в compact-формат KMZ1 для игры.
+"""Запекание КамАЗа из исходного GLB (AI-модель, одна сетка с текстурой) в compact-формат KMZ2 для игры.
 Что делает: режет сетку на кузов / 6 колёс / 2 двери кабины, переводит текстуру в палитру игры (цвета вершин),
 переносит в метры и в оси Godot (−Z — вперёд, +X — вправо). Запуск: python3 tools/kamaz_bake.py src.glb assets/models/kamaz.kmz
-Формат: "KMZ1", u8 число частей; на часть: 16 байт имя, 3×f32 pivot, u32 nv, u32 ni, nv×(3×f32 pos, 3×i8 norm, u8 pad, 4×u8 rgba), ni×u16."""
+Формат: "KMZ2", u8 число частей, u32 длина JPEG + JPEG-текстура (1024²);  на часть: 16 байт имя, 3×f32 pivot, u32 nv, u32 ni, nv×(3×f32 pos, 3×i8 norm, u8 pad, 4×u8 rgba (a — свечение), 2×u16 UV), ni×u16."""
 import struct, json, io, sys
 import numpy as np
 from PIL import Image
@@ -94,16 +94,30 @@ def to_game(p):   # модель (x вперёд −, y вверх, z влево
     q[:, 0] = -p[:, 2] * K; q[:, 1] = (p[:, 1] + 0.415) * K; q[:, 2] = p[:, 0] * K
     return q
 
-def pack(name, pivot, P, N, C, E, tris):
+def pack(name, pivot, P, N, C, E, UV, tris):
     used, inv = np.unique(tris.ravel(), return_inverse=True)
     idx = inv.astype(np.uint16)
     v = P[used] - pivot
     n = np.clip(np.round(N[used] * 127), -127, 127).astype(np.int8)
     col = np.zeros((len(used), 4), np.uint8); col[:, :3] = np.round(C[used] * 255); col[:, 3] = np.round(E[used] * 255)
     b = name.encode().ljust(16, b'\0') + struct.pack('<3fII', *pivot, len(used), len(idx))
-    rec = np.zeros(len(used), dtype=[('p', '<f4', 3), ('n', 'i1', 3), ('pad', 'u1'), ('c', 'u1', 4)])
+    rec = np.zeros(len(used), dtype=[('p', '<f4', 3), ('n', 'i1', 3), ('pad', 'u1'), ('c', 'u1', 4), ('uv', '<u2', 2)])
     rec['p'] = v; rec['n'] = n; rec['c'] = col
+    rec['uv'] = np.clip(np.round(UV[used] * 65535), 0, 65535).astype(np.uint16)
     return b + rec.tobytes() + idx.tobytes()
+
+def grade_texture(tex_arr, size=1024):
+    """Текстура модели → в стиль игры: чуть светлее, насыщеннее, оливковый оттенок; JPEG 1024²."""
+    import io
+    t = np.clip(tex_arr, 0, 1)
+    t = t ** 0.82 * 1.12
+    g = (0.3 * t[..., 0] + 0.59 * t[..., 1] + 0.11 * t[..., 2])[..., None]
+    t = g + (t - g) * 1.32
+    t = t * np.array([1.0, 1.05, 0.9])
+    t = np.clip(t, 0, 1)
+    im = Image.fromarray((t * 255).astype(np.uint8)).resize((size, size), Image.LANCZOS)
+    bio = io.BytesIO(); im.save(bio, 'JPEG', quality=84, optimize=True)
+    return bio.getvalue()
 
 def main(src, dst):
     pos, nor, uv, idx, tex = load(src)
@@ -121,13 +135,20 @@ def main(src, dst):
         sel = (part == 0) & (cen[:, 0] > DOOR['x0']) & (cen[:, 0] < DOOR['x1']) & (cen[:, 1] > DOOR['y0']) & (cen[:, 1] < DOOR['y1']) & (cen[:, 2] * side > 0.27)
         part[sel] = pid
     print('треугольников по частям:', np.bincount(part, minlength=9))
+    # ориентация треугольников по исходным нормалям (у AI-сетки обход местами вывернут → крыша «пропадала»)
+    fnm = np.cross(pos[idx[:, 1]] - pos[idx[:, 0]], pos[idx[:, 2]] - pos[idx[:, 0]])
+    nm = nor[idx].sum(1)
+    flip = (fnm * nm).sum(1) < 0
+    print('перевёрнуто треугольников: %d из %d' % (flip.sum(), len(idx)))
+    idx[flip] = idx[flip][:, [0, 2, 1]]
     P = to_game(pos); N = smooth_normals(P, idx)
     col = sample(tex, uv)
     tire = np.zeros(len(pos), bool)
     for p in range(1, 7):
         tire[np.unique(idx[part == p].ravel())] = True
     C, E = palette(col, tire, P, idx)
-    out = [b'KMZ1', bytes([9])]
+    jpg = grade_texture(tex)
+    out = [b'KMZ2', bytes([9]), struct.pack('<I', len(jpg)), jpg]
     names = ['body'] + ['wheel_%s%d' % ('l' if k % 2 == 0 else 'r', k // 2) for k in range(6)] + ['door_l', 'door_r']
     for pid in range(9):
         t = idx[part == pid]
@@ -137,7 +158,7 @@ def main(src, dst):
         else:
             side = +1 if pid == 7 else -1
             pivot = to_game(np.array([[DOOR['x0'], (DOOR['y0'] + DOOR['y1']) / 2, side * 0.30]]))[0]
-        out.append(pack(names[pid], pivot, P, N, C, E, t))
+        out.append(pack(names[pid], pivot, P, N, C, E, uv, t))
     open(dst, 'wb').write(b''.join(out))
     print('записано', dst, sum(len(o) for o in out) // 1024, 'КБ')
     for n, pv in zip(names, [None] * 9): pass

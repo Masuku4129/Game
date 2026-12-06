@@ -19,7 +19,7 @@ func _run() -> void:
 	var h = m.hero
 	_ok(v != null, "машина создана")
 	_ok(h.position.distance_to(v.position) < 40.0, "машина рядом со стартом: %.1f м" % h.position.distance_to(v.position))
-	_ok(m.road != null and m.road.dense.size() > 200, "полевая дорога построена: %d м оси" % (m.road.dense.size() if m.road != null else 0))
+	_ok(m.road != null and m.road.dense.size() > 2800, "полевая дорога построена: %d м оси" % (m.road.dense.size() if m.road != null else 0))
 	_ok(m.road.dist(v.position.x, v.position.z) < 2.5, "КамАЗ стоит на дороге: %.1f м от оси" % m.road.dist(v.position.x, v.position.z))
 	_ok(m.road.dist(h.position.x, h.position.z) < 6.0, "герой стартует у дороги: %.1f м" % m.road.dist(h.position.x, h.position.z))
 	var clear := true
@@ -61,6 +61,28 @@ func _run() -> void:
 		m.joy.value = Vector2(0.0, 1.0)
 		await process_frame
 	_ok(absf(v.speed) < 9.0, "скорость в пределах")
+	m.joy.value = Vector2.ZERO
+	# удар о препятствие на ходу: не подбрасывает и не кувыркает
+	h.do_action()
+	h.position = v.position + Vector3(0, 0, 0)
+	h.do_action()
+	var fw := Basis(Vector3.UP, v.yaw) * Vector3(0, 0, -1)
+	var bp: Vector3 = v.position + fw * 14.0
+	var bk := Vector2i(floori(bp.x / 8.0), floori(bp.z / 8.0))
+	if not m.blockers.has(bk):
+		m.blockers[bk] = []
+	m.blockers[bk].append(Vector3(bp.x, bp.z, 1.2))
+	v.speed = 8.0
+	var y0: float = v.position.y
+	var maxdy := 0.0
+	var maxp := 0.0
+	for i in 150:
+		m.joy.value = Vector2(0.0, -1.0)
+		await process_frame
+		maxdy = maxf(maxdy, absf(v.position.y - y0))
+		maxp = maxf(maxp, maxf(absf(v.pitch), absf(v.roll)))
+	m.blockers[bk].pop_back()
+	_ok(maxdy < 2.0 and maxp < 0.4, "удар не подбрасывает: dy %.2f м, угол %.2f рад" % [maxdy, maxp])
 	m.joy.value = Vector2.ZERO
 	h.do_action()
 	_ok(not v.driving and h.visible, "вышли")

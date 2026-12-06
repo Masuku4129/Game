@@ -3,22 +3,24 @@ extends RefCounted
 ## Узлы: body, wheel_l0..2 / wheel_r0..2 (внутри — "spin": крутится вокруг оси X), door_l / door_r (петля — на переднем краю).
 ## Оси: X вправо, −Z вперёд, 1 ед. = 1 м, ноль — на земле под колёсами.
 const PATH := "res://assets/models/kamaz.kmz"
-const REC := 20
+const REC := 24
 
 static var _lamp_mats: Array = []
 
-static func _mat(rough: float, metal: float, two_sided := false) -> StandardMaterial3D:
+## Материал кузова: текстура модели, двустороннее (сетка AI местами вывернута — иначе крыша «пропадает»).
+static func _mat(tex: Texture2D, rough: float, metal: float) -> StandardMaterial3D:
 	var m := StandardMaterial3D.new()
-	m.vertex_color_use_as_albedo = true
+	m.albedo_texture = tex
 	m.roughness = rough
 	m.metallic = metal
-	if two_sided:
-		m.cull_mode = BaseMaterial3D.CULL_DISABLED
+	m.cull_mode = BaseMaterial3D.CULL_DISABLED
+	m.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
 	return m
 
-static func _lamp(c: Color, e: float) -> StandardMaterial3D:
+static func _lamp(tex: Texture2D, c: Color, e: float) -> StandardMaterial3D:
 	var m := StandardMaterial3D.new()
-	m.vertex_color_use_as_albedo = true
+	m.albedo_texture = tex
+	m.cull_mode = BaseMaterial3D.CULL_DISABLED
 	m.emission_enabled = true
 	m.emission = c
 	m.emission_energy_multiplier = e
@@ -31,15 +33,21 @@ static func build() -> Node3D:
 		return null
 	var buf := f.get_buffer(f.get_length())
 	f.close()
-	if buf.size() < 6 or buf.slice(0, 4).get_string_from_ascii() != "KMZ1":
+	if buf.size() < 10 or buf.slice(0, 4).get_string_from_ascii() != "KMZ2":
 		return null
 	var root := Node3D.new()
 	var n := int(buf[4])
-	var o := 5
-	var mat_body := _mat(0.88, 0.04)
-	var mat_door := _mat(0.88, 0.04, true)
-	var lamp_w := _lamp(Color(1, 0.92, 0.7), 0.0)     # фары: светятся при включении (vehicle.toggle_lights)
-	var lamp_o := _lamp(Color(1, 0.55, 0.12), 0.35)   # габариты
+	var jl := int(buf.decode_u32(5))
+	var img := Image.new()
+	var tex: Texture2D = null
+	if img.load_jpg_from_buffer(buf.slice(9, 9 + jl)) == OK:
+		img.generate_mipmaps()
+		tex = ImageTexture.create_from_image(img)
+	var o := 9 + jl
+	var mat_body := _mat(tex, 0.9, 0.04)
+	var mat_door := mat_body
+	var lamp_w := _lamp(tex, Color(1, 0.92, 0.7), 0.0)     # фары: светятся при включении (vehicle.toggle_lights)
+	var lamp_o := _lamp(tex, Color(1, 0.55, 0.12), 0.35)   # габариты
 	_lamp_mats = [lamp_w, lamp_o]
 	for _i in n:
 		var nm := buf.slice(o, o + 16).get_string_from_ascii()
@@ -51,20 +59,20 @@ static func build() -> Node3D:
 		o += nv * REC
 		var ib := buf.slice(o, o + ni * 2)
 		o += ni * 2
-		var fl := vb.to_float32_array()      # 5 слов на вершину: p.xyz, затем нормали/цвет как байты
+		var fl := vb.to_float32_array()      # 6 слов на вершину: p.xyz, затем нормали/цвет/UV как байты
 		var vs := PackedVector3Array()
 		var ns := PackedVector3Array()
-		var cs := PackedColorArray()
+		var uvs := PackedVector2Array()
 		vs.resize(nv)
 		ns.resize(nv)
-		cs.resize(nv)
+		uvs.resize(nv)
 		var em := PackedFloat32Array()
 		em.resize(nv)
 		for i in nv:
 			var b := i * REC
-			vs[i] = Vector3(fl[i * 5], fl[i * 5 + 1], fl[i * 5 + 2])
+			vs[i] = Vector3(fl[i * 6], fl[i * 6 + 1], fl[i * 6 + 2])
 			ns[i] = Vector3(_s8(vb[b + 12]), _s8(vb[b + 13]), _s8(vb[b + 14])).normalized()
-			cs[i] = Color(vb[b + 16] / 255.0, vb[b + 17] / 255.0, vb[b + 18] / 255.0)
+			uvs[i] = Vector2((vb[b + 20] | (vb[b + 21] << 8)) / 65535.0, (vb[b + 22] | (vb[b + 23] << 8)) / 65535.0)
 			em[i] = vb[b + 19] / 255.0
 		var idx := PackedInt32Array()
 		idx.resize(ni)
@@ -93,7 +101,7 @@ static func build() -> Node3D:
 			a.resize(Mesh.ARRAY_MAX)
 			a[Mesh.ARRAY_VERTEX] = vs
 			a[Mesh.ARRAY_NORMAL] = ns
-			a[Mesh.ARRAY_COLOR] = cs
+			a[Mesh.ARRAY_TEX_UV] = uvs
 			a[Mesh.ARRAY_INDEX] = groups[g]
 			mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, a)
 			mesh.surface_set_material(mesh.get_surface_count() - 1, mats[g])

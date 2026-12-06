@@ -8,6 +8,8 @@ extends Node3D
 ##    блокировка — по сумме; колёса буксуют, машина зарывается и может сесть;
 ##  • руль по Аккерману (внутреннее колесо поворачивается сильнее), скорость вращения каждого колеса — из кинематики поворота;
 ##  • кузов сносит на скользком снегу (недостаточная поворачиваемость), следы колёс остаются на снегу.
+const INV = preload("res://scripts/inventory.gd")
+const UI = preload("res://scripts/ui_palette.gd")
 const MODEL = preload("res://scripts/kamaz_model.gd")
 const GEO = preload("res://scripts/vehicle_geo.gd")
 const FUEL_MAX := 60.0
@@ -34,7 +36,7 @@ const ETA := 0.85
 const RPM_IDLE := 700.0
 const RPM_MAX := 2600.0
 const TORQUE := [[700.0, 430.0], [1000.0, 600.0], [1300.0, 667.0], [1700.0, 667.0], [2000.0, 600.0], [2300.0, 500.0], [2500.0, 330.0], [2600.0, 0.0]]
-const DELTA_MAX := 0.36                # руль «центрального колеса», рад (радиус поворота ≈10,5 м)
+const DELTA_MAX := 0.52                # руль «центрального колеса», рад: внутреннее колесо ≈35° (круг поворота ≈8 м)
 const REVERSE_MAX := 2.5
 
 var main: Node3D
@@ -79,7 +81,12 @@ var _door_timer := 0.0
 var _last_rut := Vector3.ZERO
 var _quiet := 0.0
 var _stuck_said := false
+var heater := true
+var _b_heat: Button
 var _primed := false
+var _hub_ok := false
+var _wd := PackedFloat64Array([0, 0, 0, 0, 0, 0])   # глубина воды под колесом
+const WATER_Y_LOCAL := -2.0
 var _block_pending := true
 var _slip := PackedFloat64Array([0, 0, 0, 0, 0, 0])
 var _lights: Array = []
@@ -97,6 +104,16 @@ var _eng: AudioStreamPlayer
 var _eng_pb: AudioStreamGeneratorPlayback
 var _eng_ph := 0.0
 var _eng_lp := 0.0
+var _sample_mode := false
+var _cyl := 0
+var _env_p := 0.0
+var _env_k := 0.0
+var _lp1 := 0.0
+var _lp2 := 0.0
+var _hp := 0.0
+var _rum := 0.0
+const _CYL_AMP := [1.0, 0.82, 0.95, 0.74, 1.05, 0.88, 0.78, 0.97]
+const SAMPLE_PATH := "res://assets/audio/kamaz_engine.ogg"
 const ENG_RATE := 22050.0
 
 func setup(m: Node3D, at: Vector3, face: float) -> void:
@@ -159,41 +176,71 @@ func _build_lights() -> void:
 
 func _build_sound() -> void:
 	_eng = AudioStreamPlayer.new()
-	var g := AudioStreamGenerator.new()
-	g.mix_rate = ENG_RATE
-	g.buffer_length = 0.2
-	_eng.stream = g
-	_eng.volume_db = -6.0
+	if ResourceLoader.exists(SAMPLE_PATH):
+		# настоящая запись двигателя (если положена в assets/audio/kamaz_engine.ogg): петля, высота тона — по оборотам
+		var st = load(SAMPLE_PATH)
+		if st is AudioStreamOggVorbis:
+			(st as AudioStreamOggVorbis).loop = true
+		_eng.stream = st
+		_sample_mode = true
+		_eng.volume_db = -6.0
+	else:
+		var g := AudioStreamGenerator.new()
+		g.mix_rate = ENG_RATE
+		g.buffer_length = 0.25
+		_eng.stream = g
+		_eng.volume_db = -3.0
 	add_child(_eng)
 
-## Звук дизеля: частота вспышек = обороты × 4 (V8, 4 такта), гармоники и шум; громче под нагрузкой.
+## Синтез дизеля КамАЗ-740 (V8, 4 такта): 4 вспышки на оборот, неровность цилиндров, глухой «хлоп» выхлопа,
+## стук сгорания (шумовая вспышка), гул впуска под нагрузкой, шорох колёс по снегу.
 func _engine_sound() -> void:
 	if _eng == null:
 		return
 	if driving and not _eng.playing:
 		_eng.play()
-		_eng_pb = _eng.get_stream_playback() as AudioStreamGeneratorPlayback
+		_eng_pb = null if _sample_mode else (_eng.get_stream_playback() as AudioStreamGeneratorPlayback)
 	elif not driving and _eng.playing:
 		_eng.stop()
 		_eng_pb = null
+	if not driving:
+		return
+	if _sample_mode:
+		_eng.pitch_scale = clampf(0.5 + rpm / 1500.0, 0.5, 2.0)
+		_eng.volume_db = lerpf(-14.0, -4.0, clampf(0.35 + 0.65 * _in_gas, 0.0, 1.0))
+		return
 	if _eng_pb == null:
 		return
-	var n := mini(_eng_pb.get_frames_available(), 1200)
+	var n := mini(_eng_pb.get_frames_available(), 1500)
 	var f := rpm / 60.0 * 4.0
-	var load_k := 0.55 + 0.45 * _in_gas
-	var vol := 0.22 * load_k
 	var inc := f / ENG_RATE
+	var thr := _in_gas
+	var load_k := 0.5 + 0.5 * thr
+	var snow_amp := clampf(absf(speed) / 8.0, 0.0, 1.0) * 0.05
+	var cyl := _cyl
 	for _i in n:
 		_eng_ph += inc
 		if _eng_ph >= 1.0:
 			_eng_ph -= 1.0
-		var ph := _eng_ph
-		var pulse := exp(-ph * 9.0) * 1.6 - 0.25               # короткий «такт» вспышки
-		var tone := sin(TAU * ph) * 0.45 + sin(TAU * ph * 2.0) * 0.25 + sin(TAU * ph * 3.0) * 0.12
+			cyl = (cyl + 1) % 8
+			var wob: float = _CYL_AMP[cyl]
+			_env_p = (0.8 + 0.4 * randf()) * wob * load_k
+			_env_k = (0.6 + 0.6 * randf()) * (0.5 + 0.5 * thr) * wob
+		_env_p *= 0.9986 - 0.0000 * rpm
+		_env_k *= 0.985
 		var nz := randf() * 2.0 - 1.0
-		_eng_lp += (nz - _eng_lp) * 0.15
-		var sm := (pulse * 0.5 + tone + _eng_lp * 0.35) * vol
-		_eng_pb.push_frame(Vector2(sm, sm))
+		# низкочастотный «хлоп» выхлопа: двухполюсный ФНЧ от импульса
+		_lp1 += (_env_p - _lp1) * 0.045
+		_lp2 += (_lp1 - _lp2) * 0.09
+		# стук сгорания: шум, пропущенный через ФВЧ
+		_hp += (nz - _hp) * 0.35
+		var knock := (nz - _hp) * _env_k
+		# гул впуска/выхлопа и шорох снега
+		_rum += (nz - _rum) * 0.02
+		var s := _lp2 * 3.2 + knock * 0.22 + _rum * (0.9 * load_k) + nz * snow_amp * 0.4 + sin(TAU * _eng_ph * 8.0) * 0.015
+		s = clampf(s * 0.55, -0.95, 0.95)
+		_eng_pb.push_frame(Vector2(s, s))
+	_cyl = cyl
 
 func _block_off() -> void:
 	for b in _blocks:
@@ -220,33 +267,38 @@ func _build_ui() -> void:
 	_ui.layer = 6
 	_ui.visible = false
 	add_child(_ui)
-	var box := VBoxContainer.new()
-	box.anchor_left = 1.0
-	box.anchor_right = 1.0
-	box.anchor_top = 0.5
-	box.anchor_bottom = 0.5
-	box.offset_left = -250.0
-	box.offset_right = -20.0
-	box.offset_top = -250.0
-	box.offset_bottom = 60.0
-	box.add_theme_constant_override("separation", 10)
-	_ui.add_child(box)
+	# панель вверху по центру, в стиле игры (общие палитра и кнопки листа), чтобы не перекрывать «Стройка»/«Рюкзак»
+	var col := VBoxContainer.new()
+	col.anchor_left = 0.5
+	col.anchor_right = 0.5
+	col.offset_left = -330.0
+	col.offset_right = 330.0
+	col.offset_top = 14.0
+	col.add_theme_constant_override("separation", 6)
+	_ui.add_child(col)
 	_lbl = Label.new()
-	_lbl.add_theme_font_size_override("font_size", 28)
-	_lbl.add_theme_color_override("font_shadow_color", Color(0, 0, 0, 0.8))
+	_lbl.add_theme_font_size_override("font_size", 26)
+	_lbl.add_theme_color_override("font_color", UI.TEXT)
+	_lbl.add_theme_color_override("font_shadow_color", Color(0, 0, 0, 0.85))
 	_lbl.add_theme_constant_override("shadow_offset_x", 2)
 	_lbl.add_theme_constant_override("shadow_offset_y", 2)
-	_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-	box.add_child(_lbl)
-	_b_gear = _btn(box, "Передача 1", shift_gear)
-	_b_diff = _btn(box, "Диф: открыт", toggle_diff)
-	_b_light = _btn(box, "Фары", toggle_lights)
+	_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	col.add_child(_lbl)
+	var row := HBoxContainer.new()
+	row.alignment = BoxContainer.ALIGNMENT_CENTER
+	row.add_theme_constant_override("separation", 8)
+	col.add_child(row)
+	_b_gear = _btn(row, "Передача 1", shift_gear)
+	_b_diff = _btn(row, "Диф: открыт", toggle_diff)
+	_b_light = _btn(row, "Фары", toggle_lights)
+	_b_heat = _btn(row, "Печка: вкл", toggle_heater)
 
 func _btn(parent: Control, t: String, cb: Callable) -> Button:
 	var b := Button.new()
 	b.text = t
-	b.custom_minimum_size = Vector2(230, 78)
-	b.add_theme_font_size_override("font_size", 28)
+	b.custom_minimum_size = Vector2(150, 64)
+	b.focus_mode = Control.FOCUS_NONE
+	INV.style_button(b, 22)
 	b.pressed.connect(cb)
 	parent.add_child(b)
 	return b
@@ -280,6 +332,17 @@ func toggle_diff() -> void:
 	_refresh_ui()
 	if main != null:
 		main._say("Блокировка дифференциалов %s" % ("включена: тяга по сумме сцепления всех колёс" if diff_lock else "выключена"))
+
+## Обогрев кабины: печка работает при заведённом двигателе, пока герой в машине.
+func warm_bonus() -> float:
+	if driving and heater and not broken:
+		return 0.22
+	return 0.0
+
+func toggle_heater() -> void:
+	heater = not heater
+	if _b_heat != null:
+		_b_heat.text = "Печка: вкл" if heater else "Печка: выкл"
 
 func toggle_lights() -> void:
 	lights_on = not lights_on
@@ -344,6 +407,7 @@ func _settle() -> void:
 	rotation.y = yaw
 	extra_sink = 0.0
 	_primed = false
+	_hub_ok = false
 	_last_rut = position
 	# прогон подвески на месте: машина мягко «оседает» на рельеф (без следов и расхода)
 	var drv := driving
@@ -438,7 +502,7 @@ func _wheel_pos(i: int) -> Vector2:
 	return Vector2(side * TRACK, AXLE_Z[ax])
 
 ## Опрос рельефа и снега под всеми колёсами. true — есть контакт.
-func _sample_wheels(use_snow := true) -> void:
+func _sample_wheels(use_snow := true, dt := 0.0) -> void:
 	var bas := Basis(Vector3.UP, yaw)
 	var yref := yc - COG.y
 	for i in 6:
@@ -450,15 +514,23 @@ func _sample_wheels(use_snow := true) -> void:
 			sd = float(main.feet.snow_depth(wp.x, wp.z))
 		_sd[i] = sd
 		var sink := clampf(sd * 0.45 + extra_sink, 0.0, 0.45)
-		_hub[i] = gh + R - sink - yref
-		_mu[i] = lerpf(0.72, 0.34, clampf(sd / 0.3, 0.0, 1.0)) * (1.0 - 0.3 * clampf(extra_sink / 0.3, 0.0, 1.0))
+		var tgt: float = gh + R - sink - yref
+		if dt <= 0.0 or not _hub_ok:
+			_hub[i] = tgt
+		else:
+			# ступица не прыгает мгновенно (камень, бревно, край сугроба): подъём до 4 м/с, опускание до 7 м/с
+			_hub[i] = move_toward(_hub[i], tgt, (4.0 if tgt > _hub[i] else 7.0) * dt)
+		var wd := maxf(0.0, WATER_Y_LOCAL - gh)
+		_wd[i] = wd
+		_mu[i] = lerpf(0.72, 0.34, clampf(sd / 0.3, 0.0, 1.0)) * (1.0 - 0.35 * clampf(wd / 0.5, 0.0, 1.0)) * (1.0 - 0.3 * clampf(extra_sink / 0.3, 0.0, 1.0))
 
 func _step(dt: float, ruts := true) -> void:
 	if not _blocks.is_empty():
 		_block_off()          # свои круги-препятствия не должны мешать самой машине
 		_block_pending = true
 	var bas := Basis(Vector3.UP, yaw)
-	_sample_wheels()
+	_sample_wheels(true, dt)
+	_hub_ok = true
 	# --- подвеска ---
 	var yref := yc - COG.y
 	var sum_f := 0.0
@@ -480,7 +552,7 @@ func _step(dt: float, ruts := true) -> void:
 			f = K_SPR * (L0 - s) - C_SPR * ds
 			if s < -TRAVEL_UP:
 				f += K_SPR * 5.0 * (-TRAVEL_UP - s)
-			f = maxf(0.0, f)
+			f = clampf(f, 0.0, 130000.0)
 		_s_prev[i] = s
 		_fz[i] = f
 		sum_f += f
@@ -508,7 +580,7 @@ func _step(dt: float, ruts := true) -> void:
 		cap_min = minf(cap_min, cap)
 		cap_sum += cap
 		var sd_eff := _sd[i] * 0.9 + extra_sink
-		roll_f += (0.03 + 0.5 * pow(maxf(sd_eff, 0.0), 1.2) + 0.12 * absf(steer_c)) * _fz[i]
+		roll_f += (0.03 + 0.5 * pow(maxf(sd_eff, 0.0), 1.2) + 0.12 * absf(steer_c) + 0.35 * _wd[i]) * _fz[i]
 		sd_avg += _sd[i] / 6.0
 	snow_k = clampf(sd_avg / 0.7, 0.0, 1.0)
 	var f_drive := 0.0
@@ -553,9 +625,9 @@ func _step(dt: float, ruts := true) -> void:
 	speed = clampf(speed, -minf(vmax, REVERSE_MAX), vmax)
 	_a_long = (speed - a_before) / dt
 	# руль
-	var dmax: float = DELTA_MAX / (1.0 + 0.05 * speed * speed)
+	var dmax: float = DELTA_MAX / (1.0 + 0.035 * speed * speed)
 	var cmd := -_steer_in * dmax
-	var rate := 0.6 if absf(cmd) > absf(steer_c) else 0.95
+	var rate := 0.85 if absf(cmd) > absf(steer_c) else 1.2
 	steer_c = move_toward(steer_c, cmd, rate * dt)
 	steer_c = clampf(steer_c, -dmax, dmax)
 	var w_t := speed * tan(steer_c) / WB
@@ -572,9 +644,8 @@ func _step(dt: float, ruts := true) -> void:
 	var vel := b2 * Vector3(v_lat, 0.0, -speed)
 	var np := position + vel * dt
 	if _hits(np, b2):
-		speed = -speed * 0.15
+		speed = -speed * 0.1 if absf(speed) > 0.6 else 0.0
 		v_lat *= 0.2
-		pitch_v += (0.5 if speed > 0.0 else -0.5) * 0.4
 	else:
 		position.x = np.x
 		position.z = np.z
@@ -582,7 +653,7 @@ func _step(dt: float, ruts := true) -> void:
 	if driving:
 		fuel = maxf(0.0, fuel - (0.02 + 0.11 * thr * rpm / RPM_MAX) * dt)
 	# --- кузов ---
-	vy += (sum_f / MASS - G) * dt
+	vy = clampf(vy + (sum_f / MASS - G) * dt, -6.0, 6.0)
 	yc += vy * dt
 	tx += _a_long * MASS * COG.y
 	tz += MASS * _a_lat * COG.y
@@ -590,8 +661,12 @@ func _step(dt: float, ruts := true) -> void:
 	roll_v += tz / I_ROLL * dt
 	pitch_v *= exp(-0.6 * dt)
 	roll_v *= exp(-0.6 * dt)
-	pitch = clampf(pitch + pitch_v * dt, -0.6, 0.6)
-	roll = clampf(roll + roll_v * dt, -0.5, 0.5)
+	pitch = clampf(pitch + pitch_v * dt, -0.45, 0.45)
+	roll = clampf(roll + roll_v * dt, -0.4, 0.4)
+	if absf(pitch) >= 0.45:
+		pitch_v = 0.0
+	if absf(roll) >= 0.4:
+		roll_v = 0.0
 	position.y = yc - COG.y
 	# --- буксование и зарывание ---
 	if stuck:
@@ -622,7 +697,7 @@ func _hits(np: Vector3, b2: Basis) -> bool:
 	if absf(np.x) > half or absf(np.z) > half:
 		return true
 	var gh: float = main.ground_at(np.x, np.z)
-	if gh < main.WATER_Y + 0.1:
+	if gh < main.WATER_Y - 0.75:      # глубже ~0,75 м не проехать (брод — можно)
 		return true
 	if 1.0 - main.ground_normal(np.x, np.z).y > 0.42:
 		return true

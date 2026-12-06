@@ -4,42 +4,39 @@ extends RefCounted
 ## по краям — вешки. Дорога строится один раз из рельефа, поэтому одинакова при каждой загрузке мира.
 const CLEAR := 7.0        # м от оси: лес не растёт
 const HALF_W := 2.7       # полуширина полотна
-const STEP := 10.0
-const CELL := 1.0
-const R_GRID := 12.0
+const SHOULDER := 8.0     # откос насыпи/выемки, м
+const CELL := 2.0
+const R_GRID := 14.0
+const LIM := 160.0        # дорога не выходит за ±LIM от центра карты
+const LEGS := 9
+const FORD_Y := -2.45     # дно брода: вода (WATER_Y=-2) глубиной ≈0,45 м
 
 var dense := PackedVector2Array()   # ось дороги через каждый метр
+var prof := PackedFloat32Array()    # высота полотна вдоль оси
 var start_i := 0                    # индекс «точки старта» в dense
-var grid := PackedByteArray()
+var grid_i := PackedInt32Array()    # ближайшая точка оси для центра ячейки (-1 — дальше R_GRID)
 var gn := 0
 var gh := 0.0
+var on := false                     # включается после построения профиля: тогда main.height() учитывает дорогу
+var fords := 0                      # сколько участков брода
+var banks := 0                      # сколько участков насыпи через болото/низину
 
+## Дорога ≈3 км «змейкой» из 9 длинных ветвей (вдоль оси z, поперёк русла реки), углы скруглены.
+## Рельеф под полотном выравнивается (как грейдер): через реку — брод, через болото и низины — насыпь.
 func generate(main: Node3D) -> void:
 	var size: float = main.SIZE
 	gh = size * 0.5
 	gn = int(size / CELL) + 1
-	var p0 := Vector2.ZERO
-	var found := false
-	for r in range(0, 160, 4):
-		for k in 16:
-			var a := TAU * float(k) / 16.0
-			var q := Vector2(cos(a), sin(a)) * float(r)
-			if main.height(q.x, q.y) > main.WATER_Y + 1.0 and main.normal_at(q.x, q.y).y > 0.95 and main.zone(q.x, q.y) == 0:
-				p0 = q
-				found = true
-				break
-		if found:
-			break
-	var fwd := _walk(main, p0, 0.35, 48)
-	var back := _walk(main, p0, 0.35 + PI, 48)
 	var ctl := PackedVector2Array()
-	for i in range(back.size() - 1, -1, -1):
-		ctl.append(back[i])
-	ctl.append(p0)
-	var si := ctl.size() - 1
-	ctl.append_array(fwd)
-	# сглаживание: два прохода Шайкина, затем плотная ось через метр
-	for _it in 2:
+	for k in LEGS:
+		var x0 := -LIM + (2.0 * LIM / float(LEGS - 1)) * float(k)
+		var zs := range(-int(LIM), int(LIM) + 1, 20)
+		if k % 2 == 1:
+			zs.reverse()
+		for z in zs:
+			var wob := 7.0 * sin(float(z) * 0.021 + float(k) * 1.9)
+			ctl.append(Vector2(x0 + wob, float(z)))
+	for _it in 3:
 		var nxt := PackedVector2Array()
 		nxt.append(ctl[0])
 		for i in ctl.size() - 1:
@@ -47,61 +44,85 @@ func generate(main: Node3D) -> void:
 			nxt.append(ctl[i] * 0.25 + ctl[i + 1] * 0.75)
 		nxt.append(ctl[ctl.size() - 1])
 		ctl = nxt
-		si = si * 2
 	dense.clear()
-	var acc := 0.0
-	var best_d := 1e9
 	for i in ctl.size() - 1:
 		var a := ctl[i]
 		var b := ctl[i + 1]
 		var l := a.distance_to(b)
 		var t := 0.0
 		while t < l:
-			var q := a.lerp(b, t / l)
-			dense.append(q)
-			if q.distance_to(p0) < best_d:
-				best_d = q.distance_to(p0)
-				start_i = dense.size() - 1
+			dense.append(a.lerp(b, t / l))
 			t += 1.0
+	_profile(main)
+	_pick_start(main)
 	_fill_grid()
+	on = true
 
-func _walk(main: Node3D, p: Vector2, ang: float, n: int) -> PackedVector2Array:
-	var out := PackedVector2Array()
-	var lim: float = main.SIZE * 0.5 - 90.0
+func _profile(main: Node3D) -> void:
+	var n := dense.size()
+	prof.resize(n)
+	var tgt := PackedFloat32Array()
+	tgt.resize(n)
+	var kind := PackedByteArray()
+	kind.resize(n)
 	for i in n:
-		var best_c := 1e9
-		var best_a := ang
-		for da in [-0.45, -0.3, -0.15, -0.07, 0.0, 0.07, 0.15, 0.3, 0.45]:
-			var a: float = ang + da
-			var d := Vector2(cos(a), sin(a))
-			var q: Vector2 = p + d * STEP
-			var c := 0.0
-			if absf(q.x) > lim or absf(q.y) > lim:
-				c = 1e6
-			else:
-				c = absf(main.height(q.x, q.y) - main.height(p.x, p.y)) / STEP * 40.0
-				var nr := Vector2(-d.y, d.x)
-				c += absf(main.height(q.x + nr.x * 4.0, q.y + nr.y * 4.0) - main.height(q.x - nr.x * 4.0, q.y - nr.y * 4.0)) / 8.0 * 30.0
-				if main.height(q.x, q.y) < main.WATER_Y + 1.0:
-					c += 80.0
-				if main.zone(q.x, q.y) != 0:
-					c += 40.0
-				c += absf(da - 0.1 * sin(float(i) * 0.3)) * 4.0
-			if c < best_c:
-				best_c = c
-				best_a = a
-		if best_c >= 80.0:
-			break
-		ang = best_a
-		p += Vector2(cos(ang), sin(ang)) * STEP
-		out.append(p)
-	return out
+		var q := dense[i]
+		var h: float = main.height(q.x, q.y)
+		var t := h
+		if main.river_dist(q.x, q.y) < 31.0:
+			t = FORD_Y
+			kind[i] = 1
+		elif h < main.WATER_Y + 1.0:
+			t = main.WATER_Y + 1.1       # насыпь над болотом/низиной/озером
+			kind[i] = 2
+		tgt[i] = t
+	# сглаживание профиля скользящим средним (≈ грейдер: убирает бугры и уступы)
+	var cur := tgt
+	for _p in 7:
+		var nx := PackedFloat32Array()
+		nx.resize(n)
+		for i in n:
+			var s := 0.0
+			var c := 0
+			for j in range(maxi(0, i - 9), mini(n, i + 10)):
+				s += cur[j]
+				c += 1
+			nx[i] = s / float(c)
+		cur = nx
+	prof = cur
+	var prev := 0
+	for i in n:
+		if kind[i] != prev:
+			if kind[i] == 1:
+				fords += 1
+			elif kind[i] == 2:
+				banks += 1
+		prev = kind[i]
+
+## Старт — ближайшее к центру сухое ровное место на оси (камп не окажется на насыпи в болоте).
+func _pick_start(main: Node3D) -> void:
+	var best := 1e18
+	for i in range(30, dense.size() - 30, 3):
+		var q := dense[i]
+		var c := q.length() * 0.6
+		if prof[i] < main.WATER_Y + 2.0:
+			c += 400.0
+		c += absf(prof[i + 12] - prof[i - 12]) * 60.0
+		if main.zone(q.x, q.y) != 0:
+			c += 120.0
+		if c < best:
+			best = c
+			start_i = i
 
 func _fill_grid() -> void:
-	grid.resize(gn * gn)
-	grid.fill(255)
-	var rc := int(R_GRID / CELL)
-	for s in dense:
+	grid_i.resize(gn * gn)
+	grid_i.fill(-1)
+	var bestd := PackedFloat32Array()
+	bestd.resize(gn * gn)
+	bestd.fill(1e9)
+	var rc := int(R_GRID / CELL) + 1
+	for i in range(0, dense.size(), 2):
+		var s := dense[i]
 		var cx := int((s.x + gh) / CELL)
 		var cz := int((s.y + gh) / CELL)
 		for dz in range(-rc, rc + 1):
@@ -110,21 +131,44 @@ func _fill_grid() -> void:
 				var iz := cz + dz
 				if ix < 0 or iz < 0 or ix >= gn or iz >= gn:
 					continue
-				var d := Vector2(ix * CELL - gh - s.x, iz * CELL - gh - s.y).length()
-				if d > R_GRID:
-					continue
-				var v := int(d * 10.0)
+				var d := (Vector2(ix * CELL - gh, iz * CELL - gh) - s).length_squared()
 				var k := iz * gn + ix
-				if v < grid[k]:
-					grid[k] = v
+				if d < bestd[k]:
+					bestd[k] = d
+					grid_i[k] = i
 
-## Расстояние до оси дороги, м (до 25,5; дальше — 25,5).
-func dist(x: float, z: float) -> float:
+## Ближайшая точка оси: [расстояние, индекс] (индекс −1, если дальше R_GRID).
+func _near(x: float, z: float) -> Vector2:
 	var ix := int((x + gh) / CELL)
 	var iz := int((z + gh) / CELL)
 	if ix < 0 or iz < 0 or ix >= gn or iz >= gn:
-		return 25.5
-	return float(grid[iz * gn + ix]) * 0.1
+		return Vector2(99.0, -1.0)
+	var c := grid_i[iz * gn + ix]
+	if c < 0:
+		return Vector2(99.0, -1.0)
+	var p := Vector2(x, z)
+	var bd := 1e9
+	var bi := c
+	for j in range(maxi(0, c - 4), mini(dense.size(), c + 5)):
+		var d := p.distance_squared_to(dense[j])
+		if d < bd:
+			bd = d
+			bi = j
+	return Vector2(sqrt(bd), float(bi))
+
+## Расстояние до оси дороги, м (до 25,5; дальше — 25,5).
+func dist(x: float, z: float) -> float:
+	return minf(_near(x, z).x, 25.5)
+
+## Высота рельефа с учётом полотна: полотно — по профилю, откосы плавно сходят на естественный рельеф.
+func mod_h(x: float, z: float, h: float) -> float:
+	var nr := _near(x, z)
+	if nr.y < 0.0:
+		return h
+	var w := 1.0 - smoothstep(HALF_W + 0.8, HALF_W + SHOULDER, nr.x)
+	if w <= 0.0:
+		return h
+	return lerpf(h, prof[int(nr.y)], w)
 
 ## Положение и направление оси на расстоянии s метров от точки старта (s<0 — назад).
 func at(s: int) -> Dictionary:
