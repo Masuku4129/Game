@@ -64,7 +64,7 @@ func _range(name: String, lod: int) -> Vector2:
 		return [Vector2(0, 28), Vector2(28, 75), Vector2(75, 75)][lod]
 	if name == "bush":
 		return [Vector2(0, 40), Vector2(40, 110), Vector2(110, 160)][lod]
-	return [Vector2(0, 50), Vector2(50, 130), Vector2(130, 270)][lod]
+	return [Vector2(0, 50 if name != "birch" else 110), Vector2(50 if name != "birch" else 110, 130 if name != "birch" else 200), Vector2(130 if name != "birch" else 200, 270)][lod]
 
 func _build(cx: int, cz: int, kd: int) -> Node3D:
 	var e: Array = _index[Vector3i(cx, cz, kd)]
