@@ -174,7 +174,7 @@ func _build_field_torus() -> void:
 	if main.wscene != null:
 		for k in main.wscene.tiles:
 			fill_chunk(k, main.wscene.tiles[k])
-		main.wscene.on_chunk_ready = fill_chunk
+		main.wscene.ready_hooks.append(fill_chunk)
 	_wear_dirty = true
 
 func fill_chunk(k: Vector2i, tile: Dictionary) -> void:

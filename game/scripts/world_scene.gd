@@ -19,8 +19,10 @@ var zone_img: Image
 var hmap_tex: ImageTexture
 var zone_tex: ImageTexture
 var water_mi: MeshInstance3D
-var on_chunk_ready: Callable     # Callable(key, tile): подписка для растительности и т.п.
+var ready_hooks: Array = []      # Callable(key, tile): подписки (поле снега, постройки станции)
 var on_chunk_unload: Callable    # Callable(key)
+var veg: RefCounted
+var stage_max := {}        # самый долгий кусок работы каждого этапа, мкс (для замеров рывков)
 var _upd := 0.0
 var _water_snap := Vector2(1e9, 1e9)
 
@@ -42,11 +44,14 @@ func setup(m: Node3D) -> void:
 	main.terrain_mat = mat
 	main.hmap_tex = hmap_tex
 	stream = WS.new()
+	main.chunk_stream = stream
 	stream.half = main.world_half()
 	stream.loader = _loader
 	stream.on_ready = _on_ready
 	stream.unloader = _unloader
 	_make_water()
+	veg = preload("res://scripts/world_veg.gd").new()
+	veg.setup(main, self)
 
 func _make_water() -> void:
 	var plane := PlaneMesh.new()
@@ -78,16 +83,40 @@ func _loader(k: Vector2i) -> Array:
 	var st2 := func(_left: int) -> bool:
 		var tile: Dictionary = job["tile"]
 		tiles[k] = tile
-		nodes[k] = WC.build_terrain_nodes(self, tile, mat)
-		_write_window(k, tile)
+		nodes[k] = []
 		return true
-	return [st1, st2]
+	var rows: Array = []
+	for rz in WC.SEG / WC.SUB:
+		rows.append(func(_left: int) -> bool:
+			(nodes[k] as Array).append_array(WC.build_terrain_nodes(self, tiles[k], mat, rz))
+			return true)
+	var st3 := func(_left: int) -> bool:
+		_write_window(k, tiles[k])
+		return true
+	var all: Array = [st1, st2] + rows + [st3] + veg.stages(k, job["tile"])
+	var names := ["рельеф", "плитка"]
+	for rz in rows.size():
+		names.append("узлы_рельефа")
+	names.append_array(["окна_карт", "расстановка", "узлы_растительности"])
+	var out: Array = []
+	for i in all.size():
+		var fn: Callable = all[i]
+		var nm: String = names[i]
+		out.append(func(left: int) -> bool:
+			var t0 := Time.get_ticks_usec()
+			var r: bool = fn.call(left)
+			var dt := Time.get_ticks_usec() - t0
+			stage_max[nm] = maxi(int(stage_max.get(nm, 0)), dt)
+			return r)
+	return out
 
 func _on_ready(k: Vector2i) -> void:
-	if on_chunk_ready.is_valid() and tiles.has(k):
-		on_chunk_ready.call(k, tiles[k])
+	if tiles.has(k):
+		for h: Callable in ready_hooks:
+			h.call(k, tiles[k])
 
 func _unloader(k: Vector2i) -> void:
+	veg.unload(k)
 	if on_chunk_unload.is_valid():
 		on_chunk_unload.call(k)
 	if nodes.has(k):
@@ -131,6 +160,10 @@ func height_at(x: float, z: float) -> float:
 	if t != null:
 		return WC.th(t, x, z)
 	return main.height(x, z)
+
+func reapply_state() -> void:
+	for k in tiles:
+		veg.hide_felled(k)
 
 func loaded(x: float, z: float) -> bool:
 	return tiles.has(Vector2i(floori(x / WC.CH), floori(z / WC.CH)))

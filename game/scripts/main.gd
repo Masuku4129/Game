@@ -11,6 +11,7 @@ const STATION_SEED := 20261206   # «Станция» (gen_ver 5): единст�
 const STATION_START := Vector3(0.0, 0.0, 1340.0)   # старт у южного края карты
 var streamed := false      # gen_ver >= 5: рельеф и растительность кусками вокруг героя (world_scene.gd)
 var wscene: Node3D
+var station: Node3D        # station.gd: полярная станция (только «Станция»)
 const PENDING_SEED_PATH := "user://pending_world_seed.txt"
 var map_seed: int = MAP_SEED
 const MapFog := preload("res://scripts/map_fog.gd")
@@ -602,6 +603,11 @@ func block_push(x: float, z: float, rad: float, fy: float = 1e9) -> Vector3:
 						best = Vector3(ddx / d, ddz / d, rr - d) if d > 0.001 else Vector3(1.0, 0.0, rr)
 	return best
 
+## Игра на телефоне и в окне: новая игра — карта «Станция». Автотесты (headless или SAVE_AUTO) остаются на прежних малых мирах,
+## чтобы не ломать сценарии; «Станцию» они включают явно (STATION=1).
+func _station_default() -> bool:
+	return OS.get_environment("SAVE_AUTO") == "" and DisplayServer.get_name() != "headless"
+
 func _resolve_world_seed() -> void:
 	# Новый мир получает собственный seed; продолжение читает seed до генерации рельефа.
 	gen_ver = GEN_VER
@@ -617,6 +623,11 @@ func _resolve_world_seed() -> void:
 			pending.close()
 		DirAccess.remove_absolute(ProjectSettings.globalize_path(PENDING_SEED_PATH))
 		if map_seed != 0:
+			if _station_default():
+				# «Станция»: новая игра всегда на единственной фиксированной карте (случайные миры отменены)
+				gen_ver = 5
+				map_seed = STATION_SEED
+				streamed = true
 			return
 	var creative_selected := false
 	var cfg := ConfigFile.new()
@@ -635,6 +646,11 @@ func _resolve_world_seed() -> void:
 					gen_ver = int(md.get("gen_ver", 1))   # сохранение без gen_ver — прежняя раскладка леса
 					streamed = gen_ver >= 5
 					return
+	if _station_default():
+		gen_ver = 5
+		map_seed = STATION_SEED
+		streamed = true
+		return
 	var rng := RandomNumberGenerator.new()
 	rng.randomize()
 	map_seed = int(rng.randi() & 0x7fffffff)
@@ -654,6 +670,9 @@ func _reveal_map_area() -> void:
 	fog_map().reveal(hero.position)
 
 ## Половина размера мира, м: 256 для gen_ver <= 3 (мир 512 м), 5000 для gen_ver >= 4 (10×10 км).
+func map_size() -> float:
+	return world_half() * 2.0
+
 func world_half() -> float:
 	return wf.half if wf != null else SIZE * 0.5
 
@@ -1519,7 +1538,7 @@ func _process(delta: float) -> void:
 	for dz in range(-grass_rad, grass_rad + 1):
 		for dx in range(-grass_rad, grass_rad + 1):
 			var k := Vector2i(c.x + dx, c.y + dz)
-			if grass_cells.has(k) or k.x < 0 or k.y < 0 or k.x >= int(SIZE / GCELL) or k.y >= int(SIZE / GCELL):
+			if grass_cells.has(k) or (not streamed and (k.x < 0 or k.y < 0 or k.x >= int(SIZE / GCELL) or k.y >= int(SIZE / GCELL))):
 				continue
 			var d := float(dx * dx + dz * dz) - Vector2(dx, dz).dot(fwd) * 1.2
 			if d < best_d:
@@ -1572,6 +1591,8 @@ func _update_stats(dt: float) -> void:
 		target_w = clampf(target_w + camp.warm_bonus() + weather.wind * 0.05 * (1.0 - camp.wind_k()), 0.02, 0.98)
 	if vehicle != null:
 		target_w = clampf(target_w + vehicle.warm_bonus(), 0.02, 0.98)
+	if station != null:
+		target_w = clampf(target_w + station.warm_bonus(), 0.02, 0.98)
 	# --- /build ---
 	if survival != null:
 		survival.tick(dt)
@@ -1642,7 +1663,7 @@ func _grass_prebuild(c: Vector3) -> void:
 				if maxi(absi(dx), absi(dz)) != r:
 					continue
 				var k := Vector2i(ck.x + dx, ck.y + dz)
-				if grass_cells.has(k) or k.x < 0 or k.y < 0 or k.x >= int(SIZE / GCELL) or k.y >= int(SIZE / GCELL):
+				if grass_cells.has(k) or (not streamed and (k.x < 0 or k.y < 0 or k.x >= int(SIZE / GCELL) or k.y >= int(SIZE / GCELL))):
 					continue
 				_grass_begin(k)
 				while not _gb.is_empty():
@@ -3090,6 +3111,10 @@ func _core_setup(_ui: CanvasLayer) -> void:
 	add_child(vehicle)
 	var cpose := _car_pose()
 	vehicle.setup(self, cpose[0], cpose[1])
+	if streamed:
+		station = preload("res://scripts/station.gd").new()
+		add_child(station)
+		station.setup(self)
 	fishing = preload("res://scripts/fishing.gd").new()
 	fishing.main = self
 	add_child(fishing)
@@ -3187,7 +3212,7 @@ func _core_tick(dt: float) -> void:
 func to_save() -> Dictionary:
 	var SV = preload("res://scripts/save.gd")
 	var t: Node = hero.tools
-	return {"t_hours": t_hours, "day": day_count, "map_seed": map_seed, "gen_ver": gen_ver, "fog": fog_map().to_save(), "picked": _picked.keys(), "hunger": hunger, "thirst": thirst, "warmth": warmth,
+	return {"t_hours": t_hours, "day": day_count, "map_seed": map_seed, "gen_ver": gen_ver, "fog": fog_map().to_save(), "picked": _picked.keys(), "station": station.to_save() if station != null else {}, "stream": chunk_stream.to_save() if streamed and chunk_stream != null else {}, "hunger": hunger, "thirst": thirst, "warmth": warmth,
 		"stamina": stamina, "health": health, "bleed": bleed, "injuries": injuries.duplicate(),
 		"inv": inv.duplicate(), "worn": worn.duplicate(true), "skis_on": skis_on, "car": [vehicle.position.x, vehicle.position.z, vehicle.yaw, vehicle.fuel, vehicle.missing.duplicate()] if vehicle != null else [], "pos": SV.enc(_save_pos()), "yaw": float(hero.body.rotation.y),
 		"cam_yaw": float(rig.rotation.y), "held": String(t.held) if t != null else "",
@@ -3198,6 +3223,8 @@ func to_save() -> Dictionary:
 
 ## Позиция для сохранения: внутри избы внутренняя локация висит над миром — пишем место у двери снаружи.
 func _save_pos() -> Vector3:
+	if station != null and station.inside:
+		return station.outside_pos()
 	if vehicle != null and vehicle.kunga != null and vehicle.kunga.inside:
 		return vehicle.kunga.outside_pos()
 	if camp != null and camp.get("cabin_ctl") != null and camp.cabin_ctl.inside and not camp.cabin_ctl.cur.is_empty():
@@ -3226,6 +3253,11 @@ func from_save(d: Dictionary) -> void:
 	else:
 		fog_map().clear()
 	_restore_picked(d.get("picked", []))
+	if station != null and d.has("station"):
+		station.from_save(d["station"])
+	if streamed and chunk_stream != null and d.has("stream") and not (d["stream"] as Dictionary).is_empty():
+		chunk_stream.from_save(d["stream"])
+		wscene.reapply_state()
 	t_hours = float(d.get("t_hours", t_hours))
 	day_count = int(d.get("day", day_count))
 	hunger = float(d.get("hunger", hunger))

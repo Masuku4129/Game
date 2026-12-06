@@ -601,6 +601,10 @@ func action_label() -> String:
 		var vl: String = main.vehicle.action_label()
 		if vl != "":
 			return vl
+	if main.station != null:
+		var stl: String = main.station.action_label()
+		if stl != "":
+			return stl
 	if main.raft != null:
 		var rl: String = main.raft.action_label()
 		if rl != "":
@@ -650,6 +654,9 @@ func do_action() -> void:
 		return
 	if main.vehicle != null and main.vehicle.action_label() != "":
 		main.vehicle.do_action()
+		return
+	if main.station != null and main.station.action_label() != "":
+		main.station.do_action()
 		return
 	if main.raft != null and main.raft.action_label() != "":
 		main.raft.do_action()
@@ -1458,6 +1465,8 @@ var _lean_yaw := 0.0
 func _in_cabin() -> bool:
 	var c = main.camp.cabin_ctl if main != null and main.get("camp") != null else null
 	if main != null and main.vehicle != null and main.vehicle.kunga != null and main.vehicle.kunga.inside:
+		return true
+	if main != null and main.station != null and main.station.inside:
 		return true
 	return c != null and c.inside
 

@@ -848,7 +848,7 @@ func _ptr_move(pos: Vector2) -> void:
 			_bar_apply(pos.y)
 		"map":
 			map_pan -= (pos - _drag_pos) / MAP_CLOSE_SCALE
-			map_pan = Vector2(clampf(map_pan.x, -float(main.SIZE) * 0.5, float(main.SIZE) * 0.5), clampf(map_pan.y, -float(main.SIZE) * 0.5, float(main.SIZE) * 0.5))
+			map_pan = Vector2(clampf(map_pan.x, -float(main.map_size()) * 0.5, float(main.map_size()) * 0.5), clampf(map_pan.y, -float(main.map_size()) * 0.5, float(main.map_size()) * 0.5))
 			_drag_pos = pos
 	sheet.queue_redraw()
 
@@ -1149,9 +1149,9 @@ const MAP_CLOSE_SCALE := 2.6                         # пикселей на м�
 
 ## Центр окна карты в метрах и масштаб (пикселей на метр) для текущего режима.
 func _map_view() -> Array:
-	var half := float(main.SIZE) * 0.5
+	var half := float(main.map_size()) * 0.5
 	if map_zoom == 0:
-		return [Vector2.ZERO, minf(MAP_RECT.size.x, MAP_RECT.size.y) / float(main.SIZE)]
+		return [Vector2.ZERO, minf(MAP_RECT.size.x, MAP_RECT.size.y) / float(main.map_size())]
 	var hp := Vector2(main.hero.position.x, main.hero.position.z)
 	var c := hp + map_pan
 	return [Vector2(clampf(c.x, -half, half), clampf(c.y, -half, half)), MAP_CLOSE_SCALE]
@@ -1165,10 +1165,10 @@ func _draw_map(ci: CanvasItem, f: Font) -> void:
 	var fog = main.fog_map()
 	var view := _map_view()
 	var sc: float = view[1]
-	var wsize := float(main.SIZE) * sc
+	var wsize := float(main.map_size()) * sc
 	ci.draw_rect(MAP_RECT, Color(0.10, 0.12, 0.09))
 	# граница мира и неисследованное: тёмная местность со штриховкой тумана
-	var wr := Rect2(_m2s(Vector2(-float(main.SIZE) * 0.5, -float(main.SIZE) * 0.5), view), Vector2(wsize, wsize))
+	var wr := Rect2(_m2s(Vector2(-float(main.map_size()) * 0.5, -float(main.map_size()) * 0.5), view), Vector2(wsize, wsize))
 	var vis := wr.intersection(MAP_RECT)
 	if vis.size.x > 0.0 and vis.size.y > 0.0:
 		ci.draw_rect(vis, Color(0.17, 0.18, 0.14))

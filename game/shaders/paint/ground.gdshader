@@ -194,7 +194,8 @@ void fragment() {
 		c = mix(c, ash, kb);
 	}
 	// свежая гарь после пожара: уголь и пепел; через дни — молодая поросль, потом розовый кипрей
-	vec2 bm = texture(burn_map, torus > 0.5 ? wp.xz / burn_size : (wp.xz + burn_size * 0.5) / burn_size).rg;
+	vec2 buv = (wp.xz + burn_size * 0.5) / burn_size;   // карта пожара привязана к центру мира; вне неё (потоковый мир) гари нет
+	vec2 bm = (buv.x < 0.0 || buv.y < 0.0 || buv.x > 1.0 || buv.y > 1.0) ? vec2(0.0) : texture(burn_map, buv).rg;
 	float bch = smoothstep(0.3, 0.6, bm.r + (s - 0.5) * 0.45);
 	if (bch > 0.001) {
 		vec3 coal = mix(lin(vec3(0.05, 0.045, 0.04)), lin(vec3(0.2, 0.19, 0.18)), smoothstep(0.55, 0.8, vnoise(wp.xz * 1.9 + 7.0)) * 0.8);

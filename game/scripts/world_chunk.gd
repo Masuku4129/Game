@@ -102,7 +102,7 @@ static func tile_step(job: Dictionary, budget_us: int) -> bool:
 	return true
 
 ## Куски меша 32×32 сегмента (3×3 на чанк). Материал общий (передаёт вызывающий).
-static func build_terrain_nodes(parent: Node3D, tile: Dictionary, mat: Material) -> Array:
+static func build_terrain_nodes(parent: Node3D, tile: Dictionary, mat: Material, only_sz: int = -1) -> Array:
 	var n := SEG + 1
 	var step := CH / float(SEG)
 	var x0 := float(int(tile["cx"])) * CH
@@ -118,6 +118,8 @@ static func build_terrain_nodes(parent: Node3D, tile: Dictionary, mat: Material)
 			var a := iz * mm + ix
 			idx.append_array([a, a + 1, a + mm, a + 1, a + mm + 1, a + mm])
 	for sz in SEG / SUB:
+		if only_sz >= 0 and sz != only_sz:
+			continue
 		for sx in SEG / SUB:
 			var v := PackedVector3Array(); v.resize(mm * mm)
 			var nn := PackedVector3Array(); nn.resize(mm * mm)
@@ -193,6 +195,8 @@ static func tzone(tile: Dictionary, x: float, z: float) -> int:
 ## Логика правил та же; при правке main._accept править и здесь.
 static func accept(main: Node3D, eco: RefCounted, kind: String, x: float, z: float, rng: RandomNumberGenerator, tile: Dictionary, y: float) -> bool:
 	var WATER_Y: float = main.WATER_Y
+	if main.road != null and main.road.on and (main.road.dist(x, z) < main.road.CLEAR or main.road.in_plat(x, z)):
+		return false   # дорога и площадки (старт, станция) свободны от растительности
 	if kind == "boulder":
 		return (1.0 - tnrm(tile, x, z).y) > 0.3 and y > WATER_Y + 0.5 and rng.randf() < 0.35
 	if kind == "reed":

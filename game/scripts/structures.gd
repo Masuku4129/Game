@@ -1818,6 +1818,8 @@ func actions() -> Array:
 		return out
 	if main.vehicle != null and main.vehicle.kunga != null and main.vehicle.kunga.inside:
 		return main.vehicle.kunga.actions()
+	if main.station != null and main.station.inside:
+		return main.station.actions()
 	if cabin_ctl.inside:
 		return cabin_ctl.actions()
 	var s := nearest(1.6)

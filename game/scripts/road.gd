@@ -129,6 +129,13 @@ func _build_cgrid() -> void:
 				if d < cgrid[k]:
 					cgrid[k] = d
 
+## Точка на площадке (старт, станция): растительность не растёт.
+func in_plat(x: float, z: float) -> bool:
+	for pl in plats:
+		if Vector2(x - float(pl[0]), z - float(pl[1])).length() < float(pl[2]) * 0.92:
+			return true
+	return false
+
 ## 0..1: насколько близко к трассе (1 на дороге, 0 дальше ~150 м): множитель сглаживания хребтов.
 func corridor_k(x: float, z: float) -> float:
 	if cgrid.is_empty():

@@ -28,8 +28,8 @@ var _last_cell := Vector2i(-9999, -9999)
 
 func setup(m: Node3D) -> void:
 	main = m
-	half = float(m.SIZE) * 0.5
-	n = int(round(float(m.SIZE) / CELL))
+	half = float(m.world_half())
+	n = int(round(half * 2.0 / CELL))
 	clear()
 
 func clear() -> void:
@@ -93,7 +93,7 @@ func texture() -> ImageTexture:
 # ---------- раскраска ----------
 
 func _paint_cell(ix: int, iz: int) -> void:
-	if main == null or (main.terrain_hs as PackedFloat32Array).is_empty():
+	if main == null or (not main.streamed and (main.terrain_hs as PackedFloat32Array).is_empty()):
 		return
 	var x0 := float(ix) * CELL - half
 	var z0 := float(iz) * CELL - half

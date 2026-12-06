@@ -73,6 +73,8 @@ func populate_all(label: Label = null) -> void:
 	for cz in range(-n / 2, n / 2):
 		for cx in range(-n / 2, n / 2):
 			var d := Vector2(cx * 64.0 + 32.0 - hp.x, cz * 64.0 + 32.0 - hp.z).length()
+			if main.streamed and d > 220.0:
+				continue   # потоковый мир: дальше звери создаются по мере прихода героя (_stream_chunks)
 			todo.append([d, Vector2i(cx, cz)])
 	todo.sort_custom(func(u: Array, v: Array) -> bool: return float(u[0]) < float(v[0]))
 	var i := 0
