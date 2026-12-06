@@ -22,7 +22,7 @@ var bar: Sheet
 const BUILD_TABS := [
 	["Убежища", ["campfire", "leanto", "tree_shelter", "snow_shelter", "cache"]],
 	["Дом", ["cabin", "chop_block", "drying_rack", "smokehouse", "clay_oven", "cellar"]],
-	["Хозяйство", ["fence", "well", "garden_bed", "snare", "deadfall"]],
+	["Хозяйство", ["fence", "well", "sled", "garden_bed", "snare", "deadfall"]],
 ]
 var tab_btns: Array = []
 var build_tab := 0
