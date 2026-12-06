@@ -44,11 +44,19 @@ func _run() -> void:
 	v.repair("топливный насос")
 	_ok(not v.broken and h.action_label() == "Сесть в машину", "починен: метка «%s»" % h.action_label())
 	h.do_action()
+	for i in 70:
+		await process_frame
 	_ok(v.driving and not h.visible, "сели: герой скрыт")
 	_ok(not m.blocked(v.position.x, v.position.z, 0.5, v.position.y), "за рулём своё препятствие снято")
 	await process_frame
 	await process_frame
 	_ok(v._eng != null and v._eng.playing, "двигатель звучит")
+	var fp: Vector3 = v.position + Basis(Vector3.UP, v.yaw) * Vector3(0, 0, -20.0)
+	fp.y = m.ground_at(fp.x, fp.z)
+	var roe = m.animals._spawn("roe", fp, 1.0, -1)
+	for i in 120:
+		await process_frame
+	_ok(roe != null and roe.state == "flee", "рёв дизеля пугает зверя: состояние %s" % (roe.state if roe != null else "нет"))
 	var p0: Vector3 = v.position
 	var f0: float = v.fuel
 	for i in 240:
@@ -66,6 +74,8 @@ func _run() -> void:
 	h.do_action()
 	h.position = v.position + Vector3(0, 0, 0)
 	h.do_action()
+	for i in 70:
+		await process_frame
 	var fw := Basis(Vector3.UP, v.yaw) * Vector3(0, 0, -1)
 	var bp: Vector3 = v.position + fw * 14.0
 	var bk := Vector2i(floori(bp.x / 8.0), floori(bp.z / 8.0))

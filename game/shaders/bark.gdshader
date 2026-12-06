@@ -18,6 +18,6 @@ void fragment() {
 		discard;
 	}
 	vec3 col = textureLod(tex, UV, 1.2).rgb * tint.rgb * COLOR.rgb * (1.0 - wet * 0.3);
-	col = mix(col, vec3(0.88, 0.9, 0.94), snow_cover(upn, wpf) * 0.9);
+	col = mix(col, vec3(0.72, 0.75, 0.82), snow_cover(upn, wpf) * 0.9);
 	ALBEDO = cartoon(col);
 }

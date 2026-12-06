@@ -102,7 +102,7 @@ void fragment() {
 	float pw = puddle * (1.0 - freeze);
 	col = mix(col, vec3(0.06, 0.07, 0.075) + col * 0.15 + vec3(0.12) * ring * (1.0 - ph) * rain, pw * 0.9);
 	col = mix(col, vec3(0.62, 0.68, 0.72) * (0.85 + hgt * 0.2), icep);
-	vec3 snow_col = vec3(0.86, 0.89, 0.94) * (0.92 + hgt * 0.12);
+	vec3 snow_col = vec3(0.70, 0.74, 0.82) * (0.86 + hgt * 0.16 + (macro - 0.5) * 0.12);
 	col = mix(col, snow_col, sn);
 	ALBEDO = col;
 	ROUGHNESS = mix(mix(mix(mix(0.95, 0.55, mud), 0.35, wet * 0.5 * (1.0 - sn)), 0.04, puddle * (1.0 - freeze)), 0.15, icep);

@@ -23,6 +23,6 @@ void fragment() {
 	bw /= (bw.x + bw.y + bw.z);
 	vec3 col = textureLod(rock, wp.zy * tile, 1.6).rgb * bw.x + textureLod(rock, wp.xz * tile, 1.6).rgb * bw.y + textureLod(rock, wp.xy * tile, 1.6).rgb * bw.z;
 	vec3 alb = col * COLOR.rgb * (1.0 - wet * 0.3);
-	alb = mix(alb, vec3(0.88, 0.9, 0.94), snow_cover(wn.y, wp));
+	alb = mix(alb, vec3(0.72, 0.75, 0.82), snow_cover(wn.y, wp));
 	ALBEDO = cartoon(alb);
 }

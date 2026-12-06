@@ -79,4 +79,15 @@ func _run() -> void:
 	for i in 4:
 		await process_frame
 	get_root().get_texture().get_image().save_png("/tmp/kz/s_e_turn.png")
+	var bs := Basis(Vector3.UP, v.yaw)
+	cam.position = v.position + bs * Vector3(-3.0, 1.1, -4.6)
+	cam.look_at(v.position + bs * Vector3(-0.9, 0.8, -2.3))
+	for i in 4:
+		await process_frame
+	get_root().get_texture().get_image().save_png("/tmp/kz/s_f_wheel.png")
+	cam.position = v.position + bs * Vector3(-2.6, 2.8, -6.5)
+	cam.look_at(v.position + bs * Vector3(0.0, 2.2, -3.0))
+	for i in 4:
+		await process_frame
+	get_root().get_texture().get_image().save_png("/tmp/kz/s_g_cab.png")
 	quit()

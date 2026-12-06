@@ -106,6 +106,21 @@ def pack(name, pivot, P, N, C, E, UV, tris):
     rec['uv'] = np.clip(np.round(UV[used] * 65535), 0, 65535).astype(np.uint16)
     return b + rec.tobytes() + idx.tobytes()
 
+def lighten_glass(tex, uv, idx, C):
+    """Стёкла в текстуре почти чёрные: закрашиваем UV-острова стёкол светлым голубовато-серым, оставляя блики и тени."""
+    from PIL import ImageDraw
+    H, W, _ = tex.shape
+    gl = (np.abs(C - GLASS).sum(1) < 0.05)
+    sel = gl[idx].all(1)
+    m = Image.new('L', (W, H), 0); dr = ImageDraw.Draw(m)
+    for tri in idx[sel]:
+        dr.polygon([(float(uv[i, 0] * W), float(uv[i, 1] * H)) for i in tri], fill=255)
+    mk = np.asarray(m.filter(__import__('PIL.ImageFilter', fromlist=['x']).GaussianBlur(1.2))).astype(np.float32)[..., None] / 255.0
+    lum = (0.3 * tex[..., 0] + 0.59 * tex[..., 1] + 0.11 * tex[..., 2])[..., None]
+    gcol = np.array([0.30, 0.38, 0.42]) * (0.75 + 1.6 * lum)
+    print('стёкол: %d треугольников' % sel.sum())
+    return np.clip(tex * (1 - mk) + gcol * mk, 0, 1)
+
 def grade_texture(tex_arr, size=1024):
     """Текстура модели → в стиль игры: чуть светлее, насыщеннее, оливковый оттенок; JPEG 1024²."""
     import io
@@ -147,6 +162,7 @@ def main(src, dst):
     for p in range(1, 7):
         tire[np.unique(idx[part == p].ravel())] = True
     C, E = palette(col, tire, P, idx)
+    tex = lighten_glass(tex, uv, idx, C)
     jpg = grade_texture(tex)
     out = [b'KMZ2', bytes([9]), struct.pack('<I', len(jpg)), jpg]
     names = ['body'] + ['wheel_%s%d' % ('l' if k % 2 == 0 else 'r', k // 2) for k in range(6)] + ['door_l', 'door_r']

@@ -78,6 +78,7 @@ var _steer_in := 0.0
 var _door := [0.0, 0.0]                # 0..1: левая (водитель), правая
 var _door_to := [0.0, 0.0]
 var _door_timer := 0.0
+var _boarding := 0.0
 var _last_rut := Vector3.ZERO
 var _quiet := 0.0
 var _stuck_said := false
@@ -113,7 +114,9 @@ var _lp2 := 0.0
 var _hp := 0.0
 var _rum := 0.0
 const _CYL_AMP := [1.0, 0.82, 0.95, 0.74, 1.05, 0.88, 0.78, 0.97]
-const SAMPLE_PATH := "res://assets/audio/kamaz_engine.ogg"
+const SAMPLE_LOAD := "res://assets/audio/kamaz_load.ogg"
+const SAMPLE_IDLE := "res://assets/audio/kamaz_idle.ogg"
+var _eng2: AudioStreamPlayer
 const ENG_RATE := 22050.0
 
 func setup(m: Node3D, at: Vector3, face: float) -> void:
@@ -141,6 +144,7 @@ func setup(m: Node3D, at: Vector3, face: float) -> void:
 	rotation.y = yaw
 	_build_ui()
 	_build_sound()
+	_build_fx()
 	_settle()
 
 func _build_interior() -> void:
@@ -156,11 +160,129 @@ func _build_interior() -> void:
 		mi.material_override = mt
 		mi.position = pos
 		chassis.add_child(mi)
-	mk.call(Vector3(0, 1.95, -2.7), Vector3(2.15, 1.25, 1.5), Color(0.07, 0.07, 0.075))
 	mk.call(Vector3(-0.55, 1.5, -2.45), Vector3(0.55, 0.2, 0.55), Color(0.16, 0.15, 0.13))
 	mk.call(Vector3(0.55, 1.5, -2.45), Vector3(0.55, 0.2, 0.55), Color(0.16, 0.15, 0.13))
 	mk.call(Vector3(-0.55, 1.95, -2.15), Vector3(0.55, 0.7, 0.14), Color(0.16, 0.15, 0.13))
 	mk.call(Vector3(0.55, 1.95, -2.15), Vector3(0.55, 0.7, 0.14), Color(0.16, 0.15, 0.13))
+
+# ------------------------------------------------------------------ эффекты: выхлоп, снег, грязь, брызги
+var _fx_wheel: Array = []
+var _fx_smoke: CPUParticles3D
+var _fx_mat: StandardMaterial3D
+
+func _mk_fx(amount: int, life: float, size: float, grow: float) -> CPUParticles3D:
+	var p := CPUParticles3D.new()
+	p.amount = amount
+	p.lifetime = life
+	p.local_coords = false
+	p.emitting = false
+	var q := QuadMesh.new()
+	q.size = Vector2(size, size)
+	if _fx_mat == null:
+		_fx_mat = StandardMaterial3D.new()
+		_fx_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		_fx_mat.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
+		_fx_mat.vertex_color_use_as_albedo = true
+		_fx_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		_fx_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+		var gt := GradientTexture2D.new()      # мягкое круглое пятно вместо квадрата
+		gt.fill = GradientTexture2D.FILL_RADIAL
+		gt.fill_from = Vector2(0.5, 0.5)
+		gt.fill_to = Vector2(1.0, 0.5)
+		gt.width = 64
+		gt.height = 64
+		var gg := Gradient.new()
+		gg.set_color(0, Color(1, 1, 1, 1))
+		gg.set_color(1, Color(1, 1, 1, 0))
+		gt.gradient = gg
+		_fx_mat.albedo_texture = gt
+	q.material = _fx_mat
+	p.mesh = q
+	p.scale_amount_min = 0.7
+	p.scale_amount_max = 1.0 + grow
+	var c := Curve.new()
+	c.add_point(Vector2(0, 0.4))
+	c.add_point(Vector2(1, 1.0 + grow))
+	p.scale_amount_curve = c
+	var g := Gradient.new()
+	g.set_color(0, Color(1, 1, 1, 0.85))
+	g.set_color(1, Color(1, 1, 1, 0.0))
+	p.color_ramp = g
+	p.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	return p
+
+func _build_fx() -> void:
+	for i in 6:
+		var p := _mk_fx(16, 0.9, 0.34, 1.2)
+		p.direction = Vector3(0, 1, 0.6)
+		p.spread = 35.0
+		p.gravity = Vector3(0, -7.0, 0)
+		p.initial_velocity_min = 1.0
+		p.initial_velocity_max = 3.0
+		chassis.add_child(p)
+		_fx_wheel.append(p)
+	_fx_smoke = _mk_fx(26, 1.8, 0.45, 2.6)
+	_fx_smoke.direction = Vector3(0, 1, 0.5)
+	_fx_smoke.spread = 14.0
+	_fx_smoke.gravity = Vector3(0, 0.5, 0)
+	_fx_smoke.initial_velocity_min = 0.8
+	_fx_smoke.initial_velocity_max = 1.6
+	_fx_smoke.position = Vector3(1.08, 3.15, -1.35)
+	chassis.add_child(_fx_smoke)
+
+## Рёв дизеля пугает зверей: радиус растёт с оборотами и скоростью; хищники реже уходят.
+var _scare_t := 0.0
+func _scare(delta: float) -> void:
+	if not driving or main.animals == null:
+		return
+	_scare_t -= delta
+	if _scare_t > 0.0:
+		return
+	_scare_t = 0.6
+	var r := 26.0 + (rpm - 700.0) / 1900.0 * 22.0 + absf(speed) * 1.5
+	for a in main.animals.near(position, r):
+		if a.dead or a.state == "flee" or a.state == "inlodge":
+			continue
+		if a.kind in ["wolf", "bear", "lynx", "wolverine"] and randf() < 0.6:
+			continue
+		a._flee_from(self, 8.0)
+
+func _update_fx() -> void:
+	if _fx_smoke == null:
+		return
+	var run := driving and not broken
+	_fx_smoke.emitting = run
+	var thr := _in_gas if driving else 0.0
+	_fx_smoke.color = Color(0.2, 0.2, 0.2, 0.55 + 0.4 * thr) if thr > 0.5 else Color(0.62, 0.64, 0.68, 0.5)
+	_fx_smoke.initial_velocity_max = 1.2 + thr * 1.8
+	var sp := absf(speed)
+	for i in 6:
+		var p: CPUParticles3D = _fx_wheel[i]
+		var lp := _wheel_pos(i)
+		p.position = Vector3(lp.x, _hub[i] - 0.5, lp.y)
+		var wet := _wd[i] > 0.04
+		var slipping := _slip[i] > 1.0 and _in_gas > 0.2
+		var on := false
+		if wet and sp > 0.8:
+			on = true
+			p.color = Color(0.85, 0.93, 1.0, 0.8)
+			p.initial_velocity_min = 1.5 + sp * 0.3
+			p.initial_velocity_max = 3.0 + sp * 0.6
+			p.direction = Vector3(0, 1, 0.3)
+		elif driving and (slipping or extra_sink > 0.06):
+			on = true
+			var mud := _sd[i] < 0.12 or extra_sink > 0.18
+			p.color = Color(0.36, 0.29, 0.22, 0.9) if mud else Color(0.95, 0.97, 1.0, 0.9)
+			p.initial_velocity_min = 2.0
+			p.initial_velocity_max = 5.0 + minf(sp, 6.0) * 0.4
+			p.direction = Vector3(0, 1, 0.9)
+		elif sp > 3.5 and _sd[i] > 0.05 and i >= 2:
+			on = true
+			p.color = Color(0.93, 0.95, 1.0, 0.55)
+			p.initial_velocity_min = 0.6
+			p.initial_velocity_max = 1.5 + sp * 0.15
+			p.direction = Vector3(0, 0.8, 1.0)
+		p.emitting = on
 
 func _build_lights() -> void:
 	for sx in [-0.8, 0.8]:
@@ -174,16 +296,29 @@ func _build_lights() -> void:
 		add_child(l)
 		_lights.append(l)
 
+func _load_ogg(path: String) -> AudioStream:
+	# читаем сырой ogg из пакета (assets/audio/*.ogg в include_filter), без импорта редактором
+	var f := FileAccess.open(path, FileAccess.READ)
+	if f == null:
+		return null
+	var st := AudioStreamOggVorbis.load_from_buffer(f.get_buffer(f.get_length()))
+	if st != null:
+		st.loop = true
+	return st
+
 func _build_sound() -> void:
 	_eng = AudioStreamPlayer.new()
-	if ResourceLoader.exists(SAMPLE_PATH):
-		# настоящая запись двигателя (если положена в assets/audio/kamaz_engine.ogg): петля, высота тона — по оборотам
-		var st = load(SAMPLE_PATH)
-		if st is AudioStreamOggVorbis:
-			(st as AudioStreamOggVorbis).loop = true
-		_eng.stream = st
+	var s_load := _load_ogg(SAMPLE_LOAD)
+	var s_idle := _load_ogg(SAMPLE_IDLE)
+	if s_load != null and s_idle != null:
+		# настоящая запись КамАЗа: две петли (холостой и под нагрузкой), смешиваются газом/скоростью, тон — по оборотам
 		_sample_mode = true
-		_eng.volume_db = -6.0
+		_eng.stream = s_load
+		_eng.volume_db = -30.0
+		_eng2 = AudioStreamPlayer.new()
+		_eng2.stream = s_idle
+		_eng2.volume_db = -30.0
+		add_child(_eng2)
 	else:
 		var g := AudioStreamGenerator.new()
 		g.mix_rate = ENG_RATE
@@ -199,15 +334,23 @@ func _engine_sound() -> void:
 		return
 	if driving and not _eng.playing:
 		_eng.play()
+		if _eng2 != null:
+			_eng2.play()
 		_eng_pb = null if _sample_mode else (_eng.get_stream_playback() as AudioStreamGeneratorPlayback)
 	elif not driving and _eng.playing:
 		_eng.stop()
+		if _eng2 != null:
+			_eng2.stop()
 		_eng_pb = null
 	if not driving:
 		return
 	if _sample_mode:
-		_eng.pitch_scale = clampf(0.5 + rpm / 1500.0, 0.5, 2.0)
-		_eng.volume_db = lerpf(-14.0, -4.0, clampf(0.35 + 0.65 * _in_gas, 0.0, 1.0))
+		var k := clampf((rpm - 700.0) / 1900.0, 0.0, 1.0)
+		var bl := clampf(0.2 + 0.8 * _in_gas + absf(speed) / 14.0, 0.0, 1.0)
+		_eng.pitch_scale = 0.9 + k * 0.85
+		_eng2.pitch_scale = 0.85 + k * 0.6
+		_eng.volume_db = lerpf(-26.0, -2.0, bl)
+		_eng2.volume_db = lerpf(-2.0, -28.0, bl)
 		return
 	if _eng_pb == null:
 		return
@@ -313,6 +456,8 @@ func repair(part: String) -> void:
 func action_label() -> String:
 	if driving:
 		return "Выйти из машины"
+	if _boarding > 0.0:
+		return ""
 	if main.hero != null and not main.hero.on_raft and main.hero.position.distance_to(position) < BOARD_R:
 		return "Осмотреть КамАЗ" if broken else "Сесть в машину"
 	return ""
@@ -365,10 +510,17 @@ func _board() -> void:
 		return
 	if fuel <= 0.0:
 		main._say("В баке пусто: машина не едет, но в кунге можно укрыться")
+	if _boarding > 0.0:
+		return
+	# сначала дверь открывается, герой подходит и только потом садится
+	_door_to[0] = 1.0
+	_boarding = 0.75
+
+func _board_done() -> void:
 	driving = true
 	_block_off()
 	_door_to[0] = 1.0
-	_door_timer = 0.9      # сели — дверь закрывается
+	_door_timer = 0.5      # сели — дверь закрывается
 	var h = main.hero
 	h.visible = false
 	h.vel = Vector3.ZERO
@@ -447,6 +599,14 @@ func _process(delta: float) -> void:
 	if main == null:
 		return
 	delta = minf(delta, 0.1)
+	if _boarding > 0.0:
+		_boarding -= delta
+		var hh = main.hero
+		if hh != null:
+			var dp: Vector3 = position + Basis(Vector3.UP, yaw) * Vector3(-1.55, 0.0, -2.7)
+			hh.position = hh.position.move_toward(Vector3(dp.x, hh.position.y, dp.z), 3.0 * delta)
+		if _boarding <= 0.0:
+			_board_done()
 	_doors(delta)
 	_engine_sound()
 	if not driving:
@@ -462,6 +622,8 @@ func _process(delta: float) -> void:
 	for _i in n:
 		_step(delta / n)
 	_apply_visual(delta)
+	_update_fx()
+	_scare(delta)
 	if driving:
 		_lbl.text = "%d км/ч\n%d об/мин" % [int(absf(speed) * 3.6), int(rpm)]
 		if reverse:

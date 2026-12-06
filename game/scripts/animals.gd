@@ -96,6 +96,9 @@ func populate_stream_chunk(coord: Vector2i, chunk_seed: int) -> void:
 	var previous_seed := rng.seed
 	rng.seed = chunk_seed ^ 0x35A91D7
 	var origin := Vector3(float(coord.x) * 64.0, 0.0, float(coord.y) * 64.0)
+	if rng.randf() > CHUNK_FAUNA:      # зверей стало заметно меньше: часть участков леса пуста
+		rng.seed = previous_seed
+		return
 	var candidates: Array = []
 	var bog_candidates: Array = []
 	var forest_candidates: Array = []
@@ -597,6 +600,7 @@ func alarm(a: Node3D, threat: Node3D) -> void:
 
 ## Заселение чанков 64×64 м вокруг героя: по одному за кадр, детерминированно от seed.
 ## Карта конечна (SIZE), поэтому ограничиваемся её пределами; порядок загрузки на содержимое не влияет.
+const CHUNK_FAUNA := 0.5   # доля участков 64×64 м, где вообще есть звери
 const STREAM_R := 192.0
 const ANIMAL_BUDGET_US := 4500   # потолок времени на тики зверей за кадр
 var _rot := 0

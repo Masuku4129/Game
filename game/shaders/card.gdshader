@@ -49,7 +49,7 @@ void fragment() {
 	col = mix(col, fall, a);
 	// снег лежит на верхних сторонах
 	float s = snow_cover(upn * 0.6 + 0.4, wpf) * 0.85;
-	col = mix(col, vec3(0.88, 0.9, 0.94), s);
+	col = mix(col, vec3(0.72, 0.75, 0.82), s);
 	col *= 1.0 - wet * 0.18;
 	ALBEDO = cartoon(col);
 	ALPHA = c.a;
