@@ -1,0 +1,67 @@
+name: Колея — Android APK
+on:
+  workflow_dispatch:
+  push:
+    branches: [koleya]
+concurrency:
+  group: koleya-${{ github.ref }}
+  cancel-in-progress: true
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    container:
+      image: barichello/godot-ci:4.3
+    env:
+      GODOT_VERSION: "4.3"
+    steps:
+      - uses: actions/checkout@v4
+      - name: Setup Godot export templates
+        run: |
+          mkdir -p ~/.local/share/godot/export_templates/ ~/.config/
+          cp -r /root/.config/godot ~/.config/godot || true
+          cp -r /root/.local/share/godot/export_templates/${GODOT_VERSION}.stable ~/.local/share/godot/export_templates/ || true
+      - name: Import project resources
+        run: |
+          cd project
+          timeout 600 godot --headless --import 2>&1 | tee /tmp/import.log || true
+          ! grep -E "Parse Error|Compile Error" /tmp/import.log
+      - name: "Проверка: все скрипты компилируются"
+        run: |
+          cd project
+          bad=0
+          for f in scripts/*.gd; do
+            rc=0; log=$(godot --headless --check-only --script "$f" 2>&1) || rc=$?
+            if [ $rc -ne 0 ]; then echo "::error file=project/$f::$(echo "$log" | tail -5 | tr '\n' ' ')"; bad=1; fi
+          done
+          exit $bad
+      - name: "Проверка: звук (спектр, бас, модуляция, петли)"
+        run: |
+          pip install --break-system-packages numpy scipy 2>&1 | tail -1
+          python3 -I tools/sound_check.py project/assets/audio/kamaz.ksnd | tail -3
+      - name: "Проверка: звук в рантайме (плавность оборотов и громкости)"
+        run: |
+          cd project
+          timeout 300 godot --headless --fixed-fps 60 --script res://tests/sound_runtime_test.gd 2>&1 | grep -av "Parameter 'm'" | tee /tmp/snd.log | tail -6
+          grep -aq "OK" /tmp/snd.log && ! grep -aq "ПРОВАЛ" /tmp/snd.log
+      - name: "Сборка: Android APK"
+        run: |
+          mkdir -p build
+          cd project
+          godot --headless --export-debug "Android" ../build/koleya.apk
+          test -s ../build/koleya.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: koleya-apk
+          path: build/koleya.apk
+          retention-days: 30
+      - name: "Публикация APK (прямая ссылка)"
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: koleya-latest
+          name: "Колея — последняя сборка"
+          prerelease: true
+          target_commitish: ${{ github.sha }}
+          files: build/koleya.apk
