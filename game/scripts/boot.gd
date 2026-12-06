@@ -69,9 +69,10 @@ func _build() -> void:
 	_sheet = box
 	box.anchor_left = 0.58
 	box.anchor_right = 0.915
-	box.anchor_top = 0.43
-	box.anchor_bottom = 0.95
-	box.add_theme_constant_override("separation", 14)
+	box.anchor_top = 0.42
+	box.anchor_bottom = 0.96
+	box.add_theme_constant_override("separation", 10)
+	box.clip_contents = true
 	add_child(box)
 	# выбор слота сохранения
 	var row := HBoxContainer.new()
@@ -79,8 +80,9 @@ func _build() -> void:
 	box.add_child(row)
 	for i in range(1, SV.SLOTS + 1):
 		var sb := _btn(row, "Слот %d%s" % [i, " ●" if FileAccess.file_exists(SV.spath(settings.creative_mode, i)) else ""])
-		sb.custom_minimum_size = Vector2(0, 70)
-		sb.add_theme_font_size_override("font_size", 30)
+		sb.custom_minimum_size = Vector2(0, 62)
+		sb.size_flags_vertical = Control.SIZE_FILL
+		sb.add_theme_font_size_override("font_size", 28)
 		sb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		if SV.cur_slot() == i:
 			sb.add_theme_color_override("font_color", Color(1, 0.9, 0.5, 1))
@@ -107,10 +109,11 @@ func _build() -> void:
 func _btn(parent: Control, t: String) -> Button:
 	var b := Button.new()
 	b.text = t
-	b.custom_minimum_size = Vector2(0, 100)
+	b.custom_minimum_size = Vector2(0, 78)
 	b.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	b.focus_mode = Control.FOCUS_NONE
-	b.add_theme_font_size_override("font_size", 40)
+	b.clip_text = true
+	b.add_theme_font_size_override("font_size", 36)
 	b.add_theme_color_override("font_color", Color(1, 1, 1, 0.95))
 	b.add_theme_color_override("font_hover_color", Color(1, 1, 1, 1))
 	b.add_theme_color_override("font_pressed_color", Color(1, 0.95, 0.8, 1))
@@ -141,7 +144,7 @@ func _save_info() -> String:
 func _new() -> void:
 	if FileAccess.file_exists(_slot_path()) and not _confirm:
 		_confirm = true
-		_new_btn.text = "Точно? Сохранение этого режима сотрётся"
+		_new_btn.text = "Точно? Слот сотрётся"
 		return
 	SV.delete_slot(settings.creative_mode)
 	var rng := RandomNumberGenerator.new()

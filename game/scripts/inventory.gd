@@ -218,7 +218,7 @@ func _process(delta: float) -> void:
 		main.hud.z_index = 20
 		main.hud.move_to_front()
 		main.hud.queue_redraw()
-	main.hud.bag_btn.visible = not busy and hero.state == "walk"
+	main.hud.bag_btn.visible = not busy and hero.state == "walk" and not main.driving_now()
 	main.joy.visible = not busy
 	if sheet.visible:
 		_update_buttons()

@@ -12,6 +12,7 @@ const STATION_START := Vector3(0.0, 0.0, 1340.0)   # старт у южного 
 var streamed := false      # gen_ver >= 5: рельеф и растительность кусками вокруг героя (world_scene.gd)
 var wscene: Node3D
 var station: Node3D        # station.gd: полярная станция (только «Станция»)
+var route: Node3D          # route_sites.gd: места вдоль дороги, ЛЭП, вешки, знаки (только «Станция»)
 const PENDING_SEED_PATH := "user://pending_world_seed.txt"
 var map_seed: int = MAP_SEED
 const MapFog := preload("res://scripts/map_fog.gd")
@@ -40,6 +41,7 @@ const RP := preload("res://scripts/river_path.gd")
 const LightCalc := preload("res://scripts/light_calc.gd")
 ## Озёра: [x, z, радиус, м]. Вдали от русла и от старта.
 const LAKES := [[-174.0, -112.0, 38.0], [148.0, 132.0, 41.0], [-92.0, 184.0, 32.0], [172.0, -176.0, 35.0]]
+var LAKES_F := PackedFloat64Array([-174.0, -112.0, 38.0, 148.0, 132.0, 41.0, -92.0, 184.0, 32.0, 172.0, -176.0, 35.0])
 
 var t_hours := 14.0   # старт днём на дороге: к вечеру начнётся буря
 var day_count := 1   # концепт «метеостанция»: всегда зима (weather.winter_lock)
@@ -91,6 +93,10 @@ var ail  # health.gd: болезни и лечение (простуда, обм
 var raft  # raft.gd: плот
 var road  # road.gd: полевая дорога через лес
 var vehicle  # vehicle.gd: КамАЗ-5350 с кунгом
+
+## За рулём: лишние кнопки интерфейса скрываются (остаются педали, выход и руль-стик).
+func driving_now() -> bool:
+	return vehicle != null and vehicle.driving
 var fishing  # fishing.gd: удочка и подлёдный лов
 var preserve  # preserve.gd: порча мяса и рыбы
 var garden  # garden.gd: огород (грядки, посев, урожай)
@@ -242,18 +248,19 @@ func _ready() -> void:
 	# --- /tow ---
 	
 	fps_lbl = Label.new()
-	fps_lbl.anchor_left = 0.5
-	fps_lbl.anchor_right = 0.5
-	fps_lbl.offset_left = -300.0
-	fps_lbl.offset_right = 300.0
+	fps_lbl.anchor_left = 0.0
+	fps_lbl.anchor_right = 0.0
+	fps_lbl.offset_left = 520.0
+	fps_lbl.offset_right = 1000.0
 	fps_lbl.offset_top = 14.0
-	fps_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	fps_lbl.add_theme_font_size_override("font_size", 24)
+	fps_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
+	fps_lbl.add_theme_font_size_override("font_size", 26)
+	fps_lbl.add_theme_color_override("font_color", Color(0.85, 1.0, 0.8))
 	fps_lbl.add_theme_color_override("font_outline_color", Color(0, 0, 0))
 	fps_lbl.add_theme_constant_override("outline_size", 6)
 	fps_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	ui.add_child(fps_lbl)
-	fps_lbl.visible = OS.get_environment("PERF") != ""
+	fps_lbl.visible = true
 	flash = ColorRect.new()
 	flash.anchor_right = 1.0
 	flash.anchor_bottom = 1.0
@@ -736,11 +743,16 @@ func lake_k(x: float, z: float) -> float:
 	return k
 
 func _old_lake_k(x: float, z: float) -> float:
+	# плоский массив (x, z, r подряд): функцию зовут рабочие потоки генерации чанков, вложенные Array там небезопасны
 	var k := 0.0
-	for l in LAKES:
-		var d := Vector2(x - float(l[0]), z - float(l[1])).length()
-		var r: float = float(l[2]) * (1.0 + n_detail.get_noise_2d(x * 0.6 + float(l[0]), z * 0.6) * 0.35)
+	var i := 0
+	while i < LAKES_F.size():
+		var lx: float = LAKES_F[i]
+		var lz: float = LAKES_F[i + 1]
+		var d := Vector2(x - lx, z - lz).length()
+		var r: float = LAKES_F[i + 2] * (1.0 + n_detail.get_noise_2d(x * 0.6 + lx, z * 0.6) * 0.35)
 		k = maxf(k, 1.0 - smoothstep(r * 0.55, r, d))
+		i += 3
 	return k
 
 ## gen_ver >= 4: Vector2(глубина чаши, маска близости воды) от больших озёр, прудов, болотных озерец и ручьёв.
@@ -1467,7 +1479,10 @@ func _process(delta: float) -> void:
 	_fps_t -= delta
 	if _fps_t <= 0.0:
 		_fps_t = 0.5
-		fps_lbl.text = "FPS %d · вызовов %d · треуг. %.1f тыс." % [Engine.get_frames_per_second(), Performance.get_monitor(Performance.RENDER_TOTAL_DRAW_CALLS_IN_FRAME), Performance.get_monitor(Performance.RENDER_TOTAL_PRIMITIVES_IN_FRAME) / 1000.0]
+		if OS.get_environment("PERF") != "":
+			fps_lbl.text = "FPS %d · вызовов %d · треуг. %.1f тыс." % [Engine.get_frames_per_second(), Performance.get_monitor(Performance.RENDER_TOTAL_DRAW_CALLS_IN_FRAME), Performance.get_monitor(Performance.RENDER_TOTAL_PRIMITIVES_IN_FRAME) / 1000.0]
+		else:
+			fps_lbl.text = "FPS %d" % Engine.get_frames_per_second()
 	flash.color.a = maxf(0.0, flash.color.a - delta * 0.6)
 	if dead_t > 0.0:
 		dead_t -= delta
@@ -1508,7 +1523,7 @@ func _process(delta: float) -> void:
 		weather.apply(veg.fade_list, pv.fade_list, terrain_mat, pv.mats["tuft"], water_mat)
 		if joy != null:
 			var lbl: String = hero.action_label()
-			act_btn.visible = lbl != ""
+			act_btn.visible = lbl != "" and not driving_now()      # за рулём «Выйти» рисует сама машина (vehicle.gd): работает вместе со стиком
 			act_btn.text = lbl
 	if player_rig == null:
 		return
@@ -3115,6 +3130,9 @@ func _core_setup(_ui: CanvasLayer) -> void:
 		station = preload("res://scripts/station.gd").new()
 		add_child(station)
 		station.setup(self)
+		route = preload("res://scripts/route_sites.gd").new()
+		add_child(route)
+		route.setup(self)     # после станции: контейнеры мест используют её обыск и сохранение
 	fishing = preload("res://scripts/fishing.gd").new()
 	fishing.main = self
 	add_child(fishing)

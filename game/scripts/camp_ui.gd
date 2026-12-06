@@ -714,7 +714,7 @@ func _process(delta: float) -> void:
 		layout()
 	var placing: bool = (b.active and b.kind != "") or cc.placing
 	# кнопка лагеря
-	camp_btn.visible = not inv_open and not panel.visible and not cc.inside and hero.state == "walk"
+	camp_btn.visible = not inv_open and not panel.visible and not cc.inside and hero.state == "walk" and not main.driving_now()
 	camp_btn.label = "Готово" if b.active else "Стройка"
 	camp_btn.queue_redraw()
 	# полоса построек / мебели

@@ -18,9 +18,9 @@ const UI = preload("res://scripts/ui_palette.gd")
 const SHEET = preload("res://scripts/camp_ui.gd").Sheet
 const INV = preload("res://scripts/inventory.gd")
 const PRESETS := [
-	{"name": "Экономия", "scale": 0.6, "fps": 45, "shadow": 1024, "sh_dist": 22.0, "glow": false, "anim_n": 6, "grass_rad": 1, "veg_k": 0.7, "precip": 0.5, "info": "Меньше нагрев и расход батареи"},
-	{"name": "Баланс", "scale": 0.75, "fps": 60, "shadow": 2048, "sh_dist": 32.0, "glow": true, "anim_n": 12, "grass_rad": 2, "veg_k": 1.0, "precip": 1.0, "info": "Плавно и в меру прохладно"},
-	{"name": "Качество", "scale": 0.8, "fps": 60, "shadow": 3072, "sh_dist": 36.0, "glow": true, "anim_n": 16, "grass_rad": 2, "veg_k": 1.0, "precip": 1.0, "info": "Чётче картинка, телефон греется"},
+	{"name": "Экономия", "scale": 0.7, "msaa": 0, "fps": 45, "shadow": 1024, "sh_dist": 22.0, "glow": false, "anim_n": 6, "grass_rad": 1, "veg_k": 0.7, "precip": 0.5, "info": "Меньше нагрев и расход батареи"},
+	{"name": "Баланс", "scale": 0.92, "msaa": 1, "fps": 60, "shadow": 2048, "sh_dist": 32.0, "glow": true, "anim_n": 12, "grass_rad": 2, "veg_k": 1.0, "precip": 1.0, "info": "Плавно и в меру прохладно"},
+	{"name": "Качество", "scale": 1.0, "msaa": 1, "fps": 60, "shadow": 3072, "sh_dist": 36.0, "glow": true, "anim_n": 16, "grass_rad": 2, "veg_k": 1.0, "precip": 1.0, "info": "Чётче картинка, телефон греется"},
 ]
 
 var main: Node3D
@@ -156,7 +156,8 @@ func apply() -> void:
 	var method := String(ProjectSettings.get_setting("rendering/renderer/rendering_method", "mobile"))
 	vp.scaling_3d_mode = Viewport.SCALING_3D_MODE_FSR if method == "forward_plus" else Viewport.SCALING_3D_MODE_BILINEAR
 	vp.scaling_3d_scale = maxf(0.5, float(p["scale"]) * adaptive_scale * _th_scale)
-	vp.msaa_3d = Viewport.MSAA_DISABLED
+	# MSAA 2× дёшев на тайловых GPU телефона и убирает «лесенку» на ветках и краях, не размывая картинку
+	vp.msaa_3d = Viewport.MSAA_2X if int(p.get("msaa", 0)) > 0 else Viewport.MSAA_DISABLED
 	RenderingServer.directional_shadow_atlas_set_size(int(p["shadow"]), true)
 	if main != null:
 		if main.sun != null:
@@ -371,7 +372,7 @@ func _process(delta: float) -> void:
 	_adaptive_tick(delta)
 	_hint_tick(delta)
 	var inv_open: bool = main.inventory != null and (main.inventory.is_open() or main.hero.pack_stage != "")
-	gear.visible = not inv_open and main.hero.state != "dead"
+	gear.visible = not inv_open and main.hero.state != "dead" and not main.driving_now()
 
 func _adaptive_tick(delta: float) -> void:
 	# Адаптация только по фактическому frame time: это не датчик температуры и
@@ -393,8 +394,8 @@ func _adaptive_tick(delta: float) -> void:
 		_adaptive_low_t = maxf(0.0, _adaptive_low_t - delta * 0.35)
 		_adaptive_high_t = maxf(0.0, _adaptive_high_t - delta * 0.35)
 	var changed := false
-	if _adaptive_low_t >= 0.9 and adaptive_scale > 0.52:
-		adaptive_scale = maxf(0.52, adaptive_scale - 0.045)
+	if _adaptive_low_t >= 1.5 and adaptive_scale > 0.78:
+		adaptive_scale = maxf(0.78, adaptive_scale - 0.03)
 		_adaptive_low_t = 0.0
 		changed = true
 	elif _adaptive_high_t >= 5.0 and adaptive_scale < 1.0:

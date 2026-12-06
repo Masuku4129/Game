@@ -215,11 +215,19 @@ func action_label() -> String:
 	var hp: Vector3 = main.hero.position
 	if Vector2(hp.x - (spos.x + DOOR_X), hp.z - (spos.y + 4.0)).length() < 1.8 and absf(hp.y - base_y) < 2.5:
 		return "Войти на станцию"
+	# контейнеры мест вдоль дороги (route_sites.gd): общая система обыска и сохранения — looted
+	if main.route != null:
+		return main.route.action_label()
 	return ""
 
 func do_action() -> void:
-	if action_label() != "":
+	var lb := action_label()
+	if lb == "":
+		return
+	if lb == "Войти на станцию":
 		enter()
+	elif main.route != null:
+		main.route.do_action()
 
 func _hall() -> Node3D:
 	var r := Node3D.new()

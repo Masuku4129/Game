@@ -155,7 +155,7 @@ func _process(_d: float) -> void:
 	if main == null or main.hero == null:
 		return
 	var inv_open: bool = main.inventory != null and (main.inventory.is_open() or main.hero.pack_stage != "")
-	book.visible = not inv_open and main.hero.state != "dead"
+	book.visible = not inv_open and main.hero.state != "dead" and not main.driving_now()
 
 # ---------- данные вкладок ----------
 

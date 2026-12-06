@@ -31,7 +31,7 @@ const TRAVEL_UP := 0.2
 const TRAVEL_DOWN := 0.24
 const N_STATIC := MASS * G / 6.0
 # --- трансмиссия ---
-const RATIO := {1: 44.0, 2: 20.0}      # полное передаточное число (КПП × раздатка × главная)
+const RATIO := {1: 44.0, 2: 20.0, 3: 88.0}   # полное передаточное число (КПП × раздатка × главная); 3 — пониженный ряд для подъёмов и глубокого снега (автоматически)
 const ETA := 0.85
 const RPM_IDLE := 700.0
 const RPM_MAX := 2600.0
@@ -81,7 +81,18 @@ var _door_timer := 0.0
 var _boarding := 0.0
 var _dig_t := 0.0                     # идёт откапывание колёс, с
 var _grip_t := 0.0                    # подложены ветки: сцепление выше, убывает
-var _b_dig: Button
+var _b_dig            # DrivePedal: «Откопать» (виден только когда застряли)
+var _p_gas            # DrivePedal
+var _p_brake          # DrivePedal
+var _p_exit           # DrivePedal
+var _rev_hold := 0.0   # удержание тормоза на месте: переключает задний ход
+var _rev_lock := false
+var _gear_t := 0.0
+var _lowacc_t := 0.0
+var _lock_t := 0.0
+var _light_auto_t := 0.0
+var _stuck_t := 0.0
+const PEDAL = preload("res://scripts/drive_pedal.gd")
 var _last_rut := Vector3.ZERO
 var _quiet := 0.0
 var _stuck_said := false
@@ -105,23 +116,8 @@ var _in_brake := 0.0
 var _a_long := 0.0
 var _a_lat := 0.0
 var _blocks: Array = []                # круги-препятствия для героя, пока машина стоит
-var _eng: AudioStreamPlayer
-var _eng_pb: AudioStreamGeneratorPlayback
-var _eng_ph := 0.0
-var _eng_lp := 0.0
-var _sample_mode := false
-var _cyl := 0
-var _env_p := 0.0
-var _env_k := 0.0
-var _lp1 := 0.0
-var _lp2 := 0.0
-var _hp := 0.0
-var _rum := 0.0
-const _CYL_AMP := [1.0, 0.82, 0.95, 0.74, 1.05, 0.88, 0.78, 0.97]
-const SAMPLE_LOAD := "res://assets/audio/kamaz_load.ogg"
-const SAMPLE_IDLE := "res://assets/audio/kamaz_idle.ogg"
-var _eng2: AudioStreamPlayer
-const ENG_RATE := 22050.0
+const SND = preload("res://scripts/kamaz_sound.gd")
+var _snd: Node                           # kamaz_sound.gd: процедурный звук (двигатель, трансмиссия, снег, кузов, двери)
 
 func setup(m: Node3D, at: Vector3, face: float) -> void:
 	main = m
@@ -299,105 +295,41 @@ func _update_fx() -> void:
 		p.emitting = on
 
 func _build_lights() -> void:
+	# Фары: узкий дальний пучок + широкий ближний, наклонённый вниз — при виде сверху под 45° освещает землю перед машиной,
+	# а не уходит «в горизонт» (раньше наклон -4° давал тонкую полоску).
 	for sx in [-0.8, 0.8]:
-		var l := SpotLight3D.new()
-		l.position = Vector3(sx, 1.3, -3.95)
-		l.rotation_degrees = Vector3(-4, 0, 0)
-		l.spot_range = 38.0
-		l.spot_angle = 32.0
-		l.light_energy = 0.0
-		l.shadow_enabled = false
-		add_child(l)
-		_lights.append(l)
+		var far := SpotLight3D.new()
+		far.position = Vector3(sx, 1.3, -3.95)
+		far.rotation_degrees = Vector3(-9, 0, 0)
+		far.spot_range = 55.0
+		far.spot_angle = 24.0
+		far.spot_attenuation = 0.7
+		far.light_energy = 0.0
+		far.light_specular = 0.2
+		far.shadow_enabled = false
+		add_child(far)
+		_lights.append(far)
+		var near := SpotLight3D.new()
+		near.position = Vector3(sx, 1.2, -3.95)
+		near.rotation_degrees = Vector3(-28, 0, 0)
+		near.spot_range = 24.0
+		near.spot_angle = 52.0
+		near.spot_attenuation = 0.9
+		near.light_energy = 0.0
+		near.light_specular = 0.0
+		near.shadow_enabled = false
+		near.set_meta("near", true)
+		add_child(near)
+		_lights.append(near)
 
-func _load_ogg(path: String) -> AudioStream:
-	# читаем сырой ogg из пакета (assets/audio/*.ogg в include_filter), без импорта редактором
-	var f := FileAccess.open(path, FileAccess.READ)
-	if f == null:
-		return null
-	var st := AudioStreamOggVorbis.load_from_buffer(f.get_buffer(f.get_length()))
-	if st != null:
-		st.loop = true
-	return st
-
+## Звук КамАЗа целиком в scripts/kamaz_sound.gd (ассет assets/audio/kamaz.ksnd, генератор tools/kamaz_sound_gen.py).
 func _build_sound() -> void:
-	_eng = AudioStreamPlayer.new()
-	var s_load := _load_ogg(SAMPLE_LOAD)
-	var s_idle := _load_ogg(SAMPLE_IDLE)
-	if s_load != null and s_idle != null:
-		# настоящая запись КамАЗа: две петли (холостой и под нагрузкой), смешиваются газом/скоростью, тон — по оборотам
-		_sample_mode = true
-		_eng.stream = s_load
-		_eng.volume_db = -30.0
-		_eng2 = AudioStreamPlayer.new()
-		_eng2.stream = s_idle
-		_eng2.volume_db = -30.0
-		add_child(_eng2)
-	else:
-		var g := AudioStreamGenerator.new()
-		g.mix_rate = ENG_RATE
-		g.buffer_length = 0.25
-		_eng.stream = g
-		_eng.volume_db = -3.0
-	add_child(_eng)
+	_snd = SND.new()
+	_snd.setup(self)
 
-## Синтез дизеля КамАЗ-740 (V8, 4 такта): 4 вспышки на оборот, неровность цилиндров, глухой «хлоп» выхлопа,
-## стук сгорания (шумовая вспышка), гул впуска под нагрузкой, шорох колёс по снегу.
 func _engine_sound() -> void:
-	if _eng == null:
-		return
-	if driving and not _eng.playing:
-		_eng.play()
-		if _eng2 != null:
-			_eng2.play()
-		_eng_pb = null if _sample_mode else (_eng.get_stream_playback() as AudioStreamGeneratorPlayback)
-	elif not driving and _eng.playing:
-		_eng.stop()
-		if _eng2 != null:
-			_eng2.stop()
-		_eng_pb = null
-	if not driving:
-		return
-	if _sample_mode:
-		var k := clampf((rpm - 700.0) / 1900.0, 0.0, 1.0)
-		var bl := clampf(0.2 + 0.8 * _in_gas + absf(speed) / 14.0, 0.0, 1.0)
-		_eng.pitch_scale = 0.9 + k * 0.85
-		_eng2.pitch_scale = 0.85 + k * 0.6
-		_eng.volume_db = lerpf(-26.0, -2.0, bl)
-		_eng2.volume_db = lerpf(-2.0, -28.0, bl)
-		return
-	if _eng_pb == null:
-		return
-	var n := mini(_eng_pb.get_frames_available(), 1500)
-	var f := rpm / 60.0 * 4.0
-	var inc := f / ENG_RATE
-	var thr := _in_gas
-	var load_k := 0.5 + 0.5 * thr
-	var snow_amp := clampf(absf(speed) / 8.0, 0.0, 1.0) * 0.05
-	var cyl := _cyl
-	for _i in n:
-		_eng_ph += inc
-		if _eng_ph >= 1.0:
-			_eng_ph -= 1.0
-			cyl = (cyl + 1) % 8
-			var wob: float = _CYL_AMP[cyl]
-			_env_p = (0.8 + 0.4 * randf()) * wob * load_k
-			_env_k = (0.6 + 0.6 * randf()) * (0.5 + 0.5 * thr) * wob
-		_env_p *= 0.9986 - 0.0000 * rpm
-		_env_k *= 0.985
-		var nz := randf() * 2.0 - 1.0
-		# низкочастотный «хлоп» выхлопа: двухполюсный ФНЧ от импульса
-		_lp1 += (_env_p - _lp1) * 0.045
-		_lp2 += (_lp1 - _lp2) * 0.09
-		# стук сгорания: шум, пропущенный через ФВЧ
-		_hp += (nz - _hp) * 0.35
-		var knock := (nz - _hp) * _env_k
-		# гул впуска/выхлопа и шорох снега
-		_rum += (nz - _rum) * 0.02
-		var s := _lp2 * 3.2 + knock * 0.22 + _rum * (0.9 * load_k) + nz * snow_amp * 0.4 + sin(TAU * _eng_ph * 8.0) * 0.015
-		s = clampf(s * 0.55, -0.95, 0.95)
-		_eng_pb.push_frame(Vector2(s, s))
-	_cyl = cyl
+	if _snd != null:
+		_snd.update(self, get_process_delta_time())
 
 func _block_off() -> void:
 	for b in _blocks:
@@ -420,37 +352,50 @@ func _block_on() -> void:
 		_blocks.append(b)
 
 func _build_ui() -> void:
+	# За рулём на экране только: скорость, педали газа и тормоза, «Выйти» и стик руля (джойстик слева).
+	# Передача, блокировка дифференциала, фары и печка — автоматические (см. _auto).
 	_ui = CanvasLayer.new()
 	_ui.layer = 6
 	_ui.visible = false
 	add_child(_ui)
-	# панель вверху по центру, в стиле игры (общие палитра и кнопки листа), чтобы не перекрывать «Стройка»/«Рюкзак»
-	var col := VBoxContainer.new()
-	col.anchor_left = 0.5
-	col.anchor_right = 0.5
-	col.offset_left = -330.0
-	col.offset_right = 330.0
-	col.offset_top = 14.0
-	col.add_theme_constant_override("separation", 6)
-	_ui.add_child(col)
 	_lbl = Label.new()
-	_lbl.add_theme_font_size_override("font_size", 26)
+	_lbl.anchor_left = 0.5
+	_lbl.anchor_right = 0.5
+	_lbl.offset_left = -330.0
+	_lbl.offset_right = 330.0
+	_lbl.offset_top = 14.0
+	_lbl.add_theme_font_size_override("font_size", 30)
 	_lbl.add_theme_color_override("font_color", UI.TEXT)
 	_lbl.add_theme_color_override("font_shadow_color", Color(0, 0, 0, 0.85))
 	_lbl.add_theme_constant_override("shadow_offset_x", 2)
 	_lbl.add_theme_constant_override("shadow_offset_y", 2)
 	_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	col.add_child(_lbl)
-	var row := HBoxContainer.new()
-	row.alignment = BoxContainer.ALIGNMENT_CENTER
-	row.add_theme_constant_override("separation", 8)
-	col.add_child(row)
-	_b_gear = _btn(row, "Передача 1", shift_gear)
-	_b_diff = _btn(row, "Диф: открыт", toggle_diff)
-	_b_light = _btn(row, "Фары", toggle_lights)
-	_b_heat = _btn(row, "Печка: вкл", toggle_heater)
-	_b_dig = _btn(row, "Откопать", dig_out)
+	_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_ui.add_child(_lbl)
+	_p_gas = _pedal("gas", "Газ", -250.0, -430.0, 190.0, 330.0)
+	_p_brake = _pedal("brake", "Тормоз", -480.0, -330.0, 210.0, 230.0)
+	_p_exit = _pedal("exit", "Выйти", -330.0, -690.0, 270.0, 110.0)
+	_p_exit.activated.connect(func() -> void:
+		if driving:
+			_leave())
+	_b_dig = _pedal("exit", "Откопать", -620.0, -690.0, 270.0, 110.0)
 	_b_dig.visible = false
+	_b_dig.activated.connect(dig_out)
+
+func _pedal(kind: String, cap: String, l: float, t: float, w: float, h: float) -> Control:
+	var p: Control = PEDAL.new()
+	p.kind = kind
+	p.caption = cap
+	p.anchor_left = 1.0
+	p.anchor_right = 1.0
+	p.anchor_top = 1.0
+	p.anchor_bottom = 1.0
+	p.offset_left = l
+	p.offset_right = l + w
+	p.offset_top = t
+	p.offset_bottom = t + h
+	_ui.add_child(p)
+	return p
 
 func _btn(parent: Control, t: String, cb: Callable) -> Button:
 	var b := Button.new()
@@ -525,7 +470,8 @@ func toggle_heater() -> void:
 func toggle_lights() -> void:
 	lights_on = not lights_on
 	for l in _lights:
-		(l as SpotLight3D).light_energy = 7.0 if lights_on else 0.0
+		var sl := l as SpotLight3D
+		sl.light_energy = (0.0 if not lights_on else (9.0 if sl.has_meta("near") else 14.0))
 	if rig:
 		MODEL.set_headlights(lights_on)
 	_refresh_ui()
@@ -559,11 +505,16 @@ func _board_done() -> void:
 	h.vel = Vector3.ZERO
 	_ui.visible = true
 	_refresh_ui()
-	main._say("Вы за рулём КамАЗа. Стик: руль и газ. Кнопки справа: передача, диф, фары. Бензин: %d%%" % int(fuel / FUEL_MAX * 100.0))
+	main._say("Вы за рулём КамАЗа. Стик — руль, педали справа — газ и тормоз (удержать тормоз на месте — задний ход). Бензин: %d%%" % int(fuel / FUEL_MAX * 100.0))
 
 func _leave() -> void:
 	driving = false
 	_ui.visible = false
+	for p in [_p_gas, _p_brake, _p_exit, _b_dig]:
+		if p != null:
+			p.release_all()
+	_in_gas = 0.0
+	_steer_in = 0.0
 	_block_pending = true
 	_door_to[0] = 1.0
 	_door_timer = 1.6
@@ -614,19 +565,83 @@ func _settle() -> void:
 func hero_tick(delta: float) -> void:
 	var h = main.hero
 	var mv: Vector2 = h.move_vec
-	var up := -mv.y if absf(mv.y) > 0.12 else 0.0     # стик вверх — вперёд
-	_steer_in = mv.x if absf(mv.x) > 0.1 else 0.0
-	# направление: стик вниз у стоящей машины включает задний ход
-	if up < 0.0 and speed < 0.3:
-		reverse = true
-	elif up > 0.0 and speed > -0.3:
-		reverse = false
-	var pedal := up if not reverse else -up      # >0 — газ в текущем направлении, <0 — тормоз
-	_in_gas = maxf(0.0, pedal) if fuel > 0.0 else 0.0
-	_in_brake = maxf(0.0, -pedal)
+	# стик — только руль (вправо/влево); газ и тормоз — отдельные педали, поэтому вывернутые колёса газ не отключают
+	var sx := mv.x
+	var ax := maxf(0.0, (absf(sx) - 0.06) / 0.94)
+	_steer_in = clampf(signf(sx) * minf(1.0, ax * 1.1), -1.0, 1.0)
+	var gas: float = _p_gas.value if _p_gas != null else 0.0
+	var brk: float = _p_brake.value if _p_brake != null else 0.0
+	# на месте: удержать тормоз ~0,6 с — переключение «вперёд ↔ назад» (на педали газа подпись «Назад»)
+	if brk > 0.3 and absf(speed) < 0.3 and gas < 0.05:
+		if not _rev_lock:
+			_rev_hold += delta
+			if _rev_hold > 0.6:
+				reverse = not reverse
+				_rev_lock = true
+				_rev_hold = 0.0
+	else:
+		_rev_hold = 0.0
+	if brk < 0.05:
+		_rev_lock = false
+	_in_gas = gas if fuel > 0.0 else 0.0
+	_in_brake = brk
+	_auto(delta)
 	h.position = position + Vector3(0, 1.4, 0)
 	h.visible = false
 	h.vel = Vector3.ZERO
+
+## Автоматика водителя: передача (1-я / 2-я / пониженная), блокировка дифференциала, фары по освещённости.
+func _auto(delta: float) -> void:
+	var v := absf(speed)
+	_gear_t -= delta
+	if _in_gas > 0.6 and v < 5.0 and _a_long < 0.04:
+		_lowacc_t += delta
+	else:
+		_lowacc_t = maxf(0.0, _lowacc_t - delta * 2.0)
+	var slope := 0.0
+	var ng: Vector3 = main.ground_normal(position.x, position.z)
+	slope = 1.0 - ng.y
+	if _gear_t <= 0.0:
+		var want := gear
+		if gear == 2:
+			if v < 1.9 or (snow_k > 0.75 and v < 4.5) or _lowacc_t > 0.8:
+				want = 1
+		elif gear == 1:
+			if v > 3.3 and snow_k < 0.55 and not stuck and slope < 0.06:
+				want = 2
+			elif (_lowacc_t > 1.2 and v < 1.2) or stuck or (slope > 0.12 and v < 1.6):
+				want = 3
+		elif gear == 3:
+			if v > 1.5 and slope < 0.10 and not stuck:
+				want = 1
+		if want != gear:
+			gear = want
+			_gear_t = 1.0
+	# блокировка дифференциала: глубокий снег на малой скорости, буксование, подъём
+	var need_lock := stuck or wheel_slip_max() > 1.0 or (snow_k > 0.35 and v < 4.0) or (slope > 0.08 and v < 3.0)
+	if need_lock:
+		_lock_t = 1.5
+	else:
+		_lock_t = maxf(0.0, _lock_t - delta)
+	diff_lock = _lock_t > 0.0
+	# фары: сумерки, ночь, метель
+	_light_auto_t -= delta
+	if _light_auto_t <= 0.0:
+		_light_auto_t = 0.5
+		var dark: bool = main.t_hours < 8.0 or main.t_hours > 16.2
+		if dark != lights_on:
+			toggle_lights()
+	# подписи педалей
+	if _p_gas != null:
+		_p_gas.caption = "Назад" if reverse else "Газ"
+		_p_brake.caption = "Тормоз"
+		_p_brake.sub = "держать — %s" % ("вперёд" if reverse else "назад") if absf(speed) < 0.3 and _in_gas < 0.05 else ""
+
+func wheel_slip_max() -> float:
+	var m := 0.0
+	for i in 6:
+		m = maxf(m, _slip[i])
+	return m
 
 func _process(delta: float) -> void:
 	if main == null:
@@ -661,7 +676,7 @@ func _process(delta: float) -> void:
 	_scare(delta)
 	if _b_dig != null:
 		_b_dig.visible = driving and (stuck or extra_sink > 0.08 or _dig_t > 0.0)
-		_b_dig.text = "Копаем…" if _dig_t > 0.0 else "Откопать"
+		_b_dig.caption = "Копаем…" if _dig_t > 0.0 else "Откопать"
 	if driving:
 		_lbl.text = "%d км/ч\n%d об/мин" % [int(absf(speed) * 3.6), int(rpm)]
 		if reverse:
@@ -809,9 +824,10 @@ func _step(dt: float, ruts := true) -> void:
 			_slip[i] = (f_req / 6.0) / maxf(lim, 1.0)
 		f_drive += fi
 		wheel_slip = maxf(wheel_slip, _slip[i])
-	stuck = absf(speed) < 0.6 and thr > 0.3 and (wheel_slip > 1.2 or absf(f_drive) <= roll_f * 1.05)
-	f_drive *= dir
 	var f_slope: float = MASS * G * n_g.y * n_g.dot(fwd)
+	var slope_res := maxf(0.0, -f_slope * dir)       # составляющая веса против движения (подъём в сторону хода)
+	stuck = absf(speed) < 0.6 and thr > 0.3 and (wheel_slip > 1.2 or absf(f_drive) <= (roll_f + slope_res) * 1.05)
+	f_drive *= dir
 	var f_aero := 3.3 * speed * absf(speed)
 	var f_brake := _in_brake * minf(cap_sum * 0.9, 90000.0)
 	var f_eb := 0.0
@@ -834,7 +850,7 @@ func _step(dt: float, ruts := true) -> void:
 	# ограничение скорости (регулятор оборотов)
 	var vmax: float = RPM_MAX * 0.98 / 60.0 * TAU * R / ratio
 	speed = clampf(speed, -minf(vmax, REVERSE_MAX), vmax)
-	_a_long = (speed - a_before) / dt
+	_a_long = clampf((speed - a_before) / dt, -6.0, 6.0)
 	# руль
 	var dmax: float = DELTA_MAX / (1.0 + 0.035 * speed * speed)
 	var cmd := -_steer_in * dmax
@@ -847,7 +863,7 @@ func _step(dt: float, ruts := true) -> void:
 	var fric := cap_sum / MASS * 0.85 * sqrt(maxf(0.0, 1.0 - pow(minf(absf(f_drive) / maxf(cap_sum, 1.0), 1.0), 2.0)))
 	var a_f := clampf(-v_lat * 14.0, -fric, fric)
 	v_lat += (yaw_rate * speed + a_f) * dt
-	_a_lat = a_f
+	_a_lat = clampf(a_f, -9.0, 9.0)
 	yaw += yaw_rate * dt
 	rotation.y = yaw
 	# --- перемещение с проверкой препятствий ---

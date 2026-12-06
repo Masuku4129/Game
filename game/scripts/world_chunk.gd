@@ -93,13 +93,57 @@ static func tile_step(job: Dictionary, budget_us: int) -> bool:
 		var mud := clampf((wy + 1.2 - y) / 1.5, 0.0, 1.0)
 		var leaves := clampf(main.n_detail.get_noise_2d(x * 2.0, z * 2.0) * 0.8 + fd * 0.5, 0.0, 1.0)
 		col[i] = Color(fd, mud, leaves)
-		var zn: int = main.zone(x, z)
+		var zn: int = zone_h(main, x, z, y)
 		zu[i] = Vector2(1.0 if zn == 1 else 0.0, 1.0 if zn == 2 else 0.0)
-		zu2[i] = Vector2(clampf(main.swamp_depth_at(x, z) / 1.45, 0.0, 1.0) if zn == 2 else 0.0, 1.0 if zn == 4 else 0.0)
+		zu2[i] = Vector2(clampf(swamp_depth(main, x, z, y) / 1.45, 0.0, 1.0) if zn == 2 else 0.0, 1.0 if zn == 4 else 0.0)
 		if (i & 7) == 7 and Time.get_ticks_usec() - t0 >= budget_us:
 			job["row"] = i + 1
 			return false
 	return true
+
+## main.zone() с уже известной высотой y в точке (height() не пересчитывается): те же шумы и пороги.
+## Плитка считается в рабочем потоке — всё, что она вызывает, обязано только читать неизменяемые данные мира.
+static func zone_h(main: Node3D, x: float, z: float, y: float) -> int:
+	var jx: float = x + main.n_detail.get_noise_2d(x * 0.7, z * 0.7) * 9.0
+	var jz: float = z + main.n_detail.get_noise_2d(z * 0.7 + 50.0, x * 0.7) * 9.0
+	var v: float = main.n_zone.get_noise_2d(jx, jz)
+	if v < -0.86:
+		return 1
+	if v < -0.5 and y < main.WATER_Y + 4.5:
+		return 2
+	if v > 0.2 and v < 0.3:
+		return 4
+	return 0
+
+## Глубина трясины для поля земли (шейдер): копия main.swamp_depth_at для точки заведомо болотной зоны, y — высота рельефа.
+## Отличие — не читаются изменяемые игрой словари (solids, лагерь): их читать из потока нельзя, а цвет земли не должен зависеть
+## от того, какие камни/постройки уже расставлены. Для игровой механики по-прежнему main.swamp_depth_at.
+static func swamp_depth(main: Node3D, x: float, z: float, h0: float) -> float:
+	if main.road != null and main.road.on and main.road.dist(x, z) < main.road.HALF_W + 3.0:
+		return 0.0
+	var bank := smoothstep(26.0, 38.0, main.river_dist(x, z))
+	if bank <= 0.0:
+		return 0.0
+	if main.lake_k(x, z) > 0.0:
+		return 0.0
+	if main.beavers != null:
+		for c: Dictionary in main.beavers.colonies:
+			var cp: Vector3 = c["c"]
+			if Vector2(x - cp.x, z - cp.z).length() < 38.0:
+				return 0.0
+	var mire := smoothstep(0.12, 0.4, main.wet_k(x, z, h0))
+	if mire <= 0.0:
+		return 0.0
+	var wet := smoothstep(-0.25, 0.42, main.n_wet.get_noise_2d(x * 0.72 + 137.0, z * 0.72 - 91.0))
+	var pockets := smoothstep(-0.18, 0.5, main.n_detail.get_noise_2d(x * 0.42 - 53.0, z * 0.42 + 211.0))
+	var low := clampf((main.WATER_Y + 3.8 - h0) / 3.2, 0.0, 1.0)
+	var depth := (0.18 + wet * 0.72 + pockets * 0.38) * low * bank * mire
+	var wth = main.weather
+	if wth != null:
+		depth *= 1.0 + clampf(wth.wet, 0.0, 1.0) * 0.18
+		if wth.temp < -2.0:
+			depth *= 1.0 - (1.0 - smoothstep(-12.0, -2.0, wth.temp)) * clampf(wth.snow, 0.0, 1.0) * 0.32
+	return clampf(depth, 0.0, 1.45)
 
 ## Куски меша 32×32 сегмента (3×3 на чанк). Материал общий (передаёт вызывающий).
 static func build_terrain_nodes(parent: Node3D, tile: Dictionary, mat: Material, only_sz: int = -1) -> Array:
@@ -146,6 +190,176 @@ static func build_terrain_nodes(parent: Node3D, tile: Dictionary, mat: Material,
 			mi.extra_cull_margin = 2.0
 			parent.add_child(mi)
 			out.append(mi)
+	return out
+
+## --- чистые вычисления для рабочих потоков (WorkerThreadPool): ничего не создают в сцене и не трогают общие словари ---
+## Индексы куска 32×32 сегмента общие для всех кусков; строятся один раз в главном потоке (setup), потоки только читают.
+static var _terrain_idx := PackedInt32Array()
+
+static func terrain_index() -> PackedInt32Array:
+	if _terrain_idx.is_empty():
+		var mm := SUB + 1
+		var idx := PackedInt32Array()
+		idx.resize(SUB * SUB * 6)
+		var q := 0
+		for iz in SUB:
+			for ix in SUB:
+				var a := iz * mm + ix
+				idx[q] = a
+				idx[q + 1] = a + 1
+				idx[q + 2] = a + mm
+				idx[q + 3] = a + 1
+				idx[q + 4] = a + mm + 1
+				idx[q + 5] = a + mm
+				q += 6
+		_terrain_idx = idx
+	return _terrain_idx
+
+## Массивы 9 кусков меша рельефа чанка: [[вершины, нормали, цвета], ...] в порядке sz*3+sx. Узлы из них — make_terrain_piece.
+static func terrain_arrays(tile: Dictionary) -> Array:
+	var n := SEG + 1
+	var step := CH / float(SEG)
+	var x0 := float(int(tile["cx"])) * CH
+	var z0 := float(int(tile["cz"])) * CH
+	var hs: PackedFloat32Array = tile["hs"]
+	var nrm: PackedVector3Array = tile["nrm"]
+	var col: PackedColorArray = tile["col"]
+	var mm := SUB + 1
+	var out: Array = []
+	for sz in SEG / SUB:
+		for sx in SEG / SUB:
+			var v := PackedVector3Array(); v.resize(mm * mm)
+			var nn := PackedVector3Array(); nn.resize(mm * mm)
+			var cc := PackedColorArray(); cc.resize(mm * mm)
+			for jz in mm:
+				var gz := (sz * SUB + jz) * n + sx * SUB
+				var zw := z0 + float(sz * SUB + jz) * step
+				for jx in mm:
+					var gi := gz + jx
+					var o := jz * mm + jx
+					v[o] = Vector3(x0 + float(sx * SUB + jx) * step, hs[gi], zw)
+					nn[o] = nrm[gi]
+					cc[o] = col[gi]
+			out.append([v, nn, cc])
+	return out
+
+## Узел одного куска рельефа из terrain_arrays (главный поток, ≈0,2–0,4 мс).
+static func make_terrain_piece(parent: Node3D, piece: Array, mat: Material) -> MeshInstance3D:
+	var arr := []
+	arr.resize(Mesh.ARRAY_MAX)
+	arr[Mesh.ARRAY_VERTEX] = piece[0]
+	arr[Mesh.ARRAY_NORMAL] = piece[1]
+	arr[Mesh.ARRAY_COLOR] = piece[2]
+	arr[Mesh.ARRAY_INDEX] = terrain_index()
+	var mesh := ArrayMesh.new()
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr)
+	mesh.surface_set_material(0, mat)
+	var mi := MeshInstance3D.new()
+	mi.mesh = mesh
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	mi.extra_cull_margin = 2.0
+	parent.add_child(mi)
+	return mi
+
+## Карты-окна чанка (PER×PER): [высоты RF как байты, зоны RGBA8]. Копия прежнего world_scene._write_window, но без записи в картинки.
+static func window_blocks(tile: Dictionary) -> Array:
+	var per := SEG
+	var hs: PackedFloat32Array = tile["hs"]
+	var zu: PackedVector2Array = tile["zone"]
+	var zu2: PackedVector2Array = tile["zone2"]
+	var n := SEG + 1
+	var hb := PackedFloat32Array()
+	hb.resize(per * per)
+	var zb := PackedByteArray()
+	zb.resize(per * per * 4)
+	for jz in per:
+		for jx in per:
+			var si := jz * n + jx
+			var di := jz * per + jx
+			hb[di] = hs[si]
+			var a: Vector2 = zu[si]
+			var b: Vector2 = zu2[si]
+			zb[di * 4] = int(a.x * 255.0)
+			zb[di * 4 + 1] = int(a.y * 255.0)
+			zb[di * 4 + 2] = int(b.x * 255.0)
+			zb[di * 4 + 3] = int(b.y * 255.0)
+	return [hb.to_byte_array(), zb]
+
+## Группы расстановки для узлов MultiMesh: что раньше делали world_veg._build_begin/_build_step в главном потоке.
+## Возвращает Array кусков {ri, vi, n, buf (PackedFloat32Array, 12 float на экземпляр: готовый буфер MultiMesh), xs (Array Transform3D),
+## ids (PackedInt32Array)}. Разбиение на куски — как у main._scatter_chunk_m/_chunk_indices (деревья 24 м, тяжёлая мелочь 16 м).
+## tris: вид -> PackedInt32Array треугольников по вариантам; lod_kinds: вид -> true (деревья с лёгкими LOD-вариантами).
+static func veg_pieces(vc: Dictionary, rules: Array, tris: Dictionary, lod_kinds: Dictionary, no_chunks: bool, tree_chunk_m: float, tris_min: int) -> Array:
+	var data: PackedFloat32Array = vc["data"]
+	var cnt := int(vc["n"])
+	var groups := {}
+	for i in cnt:
+		var o := i * STRIDE
+		var key := (int(data[o + 7]) << 16) | int(data[o + 6])
+		if not groups.has(key):
+			groups[key] = {"ri": int(data[o + 7]), "vi": int(data[o + 6]), "rows": []}
+		(groups[key]["rows"] as Array).append(i)
+	var out: Array = []
+	for g: Dictionary in groups.values():
+		var r: Array = rules[int(g["ri"])]
+		var kind: String = r[0]
+		var vi: int = g["vi"]
+		var rows: Array = g["rows"]
+		var is_tree: bool = lod_kinds.has(kind)
+		var nrow := rows.size()
+		var csz := 0.0
+		if not no_chunks:
+			if is_tree:
+				csz = tree_chunk_m
+			else:
+				var tv: PackedInt32Array = tris.get(kind, PackedInt32Array())
+				var tn := int(tv[vi]) if vi < tv.size() else 0
+				csz = 16.0 if nrow * tn >= tris_min else 0.0
+		# разбиение по клеткам csz (порядок внутри куска сохраняется — как main._chunk_indices)
+		var cells: Array
+		if csz <= 0.0 or nrow <= 1:
+			var all: Array = []
+			for q in nrow:
+				all.append(q)
+			cells = [all]
+		else:
+			var gd := {}
+			for q in nrow:
+				var o := int(rows[q]) * STRIDE
+				var gk := Vector2i(floori(data[o] / csz), floori(data[o + 2] / csz))
+				if not gd.has(gk):
+					gd[gk] = []
+				(gd[gk] as Array).append(q)
+			cells = gd.values()
+		for ch: Array in cells:
+			var m := ch.size()
+			var buf := PackedFloat32Array()
+			buf.resize(m * 12)
+			var xs: Array = []
+			xs.resize(m)
+			var ids := PackedInt32Array()
+			ids.resize(m)
+			for q in m:
+				var o := int(rows[ch[q]]) * STRIDE
+				var b := Basis(Vector3.UP, data[o + 5]).scaled(Vector3(data[o + 3], data[o + 4], data[o + 3]))
+				var org := Vector3(data[o], data[o + 1], data[o + 2])
+				xs[q] = Transform3D(b, org)
+				ids[q] = int(data[o + 8])
+				var w := q * 12
+				# раскладка RenderingServer.multimesh_set_buffer: строки базиса (x.x y.x z.x), затем начало по каждой оси
+				buf[w] = b.x.x
+				buf[w + 1] = b.y.x
+				buf[w + 2] = b.z.x
+				buf[w + 3] = org.x
+				buf[w + 4] = b.x.y
+				buf[w + 5] = b.y.y
+				buf[w + 6] = b.z.y
+				buf[w + 7] = org.y
+				buf[w + 8] = b.x.z
+				buf[w + 9] = b.y.z
+				buf[w + 10] = b.z.z
+				buf[w + 11] = org.z
+			out.append({"ri": g["ri"], "vi": vi, "n": m, "csz": csz, "buf": buf, "xs": xs, "ids": ids})
 	return out
 
 ## --- выборки из окна рельефа (хп: рамка в 1 вершину; для окружения ±8 м читаем и за краем с зажимом) ---

@@ -252,7 +252,7 @@ func _process(delta: float) -> void:
 	_ui_t = 0.15
 	var hero: Node3D = main.hero
 	var t: Node = hero.tools
-	var free: bool = hero.state == "walk" and not main.inventory.is_open() and hero.pack_stage == ""
+	var free: bool = hero.state == "walk" and not main.inventory.is_open() and hero.pack_stage == "" and not main.driving_now()
 	var ul: String = t.use_label() if free else ""
 	use_btn.visible = ul != ""
 	if ul != "":

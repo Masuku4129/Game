@@ -2,7 +2,8 @@ extends RefCounted
 ## Полевая дорога через лес: ~900 м, петляет по самым ровным местам (избегает воды, болот, косогоров).
 ## Деревья и кусты вдоль неё не растут (main._accept), снег на полотне утрамбован (footprints, канал износа),
 ## по краям — вешки. Дорога строится один раз из рельефа, поэтому одинакова при каждой загрузке мира.
-const CLEAR := 7.0        # м от оси: лес не растёт
+const RS := preload("res://scripts/route_sites.gd")
+var CLEAR := 7.0          # м от оси: лес не растёт (на карте «Станция» шире: просека вдоль трассы)
 const HALF_W := 2.7       # полуширина полотна
 const SHOULDER := 8.0     # откос насыпи/выемки, м
 const CELL := 2.0
@@ -25,6 +26,20 @@ var cgrid := PackedFloat32Array()   # грубая сетка: расстоян�
 const CG := 16.0
 var cgn := 0
 var banks := 0                      # сколько участков насыпи через болото/низину
+var station_mode := false           # карта «Станция»: колея, снежные валы по краям, места вдоль трассы
+var sites: Array = []               # места вдоль трассы (route_sites.plan): [{id, name, kind, pos, yaw, r, ...}]
+var spurs: Array = []               # тупиковые ветки: [PackedVector2Array]
+var pads: Array = []                # утоптанные площадки у мест: [x, z, r]
+var paths: Array = []               # тропы: [PackedVector2Array, полуширина]
+# Записи спуров/площадок/троп для trail_k лежат в плоских упакованных массивах (а не в Dictionary из Array из Dictionary):
+# trail_k зовут рабочие потоки генерации чанков, а вложенные Variant-контейнеры при чтении из нескольких потоков рушили движок (SIGSEGV).
+# ячейка 32 м -> голова списка записей (−1 — пусто); запись: 8 чисел в _ex_val (тип, a…f), следующая — в _ex_next.
+var _ex_head := PackedInt32Array()
+var _ex_next := PackedInt32Array()
+var _ex_val := PackedFloat32Array()
+const EX := 32.0
+const EX_N := 100                   # ячеек по стороне (±1600 м)
+const EX_O := 50
 
 ## Дорога ≈3 км «змейкой» из 9 длинных ветвей (вдоль оси z, поперёк русла реки), углы скруглены.
 ## Рельеф под полотном выравнивается (как грейдер): через реку — брод, через болото и низины — насыпь.
@@ -74,6 +89,8 @@ const STATION_POS := Vector2(0.0, -665.0)
 const START_POS := Vector2(0.0, 1340.0)
 
 func generate_station(main: Node3D) -> void:
+	station_mode = true
+	CLEAR = 11.0      # просека: деревья не стоят на дороге и ближе 11 м к оси
 	cell = 4.0
 	gh = main.world_half()
 	gn = int(gh * 2.0 / cell) + 1
@@ -103,6 +120,10 @@ func generate_station(main: Node3D) -> void:
 	for pl in plats:
 		pl[3] = main.height(pl[0], pl[1])
 	_profile(main)
+	# места вдоль трассы: площадки, тупик, броды (до рельефа, чтобы вписались в height())
+	RS.plan(self, main)
+	_station_paths()
+	_index_extra()
 	# начало и конец дороги — на высоте площадок
 	start_i = 0
 	_fill_grid()
@@ -132,7 +153,10 @@ func _build_cgrid() -> void:
 ## Точка на площадке (старт, станция): растительность не растёт.
 func in_plat(x: float, z: float) -> bool:
 	for pl in plats:
-		if Vector2(x - float(pl[0]), z - float(pl[1])).length() < float(pl[2]) * 0.92:
+		var dx := x - float(pl[0])
+		var dz := z - float(pl[1])
+		var rr := float(pl[2]) * 0.92
+		if dx * dx + dz * dz < rr * rr:
 			return true
 	return false
 
@@ -261,8 +285,13 @@ func dist(x: float, z: float) -> float:
 ## Высота рельефа с учётом полотна: полотно — по профилю, откосы плавно сходят на естественный рельеф.
 func mod_h(x: float, z: float, h: float) -> float:
 	for pl in plats:
-		var dd := Vector2(x - float(pl[0]), z - float(pl[1])).length()
-		var pw := 1.0 - smoothstep(float(pl[2]), float(pl[2]) + float(pl[4]), dd)
+		var ex := x - float(pl[0])
+		var ez := z - float(pl[1])
+		var rmax := float(pl[2]) + float(pl[4])
+		if ex * ex + ez * ez >= rmax * rmax:
+			continue
+		var dd := sqrt(ex * ex + ez * ez)
+		var pw := 1.0 - smoothstep(float(pl[2]), rmax, dd)
 		if pw > 0.0:
 			h = lerpf(h, float(pl[3]), pw)
 	var nr := _near(x, z)
@@ -292,8 +321,108 @@ func apply_wear(fdata: PackedByteArray, fn: int, fstep: float, half: float) -> v
 			if w > cur:
 				fdata[k] = int(round((1.0 - w) * 255.0))
 
+# ---------- колея, валы и площадки (карта «Станция») ----------
+
+## Тропы во дворе станции: от ворот к двери, к дизельной, метеобудке и мачте.
+func _station_paths() -> void:
+	var s := STATION_POS
+	paths.append([PackedVector2Array([s + Vector2(-2.0, 24.0), s + Vector2(-2.0, 15.0), s + Vector2(-2.0, 5.6)]), 1.3])
+	paths.append([PackedVector2Array([s + Vector2(-2.0, 5.6), s + Vector2(-7.0, 6.5), s + Vector2(-9.0, 4.6)]), 0.8])
+	paths.append([PackedVector2Array([s + Vector2(-5.0, 5.4), s + Vector2(-9.5, 0.5)]), 0.8])
+	paths.append([PackedVector2Array([s + Vector2(0.0, 5.6), s + Vector2(7.0, 6.0), s + Vector2(9.5, 2.0), s + Vector2(9.5, -3.0)]), 0.9])
+	pads.append([s.x, s.y + 4.0, 24.0])
+	pads.append([START_POS.x - 4.0, START_POS.y - 2.0, 24.0])
+
+func _ex_cell(cx: int, cz: int) -> int:
+	var ix := cx + EX_O
+	var iz := cz + EX_O
+	if ix < 0 or iz < 0 or ix >= EX_N or iz >= EX_N:
+		return -1
+	return iz * EX_N + ix
+
+## rec — 7 чисел [тип, a, b, c, d, e, f]; кладётся во все ячейки прямоугольника (x0,z0)–(x1,z1).
+func _ex_add(rec: Array, x0: float, z0: float, x1: float, z1: float) -> void:
+	var id := _ex_next.size()
+	for v in rec:
+		_ex_val.append(float(v))
+	_ex_val.append(0.0)
+	_ex_next.append(-1)
+	for cx in range(floori(x0 / EX), floori(x1 / EX) + 1):
+		for cz in range(floori(z0 / EX), floori(z1 / EX) + 1):
+			var c := _ex_cell(cx, cz)
+			if c < 0:
+				continue
+			# одна запись может попасть в много ячеек: у каждой ячейки свой список «узлов» (запись + ссылка)
+			var node := _ex_val.size() / 8
+			_ex_val.append_array(PackedFloat32Array([-1.0, float(id), 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]))
+			_ex_next.append(_ex_head[c])
+			_ex_head[c] = node
+
+func _index_extra() -> void:
+	_ex_head = PackedInt32Array()
+	_ex_head.resize(EX_N * EX_N)
+	_ex_head.fill(-1)
+	_ex_next = PackedInt32Array()
+	_ex_val = PackedFloat32Array()
+	for p in pads:
+		var r := float(p[2]) + 1.0
+		_ex_add([0, float(p[0]), float(p[1]), float(p[2]), 0, 0, 0], float(p[0]) - r, float(p[1]) - r, float(p[0]) + r, float(p[1]) + r)
+	for sp in spurs:
+		_index_poly(sp, 2.2, 0.75)
+	for pa in paths:
+		_index_poly(pa[0], float(pa[1]), 0.62)
+
+func _index_poly(pts: PackedVector2Array, hw: float, k: float) -> void:
+	for i in pts.size() - 1:
+		var a := pts[i]
+		var b := pts[i + 1]
+		var m := hw * 3.2 + 1.0
+		_ex_add([1, a.x, a.y, b.x, b.y, hw, k], minf(a.x, b.x) - m, minf(a.y, b.y) - m, maxf(a.x, b.x) + m, maxf(a.y, b.y) + m)
+
+func _lane(d: float, hw: float, k: float) -> Vector2:
+	var core := 1.0 - smoothstep(hw * 0.95, hw * 1.25, d)
+	var hump := 1.0 - smoothstep(0.3, 1.15, d)          # валик между колеями держит снег чуть дольше
+	var w := k * core * (1.0 - 0.4 * hump)
+	var verge := (1.0 - smoothstep(hw * 1.25, hw * 1.9, d)) * 0.34 * k
+	w = maxf(w, verge)
+	var bm := smoothstep(hw * 1.3, hw * 1.9, d) * (1.0 - smoothstep(hw * 2.3, hw * 3.4, d)) * 0.26 * k
+	return Vector2(w, bm)
+
+func trail_k(x: float, z: float, rd: float) -> Vector2:
+	var out := Vector2.ZERO
+	if rd < HALF_W * 3.5:
+		out = _lane(rd, HALF_W, 0.9)
+	var c := _ex_cell(floori(x / EX), floori(z / EX))
+	if c < 0 or _ex_head.size() <= c:
+		return out
+	var node := _ex_head[c]
+	while node >= 0:
+		var id := int(_ex_val[node * 8 + 1])
+		var o := id * 8
+		if int(_ex_val[o]) == 0:
+			var d := Vector2(x - _ex_val[o + 1], z - _ex_val[o + 2]).length()
+			var rr := _ex_val[o + 3]
+			if d < rr:
+				out.x = maxf(out.x, 0.6 * (1.0 - smoothstep(rr * 0.65, rr, d)))
+		else:
+			var a := Vector2(_ex_val[o + 1], _ex_val[o + 2])
+			var b := Vector2(_ex_val[o + 3], _ex_val[o + 4])
+			var p := Vector2(x, z)
+			var ab := b - a
+			var tt := clampf((p - a).dot(ab) / maxf(ab.length_squared(), 0.001), 0.0, 1.0)
+			var ds := p.distance_to(a + ab * tt)
+			var hw := _ex_val[o + 5]
+			if ds < hw * 3.4:
+				var l := _lane(ds, hw, _ex_val[o + 6])
+				out.x = maxf(out.x, l.x)
+				out.y = maxf(out.y, l.y)
+		node = _ex_next[node]
+	return out
+
 ## Вешки по обеим сторонам через каждые 24 м.
 func add_props(main: Node3D) -> void:
+	if station_mode:
+		return      # карта «Станция»: вешки, ЛЭП и знаки ставит route_sites.gd
 	var mm := MultiMesh.new()
 	mm.transform_format = MultiMesh.TRANSFORM_3D
 	var bm := BoxMesh.new()

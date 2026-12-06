@@ -174,23 +174,37 @@ func _build_field_torus() -> void:
 	if main.wscene != null:
 		for k in main.wscene.tiles:
 			fill_chunk(k, main.wscene.tiles[k])
-		main.wscene.ready_hooks.append(fill_chunk)
+		main.wscene.field_sink = self   # новые чанки поле присылает world_scene (считает в потоке, apply_field_chunk — в главном)
 	_wear_dirty = true
 
-func fill_chunk(k: Vector2i, tile: Dictionary) -> void:
+## Поле чанка (густота леса, сугроб, грязь, износ) — чистое вычисление, годится для рабочего потока:
+## возвращает PERC×PERC×4 байта (RGBA8) по сетке карты поля. Шаг карты (512/384 = 4/3 м) совпадает с шагом плитки рельефа,
+## поэтому высоты берём прямо из рамки hh плитки без интерполяции th() (≈6× быстрее прежнего заполнения).
+func field_chunk_bytes(k: Vector2i, tile: Dictionary) -> PackedByteArray:
 	var wy: float = main.WATER_Y
 	var wdir := Vector2(1.0, 0.3).normalized()
 	var WC = main.wscene.WC
+	var hh: PackedFloat32Array = tile["hh"]
+	var col: PackedColorArray = tile["col"]
+	var m: int = tile["m"]
+	var H: int = WC.HALO
+	var n: int = WC.SEG + 1
+	var out := PackedByteArray()
+	out.resize(PERC * PERC * 4)
+	var road_on: bool = main.road != null and main.road.on
+	var hw: float = main.road.HALF_W if road_on else 0.0
 	for jz in PERC:
 		for jx in PERC:
 			var x: float = float(k.x * PERC + jx) * fstep
 			var z: float = float(k.y * PERC + jz) * fstep
-			var y: float = WC.th(tile, x, z)
-			var gx: float = (WC.th(tile, x + fstep, z) - WC.th(tile, x - fstep, z)) / (2.0 * fstep)
-			var gz: float = (WC.th(tile, x, z + fstep) - WC.th(tile, x, z - fstep)) / (2.0 * fstep)
+			var j := (jz + H) * m + jx + H
+			var y: float = hh[j]
+			var gx: float = (hh[j + 1] - hh[j - 1]) / (2.0 * fstep)
+			var gz: float = (hh[j + m] - hh[j - m]) / (2.0 * fstep)
 			var ny := 1.0 / sqrt(1.0 + gx * gx + gz * gz)
-			var fd: float = WC.tfd(tile, x, z)
-			var avg: float = (WC.th(tile, x + 4.0, z) + WC.th(tile, x - 4.0, z) + WC.th(tile, x, z + 4.0) + WC.th(tile, x, z - 4.0)) * 0.25
+			var fd: float = col[jz * n + jx].r
+			# ±4 м = ±3 шага сетки
+			var avg: float = (hh[j + 3] + hh[j - 3] + hh[j + 3 * m] + hh[j - 3 * m]) * 0.25
 			var hollow := clampf((avg - y) * 0.35, -0.3, 0.4)
 			var lee := clampf(-(gx * wdir.x + gz * wdir.y) * 3.0, -0.5, 0.8)
 			var dn := _nz.get_noise_2d(x, z) * 0.5 + 0.5
@@ -202,18 +216,39 @@ func fill_chunk(k: Vector2i, tile: Dictionary) -> void:
 			var mn := _nm.get_noise_2d(x, z) * 0.5 + 0.5
 			var patch := smoothstep(0.62, 0.78, mn + hollow * 0.4) * (1.0 - fd * 0.6)
 			var mf := clampf(maxf(low * 0.95, patch), 0.0, 1.0) * smoothstep(0.85, 0.96, ny)
-			var i := (posmod(k.y * PERC + jz, fn) * fn + posmod(k.x * PERC + jx, fn)) * 4
-			fdata[i] = int(clampf(fd, 0.0, 1.0) * 255.0)
-			fdata[i + 1] = int(drift / 1.4 * 255.0)
-			fdata[i + 2] = int(mf * 255.0)
-			fdata[i + 3] = 255
-			if main.road != null and main.road.on:
+			var i := (jz * PERC + jx) * 4
+			out[i] = int(clampf(fd, 0.0, 1.0) * 255.0)
+			out[i + 1] = int(drift / 1.4 * 255.0)
+			out[i + 2] = int(mf * 255.0)
+			out[i + 3] = 255
+			if road_on:
 				var rd: float = main.road.dist(x, z)
-				if rd <= main.road.HALF_W * 1.45:
-					var rw: float = 0.85 * (1.0 - smoothstep(main.road.HALF_W * 0.7, main.road.HALF_W * 1.45, rd))
-					fdata[i + 3] = int(round((1.0 - rw) * 255.0))
+				if main.road.station_mode:
+					# карта «Станция»: колея и накат, снежные валы по краям, утоптанные площадки и тропы (road.trail_k, только чтение)
+					var tk: Vector2 = main.road.trail_k(x, z, rd)
+					if tk.x > 0.0:
+						out[i + 3] = int(round((1.0 - tk.x) * 255.0))
+					if tk.y > 0.0:
+						out[i + 1] = mini(255, out[i + 1] + int(tk.y * 255.0))
+				elif rd <= hw * 1.45:
+					var rw: float = 0.85 * (1.0 - smoothstep(hw * 0.7, hw * 1.45, rd))
+					out[i + 3] = int(round((1.0 - rw) * 255.0))
+	return out
+
+## Записывает готовые байты поля чанка в карту (главный поток): строки по 384 текселя с переходом через период — копируем
+## через Image (blit), а не по одному байту. Износ на других чанках не теряется: берём текущий fdata, дописываем, возвращаем.
+func apply_field_chunk(k: Vector2i, bytes: PackedByteArray) -> void:
+	var img := Image.create_from_data(fn, fn, false, Image.FORMAT_RGBA8, fdata)
+	var src := Image.create_from_data(PERC, PERC, false, Image.FORMAT_RGBA8, bytes)
+	var ox := posmod(k.x * PERC, fn)
+	var oz := posmod(k.y * PERC, fn)
+	img.blit_rect(src, Rect2i(0, 0, PERC, PERC), Vector2i(ox, oz))
+	fdata = img.get_data()
 	_wear_dirty = true
 	_wear_t = 0.0
+
+func fill_chunk(k: Vector2i, tile: Dictionary) -> void:
+	apply_field_chunk(k, field_chunk_bytes(k, tile))
 
 func _build_patch() -> void:
 	var m := CELLS + 1
