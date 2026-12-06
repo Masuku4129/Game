@@ -295,7 +295,15 @@ func _car_spot() -> Vector3:
 			if absf(x) > world_half() - 30.0 or absf(z) > world_half() - 30.0:
 				continue
 			if ground_at(x, z) > WATER_Y + 0.6 and ground_normal(x, z).y > 0.97 and not blocked(x, z, 3.2, ground_at(x, z)):
-				return Vector3(x, 0.0, z)
+				# КамАЗ длиной 7,7 м: оба конца и колёса тоже должны стоять на ровном и свободном месте (направление — как в setup, 0,6 рад)
+				var ok := true
+				for dz in [-4.4, 4.4]:
+					var qx: float = x + sin(0.6) * dz
+					var qz: float = z + cos(0.6) * dz
+					if ground_at(qx, qz) < WATER_Y + 0.6 or ground_normal(qx, qz).y < 0.96 or blocked(qx, qz, 2.4, ground_at(qx, qz)):
+						ok = false
+				if ok:
+					return Vector3(x, 0.0, z)
 	return o + Vector3(8, 0, 0)
 
 func _find_start() -> Vector3:
