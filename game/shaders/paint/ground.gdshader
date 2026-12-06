@@ -284,7 +284,7 @@ void fragment() {
 	cover = max(cover, smoothstep(0.2, 0.5, snow + wn.y * 0.2 - 0.2) * step(0.01, snow) * 0.5 * smoothstep(0.5, 0.7, wn.y));
 	float drift = clamp(v_sd / 0.8, 0.0, 1.0);
 	float packed = smoothstep(0.2, 0.6, v_wear);
-	vec3 sc = vec3(0.7, 0.73, 0.8) * (0.94 + fine * 0.05 + drift * 0.04);
+	vec3 sc = vec3(0.64, 0.675, 0.76) * (0.94 + fine * 0.05 + drift * 0.04);
 	sc = mix(sc, vec3(0.6, 0.63, 0.7) * (0.9 + fine * 0.15), packed * 0.7);
 	// в яме снег голубеет и темнеет, на дне грязного следа стоит вода
 	// в яме — лёгкая прохладная тень, глубже чуть темнее; стенки рисует нормаль
@@ -305,6 +305,17 @@ void fragment() {
 		c = mix(c, vec3(0.34, 0.38, 0.44) * (0.9 + fine * 0.15), fm * 0.6);
 		c = mix(c, vec3(0.42, 0.52, 0.6), max(puddle, mudv * 0.5) * frost_k * bare * 0.6);
 	}
+	// поверхность снега: застружины, вытянутые по ветру, и редкие искры наста (раньше снег был ровной заливкой)
+	vec2 sp = vec2(wp.x * 0.55 + wp.z * 0.2, wp.z * 1.1 - wp.x * 0.1);
+	float sr0 = vnoise(sp) * 0.65 + vnoise(sp * 2.7 + 5.0) * 0.35;
+	float srx = vnoise(sp + vec2(0.1, 0.0)) * 0.65 + vnoise((sp + vec2(0.1, 0.0)) * 2.7 + 5.0) * 0.35;
+	float srz = vnoise(sp + vec2(0.0, 0.1)) * 0.65 + vnoise((sp + vec2(0.0, 0.1)) * 2.7 + 5.0) * 0.35;
+	float near_k = 1.0 - smoothstep(12.0, 38.0, -VERTEX.z);
+	float rk = cover * (1.0 - wall) * (0.35 + 0.65 * near_k);
+	nw = normalize(nw + vec3(-(srx - sr0), 0.0, -(srz - sr0)) * 2.6 * rk);
+	c *= 1.0 + (sr0 - 0.5) * 0.10 * cover;
+	float spark = step(0.9935, h21(floor(wp.xz * 34.0))) * near_k * cover;
+	EMISSION = vec3(0.6, 0.68, 0.8) * spark * 0.35;
 	ALBEDO = c * 0.88 + vec3(0.018, 0.024, 0.017);   // подъём теней: лесная подстилка не должна уходить в чёрное
 	float gloss = max(wet, mudv * 0.8) * (1.0 - cover);
 	float bog_gloss = bog_water * (1.0 - cover);
