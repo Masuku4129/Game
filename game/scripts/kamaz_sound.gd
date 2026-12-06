@@ -308,7 +308,7 @@ func update(state, delta: float) -> void:
 	var moving := _ss(0.15, 1.2, spd)
 	_loop("gear_in", 0.015 * run_k * _ss(300.0, 1200.0, r) * (0.55 + 0.45 * _gas_s) * (0.4 + 0.6 * clampf(r / 2000.0, 0.0, 1.0)), r / 1500.0, delta, 8.0)
 	# 1-я, пониженный ряд (3) и задний ход — низкий «гул» прямозубых шестерён; 2-я — высокий «вой». Опорная скорость — по передаточному числу.
-	var g1 := 1.0 if (gear != 2 or rev) else 0.0
+	var g1 := 1.0 if (gear == 1 or gear == 3 or rev) else 0.0
 	var g2 := 1.0 - g1
 	var ref1 := 1.8 if rev else (1.5 if gear == 3 else 3.0)
 	var drive_k := (0.45 + 0.55 * _gas_s) * (1.0 if rev else 0.9)

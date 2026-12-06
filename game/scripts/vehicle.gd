@@ -98,7 +98,7 @@ var _quiet := 0.0
 var _stuck_said := false
 var heater := true
 var kunga: Node3D
-var _b_heat: Button
+var _b_heat: Control
 var _primed := false
 var _hub_ok := false
 var _wd := PackedFloat64Array([0, 0, 0, 0, 0, 0])   # глубина воды под колесом
@@ -135,7 +135,6 @@ func setup(m: Node3D, at: Vector3, face: float) -> void:
 			if nd != null:
 				car.remove_child(nd)
 				chassis.add_child(nd)
-		_build_interior()
 		_build_lights()
 	else:
 		_build_lights()
@@ -507,6 +506,8 @@ func _build_ui() -> void:
 	_b_dig = _pedal("exit", "Откопать", -620.0, -690.0, 270.0, 110.0)
 	_b_dig.visible = false
 	_b_dig.activated.connect(dig_out)
+	_b_heat = _pedal("exit", "Печка: вкл", -620.0, -560.0, 270.0, 110.0)
+	_b_heat.activated.connect(toggle_heater)
 
 func _pedal(kind: String, cap: String, l: float, t: float, w: float, h: float) -> Control:
 	var p: Control = PEDAL.new()
@@ -592,7 +593,9 @@ func dig_out() -> void:
 func toggle_heater() -> void:
 	heater = not heater
 	if _b_heat != null:
-		_b_heat.text = "Печка: вкл" if heater else "Печка: выкл"
+		_b_heat.caption = "Печка: вкл" if heater else "Печка: выкл"
+		_b_heat.queue_redraw()
+	main._say("Печка включена: в кабине тепло" if heater else "Печка выключена")
 
 func toggle_lights() -> void:
 	lights_on = not lights_on
@@ -627,6 +630,9 @@ func _board() -> void:
 
 func _board_done() -> void:
 	driving = true
+	heater = true      # печка включается сама при посадке; кнопка «Печка» — выключить
+	if _b_heat != null:
+		_b_heat.caption = "Печка: вкл"
 	_block_off()
 	_door_to[0] = 1.0
 	_door_timer = 0.5      # сели — дверь закрывается

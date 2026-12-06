@@ -230,13 +230,13 @@ func _ready() -> void:
 	# Первопроходец: овчинная куртка-полушубок до середины бедра с откинутым капюшоном,
 	# широкий кожаный пояс с ножом и сумкой, суконные штаны, сапоги с обмоткой,
 	# короб за спиной со скаткой и котелком. Без шапки: тёмные вихры и борода.
-	var coat := _paint(Color(0.47, 0.34, 0.22))
-	var coat_d := _paint(Color(0.34, 0.24, 0.15))
+	var coat := _paint(Color(0.70, 0.27, 0.12))      # зимняя куртка полярника: заметная на снегу
+	var coat_d := _paint(Color(0.46, 0.17, 0.08))
 	var shear := _paint(Color(0.86, 0.8, 0.68))
-	var pants := _paint(Color(0.24, 0.26, 0.24))
+	var pants := _paint(Color(0.15, 0.17, 0.23))
 	var belt := _paint(Color(0.2, 0.13, 0.08))
-	var boot := _paint(Color(0.16, 0.11, 0.08))
-	var wrap := _paint(Color(0.55, 0.5, 0.4))
+	var boot := _paint(Color(0.09, 0.09, 0.10))
+	var wrap := _paint(Color(0.42, 0.43, 0.45))
 	var skin := _paint(Color(0.74, 0.54, 0.42))
 	var hair := _paint(Color(0.22, 0.15, 0.1))
 	var wood := _paint(Color(0.5, 0.38, 0.24))

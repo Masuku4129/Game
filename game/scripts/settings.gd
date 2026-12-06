@@ -19,7 +19,7 @@ const SHEET = preload("res://scripts/camp_ui.gd").Sheet
 const INV = preload("res://scripts/inventory.gd")
 const PRESETS := [
 	{"name": "Экономия", "scale": 0.7, "msaa": 0, "fps": 45, "shadow": 1024, "sh_dist": 22.0, "glow": false, "anim_n": 6, "grass_rad": 1, "veg_k": 0.7, "precip": 0.5, "info": "Меньше нагрев и расход батареи"},
-	{"name": "Баланс", "scale": 0.92, "msaa": 1, "fps": 60, "shadow": 2048, "sh_dist": 32.0, "glow": true, "anim_n": 12, "grass_rad": 2, "veg_k": 1.0, "precip": 1.0, "info": "Плавно и в меру прохладно"},
+	{"name": "Баланс", "scale": 0.85, "msaa": 0, "fps": 60, "shadow": 1536, "sh_dist": 28.0, "glow": true, "anim_n": 12, "grass_rad": 2, "veg_k": 1.0, "precip": 1.0, "info": "Плавно и в меру прохладно"},
 	{"name": "Качество", "scale": 1.0, "msaa": 1, "fps": 60, "shadow": 3072, "sh_dist": 36.0, "glow": true, "anim_n": 16, "grass_rad": 2, "veg_k": 1.0, "precip": 1.0, "info": "Чётче картинка, телефон греется"},
 ]
 
@@ -158,6 +158,7 @@ func apply() -> void:
 	vp.scaling_3d_scale = maxf(0.5, float(p["scale"]) * adaptive_scale * _th_scale)
 	# MSAA 2× дёшев на тайловых GPU телефона и убирает «лесенку» на ветках и краях, не размывая картинку
 	vp.msaa_3d = Viewport.MSAA_2X if int(p.get("msaa", 0)) > 0 else Viewport.MSAA_DISABLED
+	vp.screen_space_aa = Viewport.SCREEN_SPACE_AA_DISABLED if int(p.get("msaa", 0)) > 0 else Viewport.SCREEN_SPACE_AA_FXAA   # FXAA дешевле MSAA на полном экране
 	RenderingServer.directional_shadow_atlas_set_size(int(p["shadow"]), true)
 	if main != null:
 		if main.sun != null:

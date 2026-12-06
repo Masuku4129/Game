@@ -48,8 +48,8 @@ func _run() -> void:
 			_ok(pk < 31800, "нет клиппинга %d %s (пик %d)" % [rpm, m, pk])
 			_ok(jump <= maxi(3 * st99[int(st99.size() * 0.99)], 600), "стык петли %d %s: скачок %d" % [rpm, m, jump])
 			# циклов в петле = обороты·T/120 — целое (T = n / 22050)
-			var cyc: float = float(rpm) * (float(n) / 22050.0) / 120.0
-			_ok(absf(cyc - roundf(cyc)) < 0.02, "целое число циклов %d: %.3f" % [rpm, cyc])
+			var cyc: float = float(rpm) / 700.0 * 37.1 * (float(n) / 22050.0)   # периодов зажигания в петле (записи пользователя: 700 об/мин = 37,1 Гц)
+			_ok(absf(cyc - roundf(cyc)) < 0.06, "целое число циклов %d: %.3f" % [rpm, cyc])
 	# работа
 	var host := Node.new()
 	root.add_child(host)

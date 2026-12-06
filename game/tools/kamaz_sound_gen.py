@@ -285,6 +285,79 @@ def _seam(x, ms=25.0, cyc=None):
     return y
 
 
+
+def _decode_mp3(path):
+    import subprocess
+    raw = subprocess.run(["ffmpeg", "-loglevel", "error", "-i", path, "-ac", "1", "-ar", str(FS), "-f", "s16le", "-"], capture_output=True, check=True).stdout
+    return np.frombuffer(raw, dtype=np.int16).astype(np.float64) / 32768.0
+
+
+def _f0_of(x, guess):
+    """Точная частота зажигания участка по автокорреляции (нижние 300 Гц), около догадки guess."""
+    from scipy.signal import butter, sosfiltfilt
+    y = sosfiltfilt(butter(4, 300, "low", fs=FS, output="sos"), x)
+    y = y - np.mean(y)
+    n = len(y)
+    ac = np.correlate(y, y, "full")[n - 1:]
+    ac /= ac[0] + 1e-12
+    lo, hi = int(FS / (guess * 1.15)), int(FS / (guess * 0.87))
+    k = lo + int(np.argmax(ac[lo:hi]))
+    a, b, c = ac[k - 1], ac[k], ac[k + 1]
+    d = (a - c) / (2.0 * (a - 2 * b + c) + 1e-12)
+    return FS / (k + d)
+
+
+def _real_loop(x, f_seg, f_nom, xf_ms=30.0):
+    """Бесшовная петля из настоящей записи: подгоняем частоту зажигания к номиналу полосы (небольшая передискретизация),
+    длина — целое число периодов, стык — подмешивание продолжения записи (фаза не скачет)."""
+    from fractions import Fraction
+    from scipy.signal import resample_poly
+    r = Fraction(f_seg / f_nom).limit_denominator(400)      # новая длина = старая * (f_seg/f_nom)
+    y = resample_poly(x, r.numerator, r.denominator)
+    P = FS / f_nom
+    xf = int(xf_ms / 1000.0 * FS)
+    N = int(np.floor((len(y) - xf) / P))
+    L = int(round(N * P))
+    fi = np.sin(np.linspace(0, np.pi / 2, xf))
+    fo = np.cos(np.linspace(0, np.pi / 2, xf))
+    out = y[:L].copy()
+    out[:xf] = y[:xf] * fi + y[L:L + xf] * fo
+    return out
+
+
+# (обороты полосы, источник, начало с, конец с, частота зажигания приблизительно) — устойчивые участки из записей пользователя;
+# обороты ↔ частота: 700 об/мин = 37 Гц (холостой в записи)
+REAL_SEGS = {
+    700: ("depart", 2.0, 4.3, 37.1),
+    1000: ("depart", 12.0, 13.1, 51.4),
+    1400: ("depart", 18.0, 23.4, 74.5),
+    1950: ("gears", 10.0, 10.75, 103.0),
+    2550: ("depart", 13.2, 14.65, 130.0),
+}
+
+
+def engine_from_recordings(src_dir):
+    srcs = {"depart": _decode_mp3(os.path.join(src_dir, "depart.mp3")), "gears": _decode_mp3(os.path.join(src_dir, "gears.mp3"))}
+    from scipy.signal import butter, sosfiltfilt
+    lp = butter(2, 900.0, btype="low", fs=FS, output="sos")
+    eng = {}
+    for rpm, (src, t0, t1, g) in REAL_SEGS.items():
+        seg = srcs[src][int(t0 * FS):int(t1 * FS)]
+        f_seg = _f0_of(seg, g)
+        f_nom = rpm / 700.0 * 37.1
+        loop = _real_loop(seg, f_seg, f_nom)
+        loop = loop - np.mean(loop)
+        k = (rpm - 700.0) / 1850.0
+        on = loop
+        off = _real_loop(sosfiltfilt(lp, seg), f_seg, f_nom)
+        off = (off - np.mean(off)) * 0.9           # накат: без нагрузки глуше, без дребезга клапанов и форсунок
+        for name, y, tgt in (("on", on, 0.17 * (1.0 + 0.35 * k)), ("off", off, 0.11 * (1.0 + 0.35 * k))):
+            y = y * (tgt / max(np.sqrt(np.mean(y ** 2)), 1e-9))
+            eng[(rpm, name)] = np.tanh(y * 1.2) * 0.85
+        print("  eng %d: f_seg %.1f -> %.1f Гц, петля %.2f с" % (rpm, f_seg, f_nom, len(loop) / FS))
+    return eng
+
+
 def make_starter():
     """Стартёр: щелчок втягивающего реле, раскрутка с компрессионными «ту-ту-ту» (4/оборот), вой бендикса; кончается за миг до схватывания."""
     rng = np.random.default_rng(81)
@@ -421,7 +494,12 @@ def main():
     idle_ogg = os.path.join(os.path.dirname(os.path.abspath(out)), "kamaz_idle.ogg")
     load_ogg = os.path.join(os.path.dirname(os.path.abspath(out)), "kamaz_load.ogg")
     eng = {}
-    if os.path.exists(idle_ogg) and os.path.exists(load_ogg):
+    src_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)), "src_audio")
+    if os.path.exists(os.path.join(src_dir, "depart.mp3")):
+        # ДВИГАТЕЛЬ ИЗ НАСТОЯЩИХ ЗАПИСЕЙ: устойчивые участки на нужных оборотах (без растягивания холостого вверх по высоте)
+        for (rpm, name), x in engine_from_recordings(src_dir).items():
+            sounds["eng_%d_%s" % (rpm, name)] = (x, True)
+    elif os.path.exists(idle_ogg) and os.path.exists(load_ogg):
         # ДВИГАТЕЛЬ ИЗ ЗАПИСЕЙ ПОЛЬЗОВАТЕЛЯ (PSOLA, tools/kamaz_engine_psola.py): тембр настоящий, обороты — по частоте зажигания
         sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
         import kamaz_engine_psola as KP
