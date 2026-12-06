@@ -135,6 +135,8 @@ func _build_field() -> void:
 			fdata[i * 4 + 1] = int(drift / 1.4 * 255.0)
 			fdata[i * 4 + 2] = int(mf * 255.0)
 			fdata[i * 4 + 3] = 255
+	if main.road != null:
+		main.road.apply_wear(fdata, fn, fstep, half)   # полевая дорога: снег на полотне утрамбован
 	var img := Image.create_from_data(fn, fn, false, Image.FORMAT_RGBA8, fdata)
 	field_tex = ImageTexture.create_from_image(img)
 	main.terrain_mat.set_shader_parameter("field_tex", field_tex)

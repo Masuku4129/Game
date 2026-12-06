@@ -13,7 +13,7 @@ WR = 0.155
 DOOR = dict(x0=-0.905, x1=-0.525, y0=-0.10, y1=0.28)
 
 # палитра игры (как в vehicle_geo.gd), линейный sRGB не нужен — Godot берёт vertex_color_use_as_albedo в sRGB
-OLIVE = np.array([0.27, 0.31, 0.20]); FRAME = np.array([0.10, 0.10, 0.11]); RUBBER = np.array([0.055, 0.055, 0.06])
+OLIVE = np.array([0.35, 0.41, 0.26]); FRAME = np.array([0.15, 0.15, 0.17]); RUBBER = np.array([0.075, 0.075, 0.08])
 GLASS = np.array([0.12, 0.17, 0.20]); STEEL = np.array([0.28, 0.29, 0.31]); LAMP_O = np.array([1.0, 0.55, 0.12]); LAMP_W = np.array([1.0, 0.92, 0.7])
 
 def load(path):

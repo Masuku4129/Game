@@ -84,6 +84,7 @@ var inventory  # короб: inventory.gd
 var survival  # survival.gd: промокание, груз, подсказки, значки состояний
 var ail  # health.gd: болезни и лечение (простуда, обморожение, отравление, заражение ран…)
 var raft  # raft.gd: плот
+var road  # road.gd: полевая дорога через лес
 var vehicle  # vehicle.gd: КамАЗ-5350 с кунгом
 var fishing  # fishing.gd: удочка и подлёдный лов
 var preserve  # preserve.gd: порча мяса и рыбы
@@ -130,6 +131,9 @@ func _ready() -> void:
 	await _make_terrain()
 	_make_water()
 	_make_edge_skirt()
+	road = preload("res://scripts/road.gd").new()
+	road.generate(self)
+	road.add_props(self)
 	boot_label.text = "TAIGA\nСоздание леса и растительности…"
 	await _scatter_all(boot_label)
 	locations.build_props()
@@ -285,6 +289,14 @@ func _ready() -> void:
 
 
 ## Место КамАЗа: ровная точка в 7–16 м от старта героя, без препятствий и не у воды.
+## Где поставить КамАЗ и куда он смотрит: на дороге в 14 м от старта, носом вдоль дороги.
+func _car_pose() -> Array:
+	if road != null and road.dense.size() > 40:
+		var rp: Dictionary = road.at(14)
+		var q: Vector2 = rp["pos"]
+		return [Vector3(q.x, 0.0, q.y), float(rp["yaw"])]
+	return [_car_spot(), 0.6]
+
 func _car_spot() -> Vector3:
 	var o: Vector3 = hero.position
 	for r in range(7, 40, 3):
@@ -307,6 +319,12 @@ func _car_spot() -> Vector3:
 	return o + Vector3(8, 0, 0)
 
 func _find_start() -> Vector3:
+	if road != null and road.dense.size() > 20:
+		# старт — у обочины дороги, чуть в стороне от оси
+		var rp: Dictionary = road.at(0)
+		var d: Vector2 = rp["dir"]
+		var q: Vector2 = rp["pos"] + Vector2(-d.y, d.x) * 4.2
+		return Vector3(q.x, height(q.x, q.y), q.y)
 	for r in range(0, 120, 3):
 		for k in 16:
 			var a := TAU * k / 16.0
@@ -2917,6 +2935,8 @@ func _cliff_rocks(vars: Array) -> void:
 	print("cliff rocks ", per_var.reduce(func(acc, a): return acc + a.size(), 0))
 
 func _accept(kind: String, x: float, z: float, rng: RandomNumberGenerator) -> bool:
+	if road != null and road.dist(x, z) < road.CLEAR:
+		return false
 	var y := height(x, z)
 	if kind == "boulder":
 		return (1.0 - normal_at(x, z).y) > 0.3 and y > WATER_Y + 0.5 and rng.randf() < 0.35
@@ -3030,7 +3050,8 @@ func _core_setup(_ui: CanvasLayer) -> void:
 	add_child(raft)
 	vehicle = preload("res://scripts/vehicle.gd").new()
 	add_child(vehicle)
-	vehicle.setup(self, _car_spot(), 0.6)
+	var cpose := _car_pose()
+	vehicle.setup(self, cpose[0], cpose[1])
 	fishing = preload("res://scripts/fishing.gd").new()
 	fishing.main = self
 	add_child(fishing)

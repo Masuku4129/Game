@@ -19,8 +19,24 @@ func _run() -> void:
 	var h = m.hero
 	_ok(v != null, "машина создана")
 	_ok(h.position.distance_to(v.position) < 40.0, "машина рядом со стартом: %.1f м" % h.position.distance_to(v.position))
-	h.position = v.position + Vector3(2.5, 0.0, 0.0)
-	_ok(v.broken and h.action_label() == "Осмотреть КамАЗ", "сломан: метка «%s»" % h.action_label())
+	_ok(m.road != null and m.road.dense.size() > 200, "полевая дорога построена: %d м оси" % (m.road.dense.size() if m.road != null else 0))
+	_ok(m.road.dist(v.position.x, v.position.z) < 2.5, "КамАЗ стоит на дороге: %.1f м от оси" % m.road.dist(v.position.x, v.position.z))
+	_ok(m.road.dist(h.position.x, h.position.z) < 6.0, "герой стартует у дороги: %.1f м" % m.road.dist(h.position.x, h.position.z))
+	var clear := true
+	for i in range(-40, 120, 8):
+		var rp: Dictionary = m.road.at(i)
+		var q: Vector2 = rp["pos"]
+		if m.blocked(q.x, q.y, 1.6, m.ground_at(q.x, q.y)) and not (v.position.distance_to(Vector3(q.x, v.position.y, q.y)) < 6.0):
+			clear = false
+	_ok(clear, "дорога свободна от деревьев")
+	_ok(not v.broken, "КамАЗ исправен с начала")
+	_ok(m.blocked(v.position.x, v.position.z, 0.5, v.position.y), "стоящий КамАЗ — препятствие для героя")
+	h.position = v.position + Basis(Vector3.UP, v.yaw) * Vector3(3.0, 0.0, 0.0)
+	_ok(h.action_label() == "Сесть в машину", "метка у исправного: «%s»" % h.action_label())
+	# ремонт: сломанный не заводится, после деталей — заводится
+	v.broken = true
+	v.missing = ["аккумулятор", "топливный насос"]
+	_ok(h.action_label() == "Осмотреть КамАЗ", "сломан: метка «%s»" % h.action_label())
 	h.do_action()
 	_ok(not v.driving, "сломанная машина не заводится")
 	v.repair("аккумулятор")
@@ -29,6 +45,10 @@ func _run() -> void:
 	_ok(not v.broken and h.action_label() == "Сесть в машину", "починен: метка «%s»" % h.action_label())
 	h.do_action()
 	_ok(v.driving and not h.visible, "сели: герой скрыт")
+	_ok(not m.blocked(v.position.x, v.position.z, 0.5, v.position.y), "за рулём своё препятствие снято")
+	await process_frame
+	await process_frame
+	_ok(v._eng != null and v._eng.playing, "двигатель звучит")
 	var p0: Vector3 = v.position
 	var f0: float = v.fuel
 	for i in 240:
@@ -40,7 +60,7 @@ func _run() -> void:
 	for i in 200:
 		m.joy.value = Vector2(0.0, 1.0)
 		await process_frame
-	_ok(absf(v.speed) < 14.0, "скорость в пределах")
+	_ok(absf(v.speed) < 9.0, "скорость в пределах")
 	m.joy.value = Vector2.ZERO
 	h.do_action()
 	_ok(not v.driving and h.visible, "вышли")

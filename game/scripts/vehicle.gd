@@ -48,8 +48,8 @@ var v_lat := 0.0                       # боковая скорость (впр
 var yaw := 0.0
 var yaw_rate := 0.0
 var lights_on := false
-var broken := true
-var missing: Array = ["аккумулятор", "топливный насос"]
+var broken := false                    # пока исправен (на испытаниях); детали и ремонт — позже, через задания
+var missing: Array = []
 var gear := 1
 var reverse := false
 var diff_lock := false
@@ -80,6 +80,7 @@ var _last_rut := Vector3.ZERO
 var _quiet := 0.0
 var _stuck_said := false
 var _primed := false
+var _block_pending := true
 var _slip := PackedFloat64Array([0, 0, 0, 0, 0, 0])
 var _lights: Array = []
 var _ui: CanvasLayer
@@ -91,6 +92,12 @@ var _in_gas := 0.0
 var _in_brake := 0.0
 var _a_long := 0.0
 var _a_lat := 0.0
+var _blocks: Array = []                # круги-препятствия для героя, пока машина стоит
+var _eng: AudioStreamPlayer
+var _eng_pb: AudioStreamGeneratorPlayback
+var _eng_ph := 0.0
+var _eng_lp := 0.0
+const ENG_RATE := 22050.0
 
 func setup(m: Node3D, at: Vector3, face: float) -> void:
 	main = m
@@ -116,6 +123,7 @@ func setup(m: Node3D, at: Vector3, face: float) -> void:
 	yaw = face
 	rotation.y = yaw
 	_build_ui()
+	_build_sound()
 	_settle()
 
 func _build_interior() -> void:
@@ -148,6 +156,64 @@ func _build_lights() -> void:
 		l.shadow_enabled = false
 		add_child(l)
 		_lights.append(l)
+
+func _build_sound() -> void:
+	_eng = AudioStreamPlayer.new()
+	var g := AudioStreamGenerator.new()
+	g.mix_rate = ENG_RATE
+	g.buffer_length = 0.2
+	_eng.stream = g
+	_eng.volume_db = -6.0
+	add_child(_eng)
+
+## Звук дизеля: частота вспышек = обороты × 4 (V8, 4 такта), гармоники и шум; громче под нагрузкой.
+func _engine_sound() -> void:
+	if _eng == null:
+		return
+	if driving and not _eng.playing:
+		_eng.play()
+		_eng_pb = _eng.get_stream_playback() as AudioStreamGeneratorPlayback
+	elif not driving and _eng.playing:
+		_eng.stop()
+		_eng_pb = null
+	if _eng_pb == null:
+		return
+	var n := mini(_eng_pb.get_frames_available(), 1200)
+	var f := rpm / 60.0 * 4.0
+	var load_k := 0.55 + 0.45 * _in_gas
+	var vol := 0.22 * load_k
+	var inc := f / ENG_RATE
+	for _i in n:
+		_eng_ph += inc
+		if _eng_ph >= 1.0:
+			_eng_ph -= 1.0
+		var ph := _eng_ph
+		var pulse := exp(-ph * 9.0) * 1.6 - 0.25               # короткий «такт» вспышки
+		var tone := sin(TAU * ph) * 0.45 + sin(TAU * ph * 2.0) * 0.25 + sin(TAU * ph * 3.0) * 0.12
+		var nz := randf() * 2.0 - 1.0
+		_eng_lp += (nz - _eng_lp) * 0.15
+		var sm := (pulse * 0.5 + tone + _eng_lp * 0.35) * vol
+		_eng_pb.push_frame(Vector2(sm, sm))
+
+func _block_off() -> void:
+	for b in _blocks:
+		var k := Vector2i(floori(b.x / 8.0), floori(b.y / 8.0))
+		if main.blockers.has(k):
+			main.blockers[k].erase(b)
+	_blocks.clear()
+
+## Стоящий КамАЗ — препятствие для героя: пять кругов вдоль кузова.
+func _block_on() -> void:
+	_block_off()
+	var bas := Basis(Vector3.UP, yaw)
+	for dz in [-3.0, -1.5, 0.0, 1.5, 3.0]:
+		var q: Vector3 = position + bas * Vector3(0, 0, dz)
+		var b := Vector3(q.x, q.z, 1.5)
+		var k := Vector2i(floori(q.x / 8.0), floori(q.z / 8.0))
+		if not main.blockers.has(k):
+			main.blockers[k] = []
+		main.blockers[k].append(b)
+		_blocks.append(b)
 
 func _build_ui() -> void:
 	_ui = CanvasLayer.new()
@@ -237,6 +303,7 @@ func _board() -> void:
 	if fuel <= 0.0:
 		main._say("В баке пусто: машина не едет, но в кунге можно укрыться")
 	driving = true
+	_block_off()
 	_door_to[0] = 1.0
 	_door_timer = 0.9      # сели — дверь закрывается
 	var h = main.hero
@@ -249,6 +316,7 @@ func _board() -> void:
 func _leave() -> void:
 	driving = false
 	_ui.visible = false
+	_block_pending = true
 	_door_to[0] = 1.0
 	_door_timer = 1.6
 	var h = main.hero
@@ -288,6 +356,9 @@ func _settle() -> void:
 	_quiet = 0.0
 	_last_rut = position
 	_apply_visual(0.0)
+	if not driving:
+		_block_on()
+		_block_pending = false
 
 # ------------------------------------------------------------------ управление и физика
 ## Вызывается из hero._process_main, пока driving: читает стик, ведёт героя вместе с машиной.
@@ -313,7 +384,11 @@ func _process(delta: float) -> void:
 		return
 	delta = minf(delta, 0.1)
 	_doors(delta)
+	_engine_sound()
 	if not driving:
+		if _block_pending and _quiet > 0.5:
+			_block_on()
+			_block_pending = false
 		_in_gas = 0.0
 		_in_brake = 1.0
 		_steer_in = 0.0
@@ -379,6 +454,9 @@ func _sample_wheels(use_snow := true) -> void:
 		_mu[i] = lerpf(0.72, 0.34, clampf(sd / 0.3, 0.0, 1.0)) * (1.0 - 0.3 * clampf(extra_sink / 0.3, 0.0, 1.0))
 
 func _step(dt: float, ruts := true) -> void:
+	if not _blocks.is_empty():
+		_block_off()          # свои круги-препятствия не должны мешать самой машине
+		_block_pending = true
 	var bas := Basis(Vector3.UP, yaw)
 	_sample_wheels()
 	# --- подвеска ---

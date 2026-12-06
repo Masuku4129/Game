@@ -62,6 +62,9 @@ var atmo
 
 func _ready() -> void:
 	rng.seed = int(main.map_seed) + 2026
+	if winter_lock:
+		snow = 0.6     # метеостанция: игра начинается в разгар зимы — снег уже лежит, вода скована льдом
+		ice = 0.95
 	rain = _make_particles(true)
 	flakes = _make_particles(false)
 	atmo = preload("res://scripts/atmo.gd").new()
