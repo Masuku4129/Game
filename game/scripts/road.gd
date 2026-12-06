@@ -89,6 +89,12 @@ func _profile(main: Node3D) -> void:
 				c += 1
 			nx[i] = s / float(c)
 		cur = nx
+	# предел уклона 0,2: у отвесных скал дорога идёт длинной насыпью/выемкой, а не стеной
+	for _k in 3:
+		for i in range(1, n):
+			cur[i] = clampf(cur[i], cur[i - 1] - 0.2, cur[i - 1] + 0.2)
+		for i in range(n - 2, -1, -1):
+			cur[i] = clampf(cur[i], cur[i + 1] - 0.2, cur[i + 1] + 0.2)
 	prof = cur
 	var prev := 0
 	for i in n:

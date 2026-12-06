@@ -3167,6 +3167,8 @@ func to_save() -> Dictionary:
 
 ## Позиция для сохранения: внутри избы внутренняя локация висит над миром — пишем место у двери снаружи.
 func _save_pos() -> Vector3:
+	if vehicle != null and vehicle.kunga != null and vehicle.kunga.inside:
+		return vehicle.kunga.outside_pos()
 	if camp != null and camp.get("cabin_ctl") != null and camp.cabin_ctl.inside and not camp.cabin_ctl.cur.is_empty():
 		var sc: Dictionary = camp.cabin_ctl.cur
 		var p: Vector3 = camp._xf(sc) * Vector3(0, 0, camp.GEO.CD * 0.5 + 1.5)

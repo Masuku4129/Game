@@ -1816,6 +1816,8 @@ func actions() -> Array:
 	var hero: Node3D = main.hero
 	if hero.state == "dead" or build.active:
 		return out
+	if main.vehicle != null and main.vehicle.kunga != null and main.vehicle.kunga.inside:
+		return main.vehicle.kunga.actions()
 	if cabin_ctl.inside:
 		return cabin_ctl.actions()
 	var s := nearest(1.6)

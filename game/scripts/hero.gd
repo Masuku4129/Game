@@ -1455,6 +1455,8 @@ var _lean_yaw := 0.0
 ## Герой внутри избы (отдельная локация): только ходьба, мир не трогаем.
 func _in_cabin() -> bool:
 	var c = main.camp.cabin_ctl if main != null and main.get("camp") != null else null
+	if main != null and main.vehicle != null and main.vehicle.kunga != null and main.vehicle.kunga.inside:
+		return true
 	return c != null and c.inside
 
 var m_sk: Skeleton3D

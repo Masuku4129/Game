@@ -50,7 +50,7 @@ func _flat(m, v) -> void:
 				best = p
 	v.position = best
 	v.yaw = 0.0
-	print("ровное место: перепад %.2f м" % by)
+	print("ровное место: перепад %.2f м, seed %s, pos %s" % [by, str(m.map_seed), str(best)])
 func _fresh(v, gear: int, snow: float, stub) -> void:
 	v.reverse = false
 	v.gear = gear
@@ -170,14 +170,23 @@ func _run() -> void:
 	v.missing = []
 	m.hero.position = v.position + Vector3(3.0, 0.0, 0.0)
 	m.hero.do_action()
-	_ok(v.driving, "сели")
-	for i in 30:
+	for i in 25:
 		await process_frame
 	var d_open: float = absf(v._door[0])
-	_ok(d_open > 0.05, "дверь водителя открывается: %.2f" % d_open)
+	_ok(d_open > 0.05 and not v.driving, "дверь открывается до посадки: %.2f" % d_open)
+	for i in 60:
+		await process_frame
+	_ok(v.driving, "сели")
 	for i in 160:
 		await process_frame
 	_ok(v._door[0] < 0.05, "дверь закрылась после посадки: %.2f" % v._door[0])
+	# 9. откапывание: яма убрана, сцепление подбавлено, во время работы машина стоит
+	v.extra_sink = 0.3
+	v.speed = 0.0
+	v.dig_out()
+	for i in 360:
+		v._step(1.0 / 60.0, false)
+	_ok(v.extra_sink < 0.01 and v._grip_t > 0.0, "откопали: яма %.2f, ветки %.1f" % [v.extra_sink, v._grip_t])
 	m.hero.do_action()
 	_ok(not v.driving, "вышли")
 	print("итого провалов: ", fails)

@@ -79,10 +79,14 @@ var _door := [0.0, 0.0]                # 0..1: левая (водитель), п
 var _door_to := [0.0, 0.0]
 var _door_timer := 0.0
 var _boarding := 0.0
+var _dig_t := 0.0                     # идёт откапывание колёс, с
+var _grip_t := 0.0                    # подложены ветки: сцепление выше, убывает
+var _b_dig: Button
 var _last_rut := Vector3.ZERO
 var _quiet := 0.0
 var _stuck_said := false
 var heater := true
+var kunga: Node3D
 var _b_heat: Button
 var _primed := false
 var _hub_ok := false
@@ -145,6 +149,10 @@ func setup(m: Node3D, at: Vector3, face: float) -> void:
 	_build_ui()
 	_build_sound()
 	_build_fx()
+	kunga = preload("res://scripts/kunga_in.gd").new()
+	kunga.vehicle = self
+	kunga.main = main
+	main.add_child(kunga)
 	_settle()
 
 func _build_interior() -> void:
@@ -263,7 +271,13 @@ func _update_fx() -> void:
 		var wet := _wd[i] > 0.04
 		var slipping := _slip[i] > 1.0 and _in_gas > 0.2
 		var on := false
-		if wet and sp > 0.8:
+		if _dig_t > 0.0:
+			on = true
+			p.color = Color(0.95, 0.97, 1.0, 0.8)
+			p.initial_velocity_min = 1.5
+			p.initial_velocity_max = 3.5
+			p.direction = Vector3(0, 1, 0.2)
+		elif wet and sp > 0.8:
 			on = true
 			p.color = Color(0.85, 0.93, 1.0, 0.8)
 			p.initial_velocity_min = 1.5 + sp * 0.3
@@ -435,6 +449,8 @@ func _build_ui() -> void:
 	_b_diff = _btn(row, "Диф: открыт", toggle_diff)
 	_b_light = _btn(row, "Фары", toggle_lights)
 	_b_heat = _btn(row, "Печка: вкл", toggle_heater)
+	_b_dig = _btn(row, "Откопать", dig_out)
+	_b_dig.visible = false
 
 func _btn(parent: Control, t: String, cb: Callable) -> Button:
 	var b := Button.new()
@@ -458,11 +474,18 @@ func action_label() -> String:
 		return "Выйти из машины"
 	if _boarding > 0.0:
 		return ""
+	if kunga != null and kunga.inside:
+		return ""
+	if main.hero != null and not main.hero.on_raft and main.hero.position.distance_to(position + Basis(Vector3.UP, yaw) * Vector3(0, 0, 5.2)) < 1.9:
+		return "Войти в кунг"
 	if main.hero != null and not main.hero.on_raft and main.hero.position.distance_to(position) < BOARD_R:
 		return "Осмотреть КамАЗ" if broken else "Сесть в машину"
 	return ""
 
 func do_action() -> void:
+	if not driving and action_label() == "Войти в кунг":
+		kunga.enter()
+		return
 	if driving:
 		_leave()
 	else:
@@ -480,9 +503,19 @@ func toggle_diff() -> void:
 
 ## Обогрев кабины: печка работает при заведённом двигателе, пока герой в машине.
 func warm_bonus() -> float:
+	var w := 0.0
 	if driving and heater and not broken:
-		return 0.22
-	return 0.0
+		w = 0.22
+	if kunga != null:
+		w = maxf(w, kunga.warm_bonus())
+	return w
+
+## Откопать колёса: ~5 с работы лопатой/руками, затем подкладка веток даёт сцепление.
+func dig_out() -> void:
+	if _dig_t > 0.0 or absf(speed) > 1.0:
+		return
+	_dig_t = 5.0
+	main._say("Откапываем колёса…")
 
 func toggle_heater() -> void:
 	heater = not heater
@@ -607,6 +640,8 @@ func _process(delta: float) -> void:
 			hh.position = hh.position.move_toward(Vector3(dp.x, hh.position.y, dp.z), 3.0 * delta)
 		if _boarding <= 0.0:
 			_board_done()
+	if kunga != null and kunga.inside:
+		return      # хозяин в кунге: машина стоит на месте (внутренняя локация висит над ней, физику не трогаем)
 	_doors(delta)
 	_engine_sound()
 	if not driving:
@@ -624,6 +659,9 @@ func _process(delta: float) -> void:
 	_apply_visual(delta)
 	_update_fx()
 	_scare(delta)
+	if _b_dig != null:
+		_b_dig.visible = driving and (stuck or extra_sink > 0.08 or _dig_t > 0.0)
+		_b_dig.text = "Копаем…" if _dig_t > 0.0 else "Откопать"
 	if driving:
 		_lbl.text = "%d км/ч\n%d об/мин" % [int(absf(speed) * 3.6), int(rpm)]
 		if reverse:
@@ -684,13 +722,24 @@ func _sample_wheels(use_snow := true, dt := 0.0) -> void:
 			_hub[i] = move_toward(_hub[i], tgt, (4.0 if tgt > _hub[i] else 7.0) * dt)
 		var wd := maxf(0.0, WATER_Y_LOCAL - gh)
 		_wd[i] = wd
-		_mu[i] = lerpf(0.72, 0.34, clampf(sd / 0.3, 0.0, 1.0)) * (1.0 - 0.35 * clampf(wd / 0.5, 0.0, 1.0)) * (1.0 - 0.3 * clampf(extra_sink / 0.3, 0.0, 1.0))
+		_mu[i] = lerpf(0.72, 0.34, clampf(sd / 0.3, 0.0, 1.0)) * (1.0 - 0.35 * clampf(wd / 0.5, 0.0, 1.0)) * (1.0 - 0.3 * clampf(extra_sink / 0.3, 0.0, 1.0)) * (1.0 + 0.3 * clampf(_grip_t / 6.0, 0.0, 1.0))
 
 func _step(dt: float, ruts := true) -> void:
 	if not _blocks.is_empty():
 		_block_off()          # свои круги-препятствия не должны мешать самой машине
 		_block_pending = true
 	var bas := Basis(Vector3.UP, yaw)
+	if _dig_t > 0.0:
+		# откапываем колёса: машина стоит на тормозе, яма вокруг колёс засыпается, под колёса — ветки
+		_dig_t -= dt
+		_in_gas = 0.0
+		_in_brake = 1.0
+		extra_sink = maxf(0.0, extra_sink - dt * 0.09)
+		if _dig_t <= 0.0:
+			extra_sink = 0.0
+			_grip_t = 10.0
+			main._say("Колёса откопаны, под них подложены ветки. Тихо, 1-я передача, без рывков")
+	_grip_t = maxf(0.0, _grip_t - dt)
 	_sample_wheels(true, dt)
 	_hub_ok = true
 	# --- подвеска ---
