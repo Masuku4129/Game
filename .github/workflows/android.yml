@@ -145,7 +145,7 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ github.ref_name == 'taiga-hill' && 'hill-latest' || 'latest' }}
-          name: ${{ github.ref_name == 'taiga-hill' && 'Холм: последняя сборка' || 'Последняя сборка' }}
+          name: "${{ github.ref_name == 'taiga-hill' && 'Холм - последняя сборка' || 'Последняя сборка' }}"
           prerelease: true
           files: |
             build/taiga.apk
