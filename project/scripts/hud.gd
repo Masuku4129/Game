@@ -11,6 +11,9 @@ var rpm_k := 0.0                 # 0..1 по оборотам (700..2500)
 var hint_text := ""
 var hint_t := 0.0
 var shown := true
+signal cam_drag(rel: Vector2)
+signal sound_toggle
+var sound_label := ""
 var _touch := {}                 # index -> зона
 var _stick_c := Vector2.ZERO
 var _stick_r := 120.0
@@ -38,6 +41,7 @@ func _layout() -> void:
 	_zones = {
 		"gas": Rect2(s.x - 250.0 * u, s.y - 380.0 * u, 190.0 * u, 320.0 * u),
 		"brake": Rect2(s.x - 480.0 * u, s.y - 290.0 * u, 190.0 * u, 230.0 * u),
+		"snd": Rect2(24.0 * u, 24.0 * u, 300.0 * u, 96.0 * u),
 		"up": Rect2(s.x - 190.0 * u, s.y * 0.5 - 360.0 * u, 150.0 * u, 105.0 * u),
 		"down": Rect2(s.x - 190.0 * u, s.y * 0.5 - 140.0 * u, 150.0 * u, 105.0 * u),
 	}
@@ -62,6 +66,8 @@ func _input(e: InputEvent) -> void:
 				_touch[ev.index] = z
 				if z == "stick":
 					_move_stick(ev.position)
+				elif z == "snd":
+					sound_toggle.emit()
 				elif z == "up":
 					shift_up.emit()
 				elif z == "down":
@@ -72,6 +78,8 @@ func _input(e: InputEvent) -> void:
 		var ed := e as InputEventScreenDrag
 		if _touch.get(ed.index, "") == "stick":
 			_move_stick(ed.position)
+		elif not _touch.has(ed.index):
+			cam_drag.emit(ed.relative)
 	elif e is InputEventKey:
 		var k := e as InputEventKey
 		if k.pressed and not k.echo:
@@ -123,6 +131,9 @@ func _draw() -> void:
 	draw_arc(_stick_c, _stick_r * 0.5, PI * 0.15, PI * 0.85, 16, Color(1, 1, 1, 0.15), 3.0, true)
 	draw_circle(_stick_c + _knob, _stick_r * 0.42, Color(0.9, 0.93, 0.95, 0.55))
 	draw_arc(_stick_c + _knob, _stick_r * 0.42, 0.0, TAU, 40, Color(1, 1, 1, 0.8), 3.0, true)
+	var sz2: Rect2 = _zones["snd"]
+	_rr(sz2, Color(0.1, 0.12, 0.14, 0.45), 22.0, Color(1, 1, 1, 0.4))
+	draw_string(font, sz2.position + Vector2(0, sz2.size.y * 0.5 + 12), sound_label, HORIZONTAL_ALIGNMENT_CENTER, sz2.size.x, 34, Color(1, 1, 1, 0.92))
 	# педали
 	var gz: Rect2 = _zones["gas"]
 	var bz: Rect2 = _zones["brake"]

@@ -70,118 +70,91 @@ func _lathe(prof: Array, seg: int, sx := 1.0, sz := 1.0, caps := true) -> ArrayM
 func _limb(len: float, r0: float, rm: float, r1: float, sz := 0.92) -> ArrayMesh:
 	return _lathe([[r1 * 0.55, -len], [r1, -len + 0.012], [rm, -len * 0.5], [r0, -0.012], [r0 * 0.6, 0.0]], 12, 1.0, sz)
 
+var model: Node3D
+var ap: AnimationPlayer
+var sk: Skeleton3D
+var _cur := ""
+
 func build() -> void:
 	_mats()
-	var root := self
-	var pelvis := _node("pelvis", root, Vector3(0, 0.93, 0))
-	_mesh(pelvis, _lathe([[0.12, -0.12], [0.165, -0.04], [0.17, 0.04], [0.16, 0.10], [0.0, 0.10]], 14, 1.0, 0.68), cam_mat)
-	# ремень и пряжка
-	_mesh(pelvis, _lathe([[0.168, 0.075], [0.172, 0.08], [0.172, 0.125], [0.168, 0.13]], 16, 1.0, 0.7, false), dark)
-	var bb := MB.new()
-	bb.box(Vector3(0, 0.1, -0.126), Vector3(0.05, 0.045, 0.012))
-	_mesh(pelvis, bb.commit(), steel)
-	var spine := _node("spine", pelvis, Vector3(0, 0.10, 0))
-	var chest := _node("chest", spine, Vector3(0, 0.12, 0))
-	# китель: грудь/плечи
-	_mesh(chest, _lathe([[0.15, -0.07], [0.19, 0.05], [0.205, 0.17], [0.195, 0.27], [0.15, 0.335], [0.07, 0.36], [0.0, 0.36]], 18, 1.0, 0.62), cam_mat)
-	# разгрузка: нагрудная панель, подсумки под магазины АК, плечевые лямки, спина
-	var wb := MB.new()
-	wb.box(Vector3(0, 0.09, -0.118), Vector3(0.33, 0.25, 0.05))
-	for i in 4:
-		wb.box(Vector3(-0.115 + 0.077 * i, 0.075, -0.15), Vector3(0.066, 0.14, 0.045))
-		wb.box(Vector3(-0.115 + 0.077 * i, 0.15, -0.16), Vector3(0.062, 0.018, 0.04))
-	wb.box(Vector3(-0.125, 0.30, -0.095), Vector3(0.065, 0.12, 0.03), Transform3D(Basis(Vector3.BACK, 0.12)))
-	wb.box(Vector3(0.125, 0.30, -0.095), Vector3(0.065, 0.12, 0.03), Transform3D(Basis(Vector3.BACK, -0.12)))
-	wb.box(Vector3(0, 0.12, 0.112), Vector3(0.31, 0.3, 0.04))
-	_mesh(chest, wb.commit(), web)
-	# шея/голова
-	var neck := _node("neck", chest, Vector3(0, 0.355, -0.01))
-	_mesh(neck, _lathe([[0.052, -0.02], [0.05, 0.05], [0.046, 0.1]], 12, 1.0, 1.0), skin)
-	_mesh(neck, _lathe([[0.06, -0.02], [0.062, 0.03], [0.055, 0.05]], 14, 1.0, 1.0, false), cam_mat)
-	var head := _node("head", neck, Vector3(0, 0.1, 0))
-	_mesh(head, _lathe([[0.0, -0.095], [0.048, -0.09], [0.074, -0.06], [0.086, -0.005], [0.088, 0.04], [0.078, 0.085], [0.05, 0.115], [0.0, 0.125]], 18, 1.0, 1.13), skin, Vector3(0, 0.1, 0.0))
-	var face := MB.new()
-	# нос, брови, глаза, рот, уши
-	face.lathe(_pf([[0.014, 0.0], [0.011, 0.025], [0.004, 0.04]]), 8, Transform3D(Basis(Vector3.RIGHT, -PI / 2.0 - 0.25), Vector3(0, 0.085, -0.092)), 1.0, 1.0)
-	_mesh(head, face.commit(), skin)
-	var fd := MB.new()
-	for s in [-1.0, 1.0]:
-		fd.box(Vector3(0.033 * s, 0.1 + 0.03, -0.099), Vector3(0.034, 0.007, 0.01), Transform3D(Basis(Vector3.BACK, 0.12 * s)))
-		fd.box(Vector3(0.033 * s, 0.1 + 0.014, -0.1), Vector3(0.016, 0.009, 0.006))
-	fd.box(Vector3(0, 0.1 - 0.04, -0.097), Vector3(0.046, 0.006, 0.006))
-	_mesh(head, fd.commit(), dark)
-	for s in [-1.0, 1.0]:
-		_mesh(head, _lathe([[0.0, -0.018], [0.014, -0.008], [0.016, 0.01], [0.0, 0.022]], 8, 0.6, 1.0), skin, Vector3(0.088 * s, 0.1, 0.0)).rotation.z = 1.4 * s
-	# каска с чехлом, подбородочный ремень
-	_mesh(head, _lathe([[0.124, 0.0], [0.128, 0.03], [0.119, 0.07], [0.095, 0.103], [0.05, 0.122], [0.0, 0.127]], 20, 1.0, 1.16), cam_mat, Vector3(0, 0.155, 0.01))
-	_mesh(head, _lathe([[0.129, 0.0], [0.131, 0.012]], 20, 1.0, 1.16, false), dark, Vector3(0, 0.155, 0.01))
-	var strap := MB.new()
-	for s in [-1.0, 1.0]:
-		strap.tube(PackedVector3Array([Vector3(0.09 * s, 0.17, -0.02), Vector3(0.088 * s, 0.1, -0.03), Vector3(0.05 * s, 0.045, -0.085), Vector3(0.0, 0.032, -0.1)]), PackedFloat32Array([0.004, 0.004, 0.004, 0.004]), 4)
-	_mesh(head, strap.commit(), dark)
-	var nv := MB.new()
-	nv.box(Vector3(0, 0.255, -0.118), Vector3(0.05, 0.035, 0.02))
-	_mesh(head, nv.commit(), dark)
-	# руки
-	for s in [-1.0, 1.0]:
-		var nm := "L" if s < 0.0 else "R"
-		var sh := _node("sh" + nm, chest, Vector3(0.195 * s, 0.31, 0.0))
-		_mesh(sh, _lathe([[0.0, -0.01], [0.058, 0.0], [0.06, 0.03]], 12), cam_mat)
-		_mesh(sh, _limb(0.30, 0.056, 0.05, 0.044), cam_mat)
-		var el := _node("el" + nm, sh, Vector3(0, -0.30, 0))
-		_mesh(el, _lathe([[0.0, -0.045], [0.046, -0.035], [0.047, 0.0]], 10), cam_mat)
-		_mesh(el, _limb(0.27, 0.044, 0.038, 0.032), cam_mat)
-		var wr := _node("wr" + nm, el, Vector3(0, -0.27, 0))
-		# перчатка: ладонь + пальцы
-		var gl := MB.new()
-		gl.box(Vector3(0, -0.045, 0), Vector3(0.082, 0.085, 0.034))
-		for f in 4:
-			gl.box(Vector3(-0.03 + 0.02 * f, -0.105, -0.004), Vector3(0.017, 0.045, 0.026))
-		gl.box(Vector3(0.05 * s * -1.0, -0.04, -0.012), Vector3(0.022, 0.06, 0.024), Transform3D(Basis(Vector3.BACK, 0.5 * s)))
-		_mesh(wr, gl.commit(), dark)
-	# ноги
-	for s in [-1.0, 1.0]:
-		var nm := "L" if s < 0.0 else "R"
-		var hip := _node("hip" + nm, pelvis, Vector3(0.095 * s, -0.04, 0.0))
-		_mesh(hip, _limb(0.46, 0.098, 0.08, 0.064, 0.95), cam_mat)
-		var cargo := MB.new()
-		cargo.box(Vector3(0.082 * s, -0.20, -0.012), Vector3(0.035, 0.16, 0.12))
-		cargo.box(Vector3(0.1 * s, -0.17, -0.012), Vector3(0.008, 0.03, 0.05))
-		_mesh(hip, cargo.commit(), cam_mat)
-		var kn := _node("kn" + nm, hip, Vector3(0, -0.46, 0))
-		_mesh(kn, _lathe([[0.0, -0.06], [0.062, -0.05], [0.066, 0.0]], 10), cam_mat)
-		var kp := MB.new()
-		kp.box(Vector3(0, -0.01, -0.062), Vector3(0.09, 0.1, 0.03))
-		_mesh(kn, kp.commit(), dark)
-		_mesh(kn, _limb(0.44, 0.064, 0.056, 0.05, 0.95), cam_mat)
-		var an := _node("an" + nm, kn, Vector3(0, -0.44, 0))
-		_boot(an)
-	# АК-74 на правом плече
+	var r := HeroSkin.build(self, {"jacket": Color(0.30, 0.34, 0.21), "pants": Color(0.27, 0.30, 0.21), "boots": Color(0.12, 0.10, 0.08), "fur": Color(0.22, 0.25, 0.17)})
+	model = r["model"]
+	ap = r["ap"]
+	sk = r["sk"]
+	# разгрузка (жилет с подсумками) — надутый слой поверх куртки
+	_attach("spine_03", _vest_mesh(), _m(Color(0.20, 0.23, 0.15), 0.9), Vector3(0, 1.30, 0.01))
+	_attach("pelvis", _belt_mesh(), _m(Color(0.16, 0.13, 0.09), 0.8), Vector3(0, 0.99, -0.03))
+	# шлем
+	var hm := SphereMesh.new()
+	hm.radius = 0.125
+	hm.height = 0.25
+	hm.is_hemisphere = true
+	hm.radial_segments = 20
+	hm.rings = 8
+	_attach("Head", hm, _m(Color(0.27, 0.31, 0.2), 0.7), Vector3(0, 1.70, -0.015), Vector3(-0.08, 0, 0), Vector3(1.0, 1.0, 1.1))
+	var rim := TorusMesh.new()
+	rim.inner_radius = 0.118
+	rim.outer_radius = 0.138
+	_attach("Head", rim, _m(Color(0.22, 0.25, 0.16), 0.7), Vector3(0, 1.705, -0.015), Vector3.ZERO, Vector3(1, 1.0, 1.1))
 	rifle = _build_ak()
-	chest.add_child(rifle)
-	rifle.transform = Transform3D(Basis(Vector3(0, 1, 0), Vector3(0, 0, 1), Vector3(1, 0, 0)), Vector3(0.30, -0.12, 0.02))
-	_sling(chest)
-	set_pose_stand(0.0)
+	var ba := BoneAttachment3D.new()
+	ba.bone_name = "spine_03"
+	sk.add_child(ba)
+	ba.add_child(rifle)
+	var rest := sk.get_bone_global_rest(sk.find_bone("spine_03"))
+	# автомат на правом плече стволом вверх, чуть назад (ремень через плечо)
+	rifle.transform = rest.affine_inverse() * Transform3D(Basis(Vector3.RIGHT, -0.14) * Basis(Vector3.UP, -PI / 2.0) * Basis(Vector3.BACK, PI / 2.0), Vector3(-0.24, 1.12, -0.08))
+	play("Idle")
 
-func _boot(an: Node3D) -> void:
-	# берец: голенище-цилиндр, носок/задник по контуру, подошва с протектором, шнуровка
-	_mesh(an, _lathe([[0.056, 0.0], [0.058, 0.09], [0.054, 0.19], [0.052, 0.2], [0.0, 0.2]], 14, 1.0, 1.0, false), leather, Vector3(0, 0.02, 0.0))
+func _attach(bone: String, mesh: Mesh, m: Material, pos: Vector3, rot := Vector3.ZERO, sc := Vector3.ONE) -> void:
+	var bi := sk.find_bone(bone)
+	var ba := BoneAttachment3D.new()
+	ba.bone_name = bone
+	sk.add_child(ba)
+	var mi := MeshInstance3D.new()
+	mi.mesh = mesh
+	mi.material_override = m
+	mi.transform = sk.get_bone_global_rest(bi).affine_inverse() * Transform3D(Basis.from_euler(rot).scaled(sc), pos)
+	ba.add_child(mi)
+
+func _vest_mesh() -> Mesh:
 	var b := MB.new()
-	var pts := _pf([[0.0, 0.055], [0.0, 0.0], [-0.11, 0.0], [-0.115, 0.012], [-0.125, 0.04], [-0.1, 0.075], [-0.06, 0.085], [0.0, 0.1], [0.062, 0.1], [0.07, 0.04], [0.066, 0.0], [0.0, 0.0]])
-	pts = _pf([[0.07, 0.0], [0.072, 0.03], [0.062, 0.1], [-0.03, 0.095], [-0.1, 0.075], [-0.135, 0.04], [-0.14, 0.012], [-0.12, 0.0]])
-	b.extrude(pts, -0.05, 0.05, Transform3D(Basis(Vector3.UP, PI / 2.0), Vector3(0, -0.075, 0)), Color.WHITE, 4.0)
-	_mesh(an, b.commit(), leather)
-	var sole := MB.new()
-	sole.box(Vector3(0, -0.085, -0.04), Vector3(0.108, 0.026, 0.235))
-	for i in 7:
-		sole.box(Vector3(0, -0.103, -0.14 + 0.035 * i), Vector3(0.112, 0.012, 0.014))
-	_mesh(an, sole.commit(), rubber)
-	var lace := MB.new()
-	for i in 5:
-		lace.box(Vector3(0, 0.16 - i * 0.026, -0.05), Vector3(0.05, 0.006, 0.008))
-	_mesh(an, lace.commit(), dark, Vector3(0, -0.02, 0.0))
+	b.box(Vector3(0, 0, 0.115), Vector3(0.34, 0.30, 0.04), Transform3D.IDENTITY, Color.WHITE)
+	for i in 3:
+		b.box(Vector3(-0.1 + i * 0.1, -0.1, 0.14), Vector3(0.075, 0.12, 0.05), Transform3D.IDENTITY, Color.WHITE)
+	b.box(Vector3(0, 0, -0.105), Vector3(0.34, 0.30, 0.04), Transform3D.IDENTITY, Color.WHITE)
+	return b.commit()
 
-# ------------------------------------------------------------------ АК-74
+func _belt_mesh() -> Mesh:
+	var b := MB.new()
+	b.box(Vector3(0, 0, 0), Vector3(0.36, 0.05, 0.25), Transform3D.IDENTITY, Color.WHITE)
+	return b.commit()
+
+## Проиграть клип с плавным переходом; возвращает длину
+func play(n: String, speed := 1.0, blend := 0.25) -> void:
+	if ap == null or not ap.has_animation(n):
+		return
+	if n != _cur:
+		ap.play(n, blend)
+		_cur = n
+	ap.speed_scale = speed
+
+func walk(speed_scale := 1.4) -> void:
+	play("Walk", speed_scale)
+
+func stand() -> void:
+	play("Idle")
+
+func sit_enter() -> void:
+	play("Sitting_Enter", 1.0, 0.2)
+
+func sit() -> void:
+	play("Sitting_Idle")
+
+# совместимость со старым кодом
+func set_pose_stand(_t: float) -> void:
+	stand()
+
 func _cylx(b: MB, prof: Array, seg := 14) -> void:
 	# профиль: (радиус, x) → тело вращения вдоль оси X
 	b.lathe(_pf(prof), seg, Transform3D(Basis(Vector3.BACK, -PI / 2.0)), 1.0, 1.0, Color.WHITE, 1.0, 1.0, true)
@@ -265,69 +238,3 @@ func _build_ak() -> Node3D:
 	_mesh(r, ru.commit(), rubber)
 	return r
 
-func _sling(chest: Node3D) -> void:
-	var s := MB.new()
-	# ремень: от крепления на газовом блоке через плечо к тыльной антабке приклада
-	var front := Vector3(0.30 + 0.0, -0.12 + 0.43, 0.02)
-	var back := Vector3(0.30, -0.12 - 0.26, 0.02)
-	var pts := PackedVector3Array([front, Vector3(0.24, 0.30, -0.03), Vector3(0.19, 0.36, 0.0), Vector3(0.15, 0.32, 0.10), Vector3(0.20, 0.10, 0.12), back])
-	s.tube(pts, PackedFloat32Array([0.006, 0.01, 0.012, 0.012, 0.01, 0.006]), 4, Color.WHITE, 1.0)
-	_mesh(chest, s.commit(), web)
-
-# ------------------------------------------------------------------ позы
-func _rot(n: String, x: float, z := 0.0, y := 0.0) -> void:
-	(j[n] as Node3D).rotation = Vector3(x, y, z)
-
-func set_pose_stand(t: float) -> void:
-	var br := sin(t * 1.6) * 0.012
-	_rot("chest", br)
-	_rot("head", -br * 0.5)
-	for nm in ["L", "R"]:
-		_rot("hip" + nm, 0.0)
-		_rot("kn" + nm, 0.0)
-		_rot("an" + nm, 0.0)
-		_rot("sh" + nm, 0.0, (-0.06 if nm == "L" else 0.06))
-		_rot("el" + nm, -0.12)
-	# правая рука придерживает ремень
-	_rot("shR", -0.15, 0.2)
-	_rot("elR", -1.15)
-	(j["pelvis"] as Node3D).position.y = 0.93
-
-func set_pose_walk(phase: float, amp := 1.0) -> void:
-	var a := sin(phase) * 0.62 * amp
-	var b := -sin(phase) * 0.62 * amp
-	_rot("hipL", a)
-	_rot("hipR", b)
-	_rot("knL", -maxf(0.0, -cos(phase)) * 0.9 * amp - 0.05)
-	_rot("knR", -maxf(0.0, cos(phase)) * 0.9 * amp - 0.05)
-	_rot("anL", 0.0)
-	_rot("anR", 0.0)
-	_rot("shL", -a * 0.7, -0.06)
-	_rot("elL", -0.25 - maxf(0.0, a) * 0.25)
-	_rot("shR", -0.15, 0.2)
-	_rot("elR", -1.15)
-	_rot("chest", 0.04, 0.0, sin(phase) * 0.05 * amp)
-	_rot("head", 0.0)
-	(j["pelvis"] as Node3D).position.y = 0.93 - absf(cos(phase)) * 0.025 * amp
-
-## Посадка в кабину: бёдра вперёд, колени согнуты, руки на руль
-func set_pose_sit() -> void:
-	for nm in ["L", "R"]:
-		_rot("hip" + nm, 1.5)
-		_rot("kn" + nm, -1.5)
-		_rot("an" + nm, 0.1)
-		_rot("sh" + nm, 0.55, (-0.1 if nm == "L" else 0.1))
-		_rot("el" + nm, -1.1)
-	_rot("chest", -0.05)
-	_rot("head", 0.0)
-
-## Постановка ноги/посадка: плавный переход от ходьбы к сидению, k=0..1
-func set_pose_enter(k: float) -> void:
-	var s := smoothstep(0.0, 1.0, k)
-	for nm in ["L", "R"]:
-		(j["hip" + nm] as Node3D).rotation.x = lerpf(0.5 if nm == "R" else -0.1, 1.5, s)
-		(j["kn" + nm] as Node3D).rotation.x = lerpf(-1.0 if nm == "R" else -0.1, -1.5, s)
-		(j["sh" + nm] as Node3D).rotation.x = lerpf(-0.1, 0.55, s)
-		(j["el" + nm] as Node3D).rotation.x = lerpf(-0.3, -1.1, s)
-	_rot("chest", lerpf(0.15, -0.05, s))
-	(j["pelvis"] as Node3D).position.y = lerpf(1.0, 0.55, s)

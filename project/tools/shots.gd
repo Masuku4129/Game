@@ -39,14 +39,14 @@ func run() -> void:
 		var c := Vector3(3.0, 0, -60.0)
 		main.truck.place(60.0, -90.0, 0.0)
 		sd.global_position = Vector3(c.x, Terrain.H(c.x, c.z), c.z)
-		sd.rotation.y = -PI / 2.0
-		sd.set_pose_stand(1.0)
+		sd.rotation.y = PI / 2.0
+		sd.stand()
 		var views := {"sol_front": [Vector3(-2.3, 1.3, -61.0), Vector3(3, 1.1, -60.0)], "sol_side": [Vector3(3.0, 1.5, -57.6), Vector3(3, 1.0, -60.0)], "sol_back": [Vector3(5.5, 1.5, -58.2), Vector3(3.2, 1.2, -60.0)], "sol_rifle": [Vector3(4.2, 1.45, -59.2), Vector3(3.3, 1.2, -60.0)]}
 		for k in views:
 			main.cam.global_position = views[k][0]
 			main.cam.look_at(views[k][1], Vector3.UP)
 			await _shot(k, 20)
-		sd.set_pose_walk(0.9, 1.0)
+		sd.walk(1.0)
 		main.cam.global_position = Vector3(3.0, 1.2, -57.0)
 		main.cam.look_at(Vector3(3, 0.9, -60.0), Vector3.UP)
 		await _shot("sol_walk", 12)

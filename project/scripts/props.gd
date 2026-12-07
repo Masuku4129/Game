@@ -376,7 +376,7 @@ func _checkpoint() -> void:
 	sentry = Soldier.new()
 	sentry.build()
 	sentry.position = Vector3(1.8, gy.call(1.8, 4.6), 4.6)
-	sentry.rotation.y = -2.2
+	sentry.rotation.y = 2.4
 	root.add_child(sentry)
 
 func update(dt: float, truck_pos: Vector3, finished: bool) -> void:
@@ -386,4 +386,4 @@ func update(dt: float, truck_pos: Vector3, finished: bool) -> void:
 	boom_open = move_toward(boom_open, 1.0 if near else 0.0, dt * 0.45)
 	boom.rotation.x = -smoothstep(0.0, 1.0, boom_open) * 1.35
 	if sentry:
-		sentry.set_pose_stand(Time.get_ticks_msec() / 1000.0)
+		sentry.stand()

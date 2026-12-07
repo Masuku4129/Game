@@ -10,12 +10,12 @@ func run() -> void:
 	while main.st != 1 and guard < 8000:
 		await process_frame
 		guard += 1
-	var marks := [0.6, 1.8, 2.6, 3.4, 4.0, 5.2, 7.0]
+	var marks := [0.5, 2.2, 3.5, 4.4, 5.1, 6.2, 9.0]
 	var i := 0
 	while i < marks.size() and guard < 20000:
 		await process_frame
 		guard += 1
-		if main._t >= marks[i] or main.st == 2 and main._drive_t >= marks[i] - 4.8:
+		if main._t >= marks[i] or main.st == 2 and main._drive_t >= marks[i] - 6.7:
 			root.get_texture().get_image().save_png("%s/intro_%d.png" % [OS.get_environment("SHOT_OUT"), i])
 			print("SHOT intro ", i, " t=", main._t, " st=", main.st)
 			i += 1

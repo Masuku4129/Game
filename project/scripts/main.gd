@@ -2,6 +2,7 @@ extends Node
 ## «Колея»: загрузка мира → вступление (герой садится в КамАЗ) → езда до контрольной точки.
 const START_X := 7.9
 const START_Z := 0.0
+const SEAT_Y := 0.62
 enum St { BOOT, INTRO, DRIVE, FINISH }
 
 var st := St.BOOT
@@ -16,6 +17,7 @@ var load_bar: ProgressBar
 var snd
 var hero: Soldier
 var props: Props
+var tracks: Tracks
 var _drive_t := 0.0
 var _door_l: Node3D
 var _t := 0.0
@@ -26,6 +28,10 @@ var free_cam := false
 var test_mode := false          # тесты: без вступления
 var _boot_t := 0.0
 var _last_dec := -1
+var cam_off := 0.0
+var bot := false                # тесты: управление ботом, ввод HUD игнорируется
+var cam_pitch := 45.0
+var cam_dist := 12.5
 var _f1 := false
 var safe := 0                   # 0 — как задумано; 1 — без теней/неба/постобработки; 2 — ещё и без предметов
 var _finish_pos := Vector3.ZERO
@@ -44,6 +50,8 @@ func _ready() -> void:
 	world = World.new()
 	add_child(world)
 	world.start()
+	tracks = Tracks.new()
+	add_child(tracks)
 	Trace.mark("world.start")
 	var m := Truck.new()
 	truck = m
@@ -55,9 +63,8 @@ func _ready() -> void:
 	Trace.mark("model")
 	truck.place(START_X, START_Z, 0.0)
 	truck.freeze = false
-	var SND = load("res://scripts/kamaz_sound.gd")
-	snd = SND.new()
-	snd.setup(truck)
+	_load_sound_mode()
+	_make_sound()
 	Trace.mark("sound")
 	cam = Camera3D.new()
 	cam.fov = 66.0
@@ -68,6 +75,30 @@ func _ready() -> void:
 	_cam_pos = truck.global_position + Vector3(0, 4.0, 9.0)
 	cam.global_position = _cam_pos
 	_finish_pos = Vector3(Terrain.TX1, 0.0, Terrain.zc(Terrain.TX1))
+
+const SND_FILES := ["res://scripts/kamaz_sound_taiga.gd", "res://scripts/kamaz_sound.gd"]
+var snd_mode := 0               # 0 — звук из «Тайги» (по умолчанию), 1 — новый (бас приглушён)
+
+func _load_sound_mode() -> void:
+	if FileAccess.file_exists("user://snd.txt"):
+		snd_mode = clampi(int(FileAccess.get_file_as_string("user://snd.txt")), 0, 1)
+
+func _make_sound() -> void:
+	if is_instance_valid(snd):
+		snd.queue_free()
+	var SND = load(SND_FILES[snd_mode])
+	snd = SND.new()
+	snd.setup(truck)
+	hud.sound_label = "Звук: Тайга" if snd_mode == 0 else "Звук: новый"
+	hud.queue_redraw()
+
+func _toggle_sound() -> void:
+	snd_mode = 1 - snd_mode
+	var f := FileAccess.open("user://snd.txt", FileAccess.WRITE)
+	if f:
+		f.store_string(str(snd_mode))
+		f.close()
+	_make_sound()
 
 func _show_prev_crash(prev: String) -> void:
 	if prev.strip_edges() == "" or prev.contains("drive"):
@@ -137,6 +168,8 @@ func _build_ui() -> void:
 	layer.add_child(hud)
 	hud.shift_up.connect(func(): if st == St.DRIVE: truck.shift_up())
 	hud.shift_down.connect(func(): if st == St.DRIVE: truck.shift_down())
+	hud.cam_drag.connect(_on_cam_drag)
+	hud.sound_toggle.connect(_toggle_sound)
 	var bg := ColorRect.new()
 	bg.name = "Load"
 	bg.color = Color(0.1, 0.12, 0.12, 1.0)
@@ -181,6 +214,8 @@ func _process(dt: float) -> void:
 			_drive(dt)
 	if is_instance_valid(snd):
 		snd.update(truck, dt)
+	if tracks and st == St.DRIVE:
+		tracks.update(truck)
 	if props and st != St.BOOT:
 		props.update(dt, truck.global_position, st == St.FINISH)
 	if st != St.INTRO and not free_cam:
@@ -201,62 +236,64 @@ func _begin_intro() -> void:
 	hero = Soldier.new()
 	hero.build()
 	add_child(hero)
-	var hx := 5.5
+	var hx := 3.4
 	var hz := -2.55
 	hero.position = Vector3(hx, Terrain.H(hx, hz), hz)
-	hero.rotation.y = -PI / 2.0
+	hero.rotation.y = PI / 2.0
 	_door_l = truck.model.get_node_or_null("door_l") if truck.model else null
 
 func _unhandled_input(e: InputEvent) -> void:
 	if st == St.INTRO and ((e is InputEventScreenTouch and e.pressed) or (e is InputEventMouseButton and e.pressed) or (e is InputEventKey and e.pressed)):
-		if _t < 4.6:
-			_t = 4.6
+		if _t < 6.0:
+			_t = 6.0
 
 ## Вступление (≈6 с): герой подходит к левой двери, садится, дверь закрывается, запускается двигатель
 func _intro(dt: float) -> void:
-	var hx0 := 5.5
+	var hx0 := 3.4
 	var hz := -2.55
 	var gy := Terrain.H(hx0, hz)
 	var t := _t
-	var cab := Vector3(7.45, 1.15, -3.05)
-	if t < 1.0:
-		hero.set_pose_stand(t)
+	var seat := Vector3(7.42, SEAT_Y, -2.95)
+	if t < 0.9:
+		hero.stand()
 		hero.position = Vector3(hx0, gy, hz)
-	elif t < 2.1:
-		var k := (t - 1.0) / 1.1
-		hero.set_pose_walk(k * 9.0, 1.0)
-		hero.position = Vector3(lerpf(hx0, 6.25, k), gy, hz)
-	elif t < 2.9:
-		hero.set_pose_stand(t)
-		hero.position = Vector3(6.25, gy, hz)
+	elif t < 3.2:
+		var k := (t - 0.9) / 2.3
+		hero.walk(1.4)
+		hero.position = Vector3(lerpf(hx0, 6.3, k), gy, hz)
+	elif t < 3.7:
+		hero.stand()
+		hero.position = Vector3(6.3, gy, hz)
 	else:
-		var k := clampf((t - 2.9) / 1.3, 0.0, 1.0)
-		hero.set_pose_enter(k)
+		var k := clampf((t - 3.7) / 1.5, 0.0, 1.0)
+		hero.sit_enter() if k < 0.85 else hero.sit()
 		var s := smoothstep(0.0, 1.0, k)
-		hero.position = Vector3(lerpf(6.25, cab.x, s), lerpf(gy, cab.y - 0.55, smoothstep(0.0, 0.6, k)), lerpf(hz, cab.z, s))
-	hero.visible = t < 4.7
+		hero.position = Vector3(lerpf(6.3, seat.x, s), lerpf(gy, seat.y, smoothstep(0.3, 1.0, k)), lerpf(hz, seat.z, s))
 	if _door_l:
-		var open := smoothstep(2.0, 2.9, t) - smoothstep(4.1, 4.7, t)
+		var open := smoothstep(2.6, 3.5, t) - smoothstep(5.0, 5.7, t)
 		_door_l.rotation.y = -1.25 * open
 	# камера: общий план спереди-слева → плавный переход в обычную «сзади-сверху»
 	var a := Vector3(1.6, 1.5, 0.2)
 	var look := Vector3(6.5, 1.25, -2.6)
 	if t < 3.0:
 		a = a.lerp(Vector3(2.4, 1.6, -0.4), t / 3.0)
-	var k2 := smoothstep(3.8, 5.4, t)
+	var k2 := smoothstep(5.0, 6.6, t)
 	_update_camera(dt)
 	var chase_pos := cam.global_position
 	var chase_basis := cam.global_transform.basis
 	var cam_xf := Transform3D(Basis.looking_at((look - a).normalized(), Vector3.UP), a)
 	cam.global_transform = cam_xf.interpolate_with(Transform3D(chase_basis, chase_pos), k2)
-	if t > 4.8:
+	if t > 6.7:
 		_start_drive()
 
 func _start_drive() -> void:
 	if st == St.DRIVE:
 		return
-	if hero:
-		hero.visible = false
+	if hero and truck.model:
+		var gt := hero.global_transform
+		hero.reparent(truck.model.get_node("body"), false)
+		hero.global_transform = gt
+		hero.sit()
 	if _door_l:
 		_door_l.rotation.y = 0.0
 	_drive_t = 0.0
@@ -269,8 +306,9 @@ func _start_drive() -> void:
 
 func _drive(dt: float) -> void:
 	_drive_t += dt
-	truck.in_steer = hud.steer
-	truck.in_gas = hud.gas if (_drive_t > 1.9 or test_mode) else 0.0
+	if not bot:
+		truck.in_steer = hud.steer
+		truck.in_gas = hud.gas if (_drive_t > 1.9 or test_mode) else 0.0
 	truck.in_brake = hud.brake
 	hud.gear_text = truck.gear_name()
 	hud.rpm_k = clampf((truck.rpm - 700.0) / 1800.0, 0.0, 1.0)
@@ -285,17 +323,27 @@ func _drive(dt: float) -> void:
 		truck.in_brake = 0.6
 		hud.gas = 0.0
 
+## Орбитальная камера: по умолчанию 45° сверху сзади; палец по свободной части экрана вращает (влево/вправо) и меняет угол (25°…70°)
 func _update_camera(dt: float) -> void:
 	var tp := truck.global_position
 	var heading := -truck.global_transform.basis.z
 	var yaw := atan2(heading.x, heading.z)             # направление «вперёд»
-	if absf(truck.speed) > 0.3 or st != St.BOOT:
-		cam_yaw = lerp_angle(cam_yaw, yaw, 1.0 - exp(-2.6 * dt))
-	var back := Vector3(sin(cam_yaw), 0.0, cos(cam_yaw))
-	var target := tp + Vector3(0, 2.4, 0)
-	var want := target - back * 9.0 + Vector3(0, 3.7, 0)
-	var gy := Terrain.H(want.x, want.z) + 1.3
+	cam_yaw = lerp_angle(cam_yaw, yaw + cam_off, 1.0 - exp(-4.0 * dt))
+	var fwd := Vector3(sin(cam_yaw), 0.0, cos(cam_yaw))
+	var pr := deg_to_rad(cam_pitch)
+	var target := tp + Vector3(0, 1.7, 0) + fwd * 2.0
+	var want := target - fwd * (cos(pr) * cam_dist) + Vector3(0, sin(pr) * cam_dist, 0)
+	var sp := get_viewport().world_3d.direct_space_state
+	var rq := PhysicsRayQueryParameters3D.create(target, want, 1)
+	var hit := sp.intersect_ray(rq)
+	if not hit.is_empty():
+		want = target.lerp(hit.position, 0.88)
+	var gy := Terrain.H(want.x, want.z) + 1.0
 	want.y = maxf(want.y, gy)
-	_cam_pos = _cam_pos.lerp(want, 1.0 - exp(-9.0 * dt))
+	_cam_pos = _cam_pos.lerp(want, 1.0 - exp(-14.0 * dt))
 	cam.global_position = _cam_pos
-	cam.look_at(target + back * 5.5 + Vector3(0, -0.2, 0), Vector3.UP)
+	cam.look_at(target, Vector3.UP)
+
+func _on_cam_drag(rel: Vector2) -> void:
+	cam_off = wrapf(cam_off - rel.x * 0.006, -PI, PI)
+	cam_pitch = clampf(cam_pitch + rel.y * 0.12, 25.0, 70.0)

@@ -403,7 +403,39 @@ func _integrate_forces(s: PhysicsDirectBodyState3D) -> void:
 	else:
 		_flip_t = 0.0
 
+var _v_prev := Vector3.ZERO
+var _sw := Vector2.ZERO          # визуальные крен (x) и дифферент (y) кузова на мягкой подвеске кабины/кузова
+var _swv := Vector2.ZERO
+var _shake_t := 0.0
+
+## Живой кузов: крен в повороте, клевок при торможении/приседание при разгоне, дрожь двигателя на холостых.
+## Только визуальные узлы (кузов, двери, герой) — физика не затронута.
+func _sway(dt: float) -> void:
+	if model == null or dt <= 0.0:
+		return
+	var a := (linear_velocity - _v_prev) / dt
+	_v_prev = linear_velocity
+	var bz := global_transform.basis
+	var a_r := clampf(a.dot(bz.x), -7.0, 7.0)
+	var a_f := clampf(a.dot(-bz.z), -7.0, 7.0)
+	var tg := Vector2(a_r * 0.0065, a_f * 0.0055)       # рад
+	_swv += ((tg - _sw) * 95.0 - _swv * 7.5) * dt        # ~1.5 Гц, затухание ~0.6
+	_sw += _swv * dt
+	_shake_t += dt * rpm / 60.0 * TAU * 0.5
+	var run := 1.0 if driving else 0.0
+	var sh := Vector3(sin(_shake_t) * 0.0016, sin(_shake_t * 1.37 + 1.0) * 0.0022, 0.0) * run * (0.6 + 0.4 * clampf((rpm - 700.0) / 1500.0, 0.0, 1.0))
+	for nm in ["body", "door_l", "door_r"]:
+		var n := model.get_node_or_null(nm) as Node3D
+		if n:
+			if not _sway_base.has(nm):
+				_sway_base[nm] = n.position
+			n.rotation.z = _sw.x + sin(_shake_t * 0.71) * 0.0007 * run
+			n.rotation.x = _sw.y
+			n.position = (_sway_base[nm] as Vector3) + sh
+var _sway_base := {}
+
 func _process(_dt: float) -> void:
+	_sway(_dt)
 	# визуальные колёса: по ходу подвески
 	for i in 6:
 		var n: Node3D = _wheel_nodes[i] if i < _wheel_nodes.size() else null
