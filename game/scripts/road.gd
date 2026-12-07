@@ -1,4 +1,5 @@
 extends RefCounted
+class_name Road
 ## Полевая дорога через лес: ~900 м, петляет по самым ровным местам (избегает воды, болот, косогоров).
 ## Деревья и кусты вдоль неё не растут (main._accept), снег на полотне утрамбован (footprints, канал износа),
 ## по краям — вешки. Дорога строится один раз из рельефа, поэтому одинакова при каждой загрузке мира.
@@ -129,6 +130,106 @@ func generate_station(main: Node3D) -> void:
 	_fill_grid()
 	on = true
 
+
+# ---------- карта «Холм» (gen_ver 6): шоссе общего пользования + лесная грунтовка 3,7 км на вершину ----------
+const HILL_CTL := [
+	[0, 1230], [0, 1180], [104, 1121], [134, 1066], [129, 1012], [84, 957], [8, 903], [-82, 848], [-162, 794], [-210, 739], [-208, 685], [-152, 630], [-50, 575], [77, 521], [202, 466], [296, 412], [338, 357], [316, 303], [235, 248], [113, 194], [-22, 139], [-139, 85], [-213, 30], [-227, -25], [-179, -79], [-81, -134], [44, -188], [167, -243], [262, -297], [310, -352], [305, -406], [253, -461], [174, -515], [89, -570], [21, -625], [-13, -679], [-9, -734], [27, -788], [82, -843], [106, -897], [109, -952], [112, -1006], [115, -1061], [117, -1115], [120, -1170]
+]
+const HILL_TOP := Vector2(120.0, -1170.0)        # поляна на вершине: центр
+const HILL_START := Vector2(-380.0, 1230.0)      # старт героя у обочины шоссе
+const ROAD_HALF := 4.0                           # полуширина асфальта, м
+var hill_mode := false
+var hill_pits: Array = []                        # [x, z, радиус] — ямы с жидкой грязью на колее
+var hill_logs: Array = []                        # [x, z, угол, длина, радиус] — брёвна поперёк колеи
+var hill_len := 0.0
+
+## Ось шоссе (оно идёт с запада на восток вдоль южной части карты, слегка извиваясь).
+static func zroad(x: float) -> float:
+	return 1230.0 + 25.0 * sin(x / 300.0)
+
+## 0..1: асфальт шоссе (1 — полотно, 0 — за кромкой).
+static func paved_k(x: float, z: float) -> float:
+	if absf(x) > 1440.0:
+		return 0.0
+	return 1.0 - smoothstep(ROAD_HALF - 0.5, ROAD_HALF + 0.5, absf(z - zroad(x)))
+
+## Равнинная полоса вдоль шоссе: рельеф выровнен (используется в main.height()).
+static func road_flat_k(x: float, z: float) -> float:
+	return 1.0 - smoothstep(14.0, 70.0, absf(z - zroad(x)))
+
+## 0..1: яма с жидкой грязью (колея в этом месте утонула).
+func pit_k(x: float, z: float) -> float:
+	var k := 0.0
+	for p in hill_pits:
+		var dx: float = x - float(p[0])
+		var dz: float = z - float(p[1])
+		var r: float = float(p[2])
+		var d2 := dx * dx + dz * dz
+		if d2 < r * r:
+			k = maxf(k, 1.0 - smoothstep(r * 0.55, r, sqrt(d2)))
+	return k
+
+func generate_hill(main: Node3D) -> void:
+	station_mode = true
+	hill_mode = true
+	CLEAR = 9.5
+	cell = 4.0
+	gh = main.world_half()
+	gn = int(gh * 2.0 / cell) + 1
+	var ctl := PackedVector2Array()
+	for p in HILL_CTL:
+		ctl.append(Vector2(float(p[0]), float(p[1])))
+	for _it in 3:
+		var nxt := PackedVector2Array()
+		nxt.append(ctl[0])
+		for i in ctl.size() - 1:
+			nxt.append(ctl[i] * 0.75 + ctl[i + 1] * 0.25)
+			nxt.append(ctl[i] * 0.25 + ctl[i + 1] * 0.75)
+		nxt.append(ctl[ctl.size() - 1])
+		ctl = nxt
+	dense.clear()
+	for i in ctl.size() - 1:
+		var a := ctl[i]
+		var b := ctl[i + 1]
+		var l := a.distance_to(b)
+		var t := 0.0
+		while t < l:
+			dense.append(a.lerp(b, t / l))
+			t += 1.0
+	hill_len = float(dense.size())
+	_build_cgrid()
+	var j0 := Vector2(0.0, zroad(0.0))
+	plats = [[j0.x, j0.y, 30.0, 0.0, 34.0], [HILL_TOP.x, HILL_TOP.y, 52.0, 0.0, 70.0]]
+	for pl in plats:
+		pl[3] = main.height(pl[0], pl[1])
+	_profile(main)
+	_hill_features()
+	_index_extra()
+	start_i = 0
+	_fill_grid()
+	on = true
+
+## Препятствия на подъёме: ямы с грязью и брёвна поперёк колеи, через равные промежутки.
+func _hill_features() -> void:
+	hill_pits.clear()
+	hill_logs.clear()
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 6606
+	var n := dense.size()
+	var fr := [0.07, 0.13, 0.20, 0.27, 0.34, 0.41, 0.48, 0.55, 0.62, 0.69, 0.76, 0.83, 0.90]
+	for k in fr.size():
+		var i := int(float(fr[k]) * n)
+		var c := dense[i]
+		var d := (dense[mini(i + 3, n - 1)] - dense[maxi(i - 3, 0)]).normalized()
+		if k % 3 == 0 or k % 3 == 2:
+			hill_pits.append([c.x, c.y, 7.5 + rng.randf() * 3.0])
+			hill_pits.append([c.x + d.x * 12.0, c.y + d.y * 12.0, 6.0 + rng.randf() * 2.5])
+		if k % 3 == 1:
+			var ang := atan2(d.x, d.y) + PI * 0.5 + rng.randf_range(-0.25, 0.25)   # поперёк оси
+			hill_logs.append([c.x, c.y, ang, 7.0 + rng.randf() * 2.0, 0.32 + rng.randf() * 0.12])
+			if k % 2 == 1:
+				hill_logs.append([c.x + d.x * 3.2, c.y + d.y * 3.2, ang + 0.18, 6.5, 0.3])
+
 ## Расстояние до трассы в грубой сетке (до 160 м): вокруг дороги рельеф смягчается.
 func _build_cgrid() -> void:
 	cgn = int(gh * 2.0 / CG) + 1
@@ -185,7 +286,7 @@ func _profile(main: Node3D) -> void:
 		var q := dense[i]
 		var h: float = main.height(q.x, q.y)
 		var t := h
-		if main.river_dist(q.x, q.y) < 31.0:
+		if main.river_dist(q.x, q.y) < 31.0 and (not hill_mode or h < main.WATER_Y + 4.0):
 			t = FORD_Y
 			kind[i] = 1
 		elif h < main.WATER_Y + 1.0:

@@ -52,6 +52,7 @@ void fragment() {
 	// у воды: мокрая тёмная грязь и камешки
 	float mud = COLOR.g;
 	col = mix(col, col * vec3(0.45, 0.42, 0.38), mud);
+	col = mix(col, vec3(0.20, 0.135, 0.08) * (0.75 + f.a * 0.5), clamp(mud - 0.25, 0.0, 0.75) * 0.8);   // колея и ямы: рыжая жидкая глина
 	// --- скала по крутизне, трипланарно
 	float slope = 1.0 - wnor.y;
 	float rk = smoothstep(0.2, 0.36, slope + (macro - 0.5) * 0.12);
@@ -107,7 +108,11 @@ void fragment() {
 	// дорога: накатанный тёмный снег с землёй (маска в альфе вершин: 1 — вне дороги), чтобы трасса читалась сверху
 	float road_m = (1.0 - COLOR.a);
 	col = mix(col, vec3(0.30, 0.285, 0.275) * (0.85 + hgt * 0.3), clamp(road_m * 0.85, 0.0, 0.85));
+	// шоссе: мокрый асфальт (маска дороги в альфе: ровно 1 — асфальт)
+	float asp = smoothstep(0.97, 1.0, road_m);
+	col = mix(col, vec3(0.095, 0.10, 0.108) * (0.85 + noise(wpos * 3.0) * 0.3), asp);
 	ALBEDO = col;
 	ROUGHNESS = mix(mix(mix(mix(0.95, 0.55, mud), 0.35, wet * 0.5 * (1.0 - sn)), 0.04, puddle * (1.0 - freeze)), 0.15, icep);
-	SPECULAR = mix(0.25, 0.7, puddle);
+	ROUGHNESS = mix(ROUGHNESS, 0.18, asp * (0.4 + wet * 0.5));
+	SPECULAR = mix(0.25, 0.7, max(puddle, asp * wet));
 }

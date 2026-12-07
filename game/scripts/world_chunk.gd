@@ -96,7 +96,17 @@ static func tile_step(job: Dictionary, budget_us: int) -> bool:
 		if main.road != null and main.road.station_mode:
 			var rdd: float = main.road.dist(x, z)
 			if rdd < 12.0:
-				road_a = 1.0 - clampf(main.road.trail_k(x, z, rdd).x, 0.0, 1.0)
+				var tkx: float = clampf(main.road.trail_k(x, z, rdd).x, 0.0, 1.0)
+				road_a = 1.0 - tkx
+				if main.road.hill_mode:
+					# «Холм»: колея — жидкая грязь; ямы — тёмная вода
+					mud = maxf(mud, tkx * 0.88)
+					mud = maxf(mud, main.road.pit_k(x, z))
+			if main.road.hill_mode:
+				var pvk: float = main.road.paved_k(x, z)
+				if pvk > 0.0:
+					road_a = minf(road_a, 1.0 - pvk)
+					mud = 0.0
 		col[i] = Color(fd, mud, leaves, road_a)
 		var zn: int = zone_h(main, x, z, y)
 		zu[i] = Vector2(1.0 if zn == 1 else 0.0, 1.0 if zn == 2 else 0.0)

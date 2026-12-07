@@ -1477,7 +1477,10 @@ func _pelvis_y() -> float:
 	return m_sk.get_bone_global_pose(m_sk.find_bone("pelvis")).origin.y
 
 func _build_model() -> void:
-	var r := HS.build(self)
+	var pal := {}
+	if main.gen_ver >= 6:   # «Холм»: осень, дождь — тёмно-оливковая куртка-дождевик, тёмные штаны, резиновые сапоги
+		pal = {"jacket": Color(0.20, 0.27, 0.15), "pants": Color(0.17, 0.19, 0.16), "boots": Color(0.08, 0.08, 0.07), "hair": Color(0.28, 0.2, 0.14)}
+	var r := HS.build(self, pal)
 	model = r["model"]
 	m_ap = r["ap"]
 	body.visible = false

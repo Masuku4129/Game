@@ -1,7 +1,7 @@
 name: Android APK
 on:
   push:
-    branches: [main, visual-run]
+    branches: [main, visual-run, taiga-hill]
   workflow_dispatch:
 concurrency:
   group: android-${{ github.ref }}
@@ -122,6 +122,10 @@ jobs:
         run: |
           cd game
           timeout 180 godot --headless --script res://tests/wetland_biome_test.gd
+      - name: Hill map test (route, slopes, autumn rain)
+        run: |
+          cd game
+          timeout 420 godot --headless --script res://tests/hill_test.gd
       - name: Export APK
         run: |
           mkdir -p build
@@ -140,8 +144,8 @@ jobs:
       - name: Publish APK and source ZIP to "latest" release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: latest
-          name: Последняя сборка
+          tag_name: ${{ github.ref_name == 'taiga-hill' && 'hill-latest' || 'latest' }}
+          name: ${{ github.ref_name == 'taiga-hill' && 'Холм: последняя сборка' || 'Последняя сборка' }}
           prerelease: true
           files: |
             build/taiga.apk

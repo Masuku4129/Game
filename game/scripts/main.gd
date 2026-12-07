@@ -8,6 +8,7 @@ const WATER_Y := -2.0
 const CELL := 64.0
 const MAP_SEED := 20261127 # fallback для старых сохранений
 const STATION_SEED := 20261206   # «Станция» (gen_ver 5): единственная фиксированная карта 3×3 км
+const HILL_SEED := 20261207      # «Холм» (gen_ver 6): осень, дождь, шоссе и 3,7 км грязи на вершину
 const STATION_START := Vector3(0.0, 0.0, 1340.0)   # старт у южного края карты
 var streamed := false      # gen_ver >= 5: рельеф и растительность кусками вокруг героя (world_scene.gd)
 var wscene: Node3D
@@ -51,6 +52,7 @@ var hero
 var rig
 var joy
 var hud
+var mission
 var hunger := 0.85
 var warmth := 0.8
 var stamina := 1.0
@@ -133,10 +135,12 @@ func _ready() -> void:
 	_resolve_world_seed()
 	_setup_noise()
 	locations = preload("res://scripts/locations.gd").new()
-	locations.plan(self)
+	if gen_ver < 6:
+		locations.plan(self)
 	add_child(locations)
 	weather = preload("res://scripts/weather.gd").new()
 	weather.main = self
+	weather.autumn_lock = gen_ver >= 6
 	add_child(weather)
 	_make_environment()
 	boot_label.text = "TAIGA\nФормирование рельефа…"
@@ -146,9 +150,12 @@ func _ready() -> void:
 		wscene.name = "WorldScene"
 		add_child(wscene)
 		road = preload("res://scripts/road.gd").new()
-		road.generate_station(self)   # до рельефа: трасса, площадки, брод и насыпь вписываются в height()
+		if gen_ver >= 6:
+			road.generate_hill(self)
+		else:
+			road.generate_station(self)   # до рельефа: трасса, площадки, брод и насыпь вписываются в height()
 		wscene.setup(self)
-		await wscene.prime(STATION_START, boot_label)
+		await wscene.prime(_start_pos3(), boot_label)
 		road.add_props(self)
 	else:
 		road = preload("res://scripts/road.gd").new()
@@ -165,6 +172,10 @@ func _ready() -> void:
 	hero = preload("res://scripts/hero.gd").new()
 	hero.main = self
 	add_child(hero)
+	if gen_ver >= 6:
+		mission = preload("res://scripts/hill_mission.gd").new()
+		add_child(mission)
+		mission.setup(self)
 	feet = preload("res://scripts/footprints.gd").new()
 	feet.main = self
 	add_child(feet)
@@ -315,7 +326,15 @@ func _ready() -> void:
 
 ## Место КамАЗа: ровная точка в 7–16 м от старта героя, без препятствий и не у воды.
 ## Где поставить КамАЗ и куда он смотрит: на дороге в 14 м от старта, носом вдоль дороги.
+func _start_pos3() -> Vector3:
+	if gen_ver >= 6:
+		return Vector3(Road.HILL_START.x, 0.0, Road.HILL_START.y)
+	return STATION_START
+
 func _car_pose() -> Array:
+	if gen_ver >= 6:
+		var hx := Road.HILL_START.x + 14.0
+		return [Vector3(hx, 0.0, Road.zroad(hx) + 2.0), PI * 0.5 * 1.0 * -1.0]
 	if streamed:
 		var cz := STATION_START.z - 12.0
 		return [Vector3(STATION_START.x + 4.0, 0.0, cz), 0.0]
@@ -347,6 +366,10 @@ func _car_spot() -> Vector3:
 	return o + Vector3(8, 0, 0)
 
 func _find_start() -> Vector3:
+	if gen_ver >= 6:
+		var sx := Road.HILL_START.x
+		var sz := Road.zroad(sx) - 6.5
+		return Vector3(sx, height(sx, sz), sz)
 	if streamed:
 		return Vector3(STATION_START.x, height(STATION_START.x, STATION_START.z), STATION_START.z)
 	if road != null and road.dense.size() > 20:
@@ -619,6 +642,11 @@ func _station_default() -> bool:
 func _resolve_world_seed() -> void:
 	# Новый мир получает собственный seed; продолжение читает seed до генерации рельефа.
 	gen_ver = GEN_VER
+	if OS.get_environment("HILL") != "":
+		gen_ver = 6
+		map_seed = HILL_SEED
+		streamed = true
+		return
 	if OS.get_environment("STATION") != "":
 		gen_ver = 5
 		map_seed = STATION_SEED
@@ -632,9 +660,9 @@ func _resolve_world_seed() -> void:
 		DirAccess.remove_absolute(ProjectSettings.globalize_path(PENDING_SEED_PATH))
 		if map_seed != 0:
 			if _station_default():
-				# «Станция»: новая игра всегда на единственной фиксированной карте (случайные миры отменены)
-				gen_ver = 5
-				map_seed = STATION_SEED
+				# «Холм»: новая игра всегда на единственной фиксированной карте (случайные миры отменены)
+				gen_ver = 6
+				map_seed = HILL_SEED
 				streamed = true
 			return
 	var creative_selected := false
@@ -655,8 +683,8 @@ func _resolve_world_seed() -> void:
 					streamed = gen_ver >= 5
 					return
 	if _station_default():
-		gen_ver = 5
-		map_seed = STATION_SEED
+		gen_ver = 6
+		map_seed = HILL_SEED
 		streamed = true
 		return
 	var rng := RandomNumberGenerator.new()
@@ -844,7 +872,9 @@ func cliff_h(x: float, z: float) -> float:
 func height(x: float, z: float) -> float:
 	var rocky := clampf(biome(x, z), 0.0, 1.0)
 	var h := n_hill.get_noise_2d(x, z) * (3.0 + rocky * 2.0) + n_detail.get_noise_2d(x, z) * 0.35 + 2.5
-	h += cliff_k(x, z) * cliff_h(x, z)
+	h += cliff_k(x, z) * cliff_h(x, z) * (0.3 if gen_ver >= 6 else 1.0)
+	if gen_ver >= 6:
+		h += hill_bump(x, z)
 	h = maxf(h, WATER_Y + 0.6 + n_detail.get_noise_2d(x * 0.5, z * 0.5) * 0.3)
 	var lk_new := 0.0
 	var rdist := -1.0
@@ -852,18 +882,39 @@ func height(x: float, z: float) -> float:
 		var ww := wf_water(x, z)
 		rdist = river_dist(x, z)
 		lk_new = ww.x
-		h += wf.relief(x, z, maxf(ww.y, 1.0 - smoothstep(40.0, 220.0, rdist)), road.corridor_k(x, z) if road != null else 0.0)
+		if gen_ver < 6:   # у «Холма» нет хребтов и стен: подъём задаёт только hill_bump
+			h += wf.relief(x, z, maxf(ww.y, 1.0 - smoothstep(40.0, 220.0, rdist)), road.corridor_k(x, z) if road != null else 0.0)
+	# «Холм»: реки, болота и озёра только на низине у шоссе — на склоне они вырезали бы каньоны
+	var lowk := 1.0 if gen_ver < 6 else 1.0 - smoothstep(6.0, 20.0, hill_bump(x, z))
 	# болотистая низина: ровная мочажина чуть выше воды, в ней озерки-окна
-	var wk := wet_k(x, z, h)
+	var wk := wet_k(x, z, h) * lowk
 	if wk > 0.0:
 		h = lerpf(h, WATER_Y + 0.5 + n_detail.get_noise_2d(x * 0.8, z * 0.8) * 0.12, wk * 0.85)
 		h = lerpf(h, WATER_Y - 0.9, smoothstep(-0.18, 0.08, n_detail.get_noise_2d(x * 0.25 + 90.0, z * 0.25)) * wk)
-	h = lerpf(h, WATER_Y - 2.2, maxf(_old_lake_k(x, z), lk_new))
-	var r := 1.0 - smoothstep(7.0, 26.0, rdist if rdist >= 0.0 else river_dist(x, z))
+	h = lerpf(h, WATER_Y - 2.2, maxf(_old_lake_k(x, z), lk_new) * lowk)
+	var r := (1.0 - smoothstep(7.0, 26.0, rdist if rdist >= 0.0 else river_dist(x, z))) * lowk
 	h = lerpf(h, WATER_Y - 2.5, r)
+	if gen_ver >= 6:
+		var fk := Road.road_flat_k(x, z)
+		if fk > 0.0:
+			# шоссе вдоль южной части карты: ровная полоса без воды и хребтов
+			h = lerpf(h, 2.5 + n_hill.get_noise_2d(x * 0.2, z * 0.2) * 0.8, fk)
 	if road != null and road.on:
 		h = road.mod_h(x, z, h)
 	return h
+
+## «Холм»: степень размокания грунта 0…1 (шоссе — 0, лесная колея — 0,5, ямы — до 1).
+func hill_mud(x: float, z: float) -> float:
+	var pv := Road.paved_k(x, z)
+	if pv > 0.5:
+		return 0.0
+	return maxf(0.55, road.pit_k(x, z))
+
+## «Холм»: большой пологий холм с поляной на вершине (центр — Road.HILL_TOP), подъём ≈130 м на 3,7 км пути.
+func hill_bump(x: float, z: float) -> float:
+	var dx := x - Road.HILL_TOP.x
+	var dz := z - Road.HILL_TOP.y
+	return 130.0 * exp(-(dx * dx + dz * dz) / (2.0 * 900.0 * 900.0))
 
 func normal_at(x: float, z: float) -> Vector3:
 	var e := 1.0
@@ -885,6 +936,12 @@ func forest_density(x: float, z: float) -> float:
 		d += wf.forest_adjust(x, z, wf.relief(x, z, wm))
 	if locations != null:
 		d *= 1.0 - locations.clear_k(x, z) * 0.97
+	if gen_ver >= 6:
+		# густой смешанный лес вдоль подъёма, просвет шоссе и открытая поляна на вершине
+		d = maxf(d, 0.5)
+		var tp := Vector2(x - Road.HILL_TOP.x, z - Road.HILL_TOP.y).length()
+		d *= smoothstep(70.0, 135.0, tp)
+		d *= smoothstep(11.0, 19.0, absf(z - Road.zroad(x))) if absf(x) < 1450.0 else 1.0
 	return clampf(d, 0.0, 1.0)
 
 var sky_mat: ShaderMaterial
@@ -3131,7 +3188,7 @@ func _core_setup(_ui: CanvasLayer) -> void:
 	add_child(vehicle)
 	var cpose := _car_pose()
 	vehicle.setup(self, cpose[0], cpose[1])
-	if streamed:
+	if streamed and gen_ver < 6:
 		station = preload("res://scripts/station.gd").new()
 		add_child(station)
 		station.setup(self)

@@ -641,6 +641,8 @@ func _board_done() -> void:
 	h.vel = Vector3.ZERO
 	_ui.visible = true
 	_refresh_ui()
+	if main.mission != null:
+		main.mission.on_board()
 	main._say("Вы за рулём КамАЗа. Стик — руль, педали справа — газ и тормоз (удержать тормоз на месте — задний ход). Бензин: %d%%" % int(fuel / FUEL_MAX * 100.0))
 
 func _leave() -> void:
@@ -921,7 +923,10 @@ func _sample_wheels(use_snow := true, dt := 0.0) -> void:
 		if use_snow and main.feet != null:
 			sd = float(main.feet.snow_depth(wp.x, wp.z))
 		_sd[i] = sd
-		var sink := clampf(sd * 0.45 + extra_sink, 0.0, 0.45)
+		var mk := 0.0
+		if main.gen_ver >= 6:
+			mk = main.hill_mud(wp.x, wp.z)     # «Холм»: мокрая глина — скользко, в ямах колёса тонут
+		var sink := clampf(sd * 0.45 + extra_sink + mk * 0.16, 0.0, 0.45)
 		var tgt: float = gh + R - sink - yref
 		if dt <= 0.0 or not _hub_ok:
 			_hub[i] = tgt
@@ -930,7 +935,7 @@ func _sample_wheels(use_snow := true, dt := 0.0) -> void:
 			_hub[i] = move_toward(_hub[i], tgt, (4.0 if tgt > _hub[i] else 7.0) * dt)
 		var wd := maxf(0.0, WATER_Y_LOCAL - gh)
 		_wd[i] = wd
-		_mu[i] = lerpf(0.72, 0.34, clampf(sd / 0.3, 0.0, 1.0)) * (1.0 - 0.35 * clampf(wd / 0.5, 0.0, 1.0)) * (1.0 - 0.3 * clampf(extra_sink / 0.3, 0.0, 1.0)) * (1.0 + 0.3 * clampf(_grip_t / 6.0, 0.0, 1.0)) * (0.55 if _ice_br_t > 0.0 and wd > 0.2 else 1.0)
+		_mu[i] = lerpf(0.72, 0.34, clampf(sd / 0.3, 0.0, 1.0)) * (1.0 - 0.35 * clampf(wd / 0.5, 0.0, 1.0)) * (1.0 - 0.3 * clampf(extra_sink / 0.3, 0.0, 1.0)) * (1.0 + 0.3 * clampf(_grip_t / 6.0, 0.0, 1.0)) * (0.55 if _ice_br_t > 0.0 and wd > 0.2 else 1.0) * (1.0 - 0.5 * mk)
 
 func _step(dt: float, ruts := true) -> void:
 	if not _blocks.is_empty():

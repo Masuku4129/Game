@@ -62,6 +62,16 @@ var atmo
 
 func _ready() -> void:
 	rng.seed = int(main.map_seed) + 2026
+	if autumn_lock:
+		winter_lock = false
+		snow = 0.0
+		ice = 0.0
+		cloud = 0.9; t_cloud = 0.9
+		precip = 0.7; t_precip = 0.7
+		wet = 0.95
+		temp = 5.0
+		autumn = 1.0
+		leaf_drop = 0.12
 	if winter_lock:
 		snow = 0.6     # метеостанция: игра начинается в разгар зимы — снег уже лежит, вода скована льдом
 		ice = 0.95
@@ -146,8 +156,12 @@ func _make_particles(is_rain: bool) -> GPUParticles3D:
 ## Концепт «метеостанция»: действие идёт только зимой. Тесты старого цикла сезонов выключают замок.
 var winter_lock := DisplayServer.get_name() != "headless"   # в headless-тестах цикл сезонов работает как раньше; winter_lock_test включает замок явно
 const WINTER_POS := 0.40   # середина зимы
+var autumn_lock := false    # «Холм» (gen_ver 6): вечная дождливая осень, снега нет
+const AUTUMN_POS := 0.15    # середина осени: листва в цвету, лёгкий листопад
 
 func year_pos() -> float:
+	if autumn_lock:
+		return AUTUMN_POS
 	if winter_lock:
 		return WINTER_POS
 	var d: float = float(main.day_count - 1) + main.t_hours / 24.0
@@ -167,6 +181,14 @@ func base_temp(y: float) -> float:
 	return lerpf(pts[i], pts[i + 1], f - i)
 
 func _pick_weather() -> void:
+	if autumn_lock:
+		# постоянный дождь: меняются только сила ливня, облачность и ветер
+		t_cloud = rng.randf_range(0.82, 1.0)
+		t_precip = rng.randf_range(0.5, 0.9)
+		t_fog = rng.randf_range(0.1, 0.3)
+		t_wind = rng.randf_range(0.4, 0.9)
+		next_change = rng.randf_range(3.0, 9.0)
+		return
 	var s := season_index()
 	# вероятности: ясно, облачно, осадки, туман, буря
 	var w: Array = [[0.25, 0.3, 0.3, 0.1, 0.05], [0.2, 0.25, 0.4, 0.05, 0.1], [0.3, 0.3, 0.25, 0.1, 0.05], [0.45, 0.25, 0.15, 0.05, 0.1]][s]
@@ -234,6 +256,8 @@ func step(dh: float) -> void:
 	var y := year_pos()
 	var daily: float = (main.day_factor - 0.5) * 9.0 * (1.0 - cloud * 0.5)
 	temp = base_temp(y) + daily - precip * 2.0 - frost * 6.0
+	if autumn_lock:
+		temp = 5.0 + daily * 0.35 - precip * 1.0
 	var cold := temp < 0.5
 	# снег копится в снегопад, тает в тепло
 	if cold and precip > 0.1:
