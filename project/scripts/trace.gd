@@ -41,3 +41,18 @@ static func prev_log_tail(n := 14) -> String:
 	for i in range(maxi(0, lines.size() - n), lines.size()):
 		out.append(lines[i].left(110))
 	return "\n".join(out)
+
+## Уровень «безопасного режима»: растёт после каждого запуска, не дошедшего до езды (хранится в user://safe.txt)
+static func safe_level(prev: String) -> int:
+	var lv := 0
+	if FileAccess.file_exists("user://safe.txt"):
+		lv = int(FileAccess.get_file_as_string("user://safe.txt"))
+	if prev.strip_edges() == "" or prev.contains("drive"):
+		lv = 0
+	else:
+		lv = mini(lv + 1, 2)
+	var f := FileAccess.open("user://safe.txt", FileAccess.WRITE)
+	if f:
+		f.store_string(str(lv))
+		f.close()
+	return lv

@@ -26,17 +26,21 @@ var free_cam := false
 var test_mode := false          # тесты: без вступления
 var _boot_t := 0.0
 var _last_dec := -1
+var _f1 := false
+var safe := 0                   # 0 — как задумано; 1 — без теней/неба/постобработки; 2 — ещё и без предметов
 var _finish_pos := Vector3.ZERO
 
 func _ready() -> void:
 	Engine.max_fps = 60
 	var prev := Trace.reset()
 	Trace.mark("start")
-	_build_env()
-	Trace.mark("env")
+	safe = Trace.safe_level(prev)
+	Trace.mark("safe %d" % safe)
 	_build_ui()
 	Trace.mark("ui")
 	_show_prev_crash(prev)
+	_build_env()
+	Trace.mark("env")
 	world = World.new()
 	add_child(world)
 	world.start()
@@ -80,7 +84,8 @@ func _show_prev_crash(prev: String) -> void:
 
 func _build_env() -> void:
 	var env := Environment.new()
-	env.background_mode = Environment.BG_SKY
+	env.background_mode = Environment.BG_SKY if safe == 0 else Environment.BG_COLOR
+	env.background_color = Color(0.64, 0.68, 0.70)
 	var sky := Sky.new()
 	var sm := ProceduralSkyMaterial.new()
 	sm.sky_top_color = Color(0.40, 0.45, 0.51)
@@ -93,10 +98,12 @@ func _build_env() -> void:
 	sm.sky_energy_multiplier = 1.0
 	sky.sky_material = sm
 	sky.radiance_size = Sky.RADIANCE_SIZE_128
-	env.sky = sky
-	env.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
+	if safe == 0:
+		env.sky = sky
+	env.ambient_light_source = Environment.AMBIENT_SOURCE_SKY if safe == 0 else Environment.AMBIENT_SOURCE_COLOR
+	env.ambient_light_color = Color(0.66, 0.70, 0.72)
 	env.ambient_light_energy = 0.85
-	env.reflected_light_source = Environment.REFLECTION_SOURCE_SKY
+	env.reflected_light_source = Environment.REFLECTION_SOURCE_SKY if safe == 0 else Environment.REFLECTION_SOURCE_DISABLED
 	env.tonemap_mode = Environment.TONE_MAPPER_FILMIC
 	env.tonemap_exposure = 1.0
 	env.fog_enabled = true
@@ -104,7 +111,7 @@ func _build_env() -> void:
 	env.fog_density = 0.0075
 	env.fog_sky_affect = 1.0
 	env.fog_aerial_perspective = 0.25
-	env.adjustment_enabled = true
+	env.adjustment_enabled = safe == 0
 	env.adjustment_saturation = 0.92
 	env.adjustment_contrast = 1.06
 	var we := WorldEnvironment.new()
@@ -114,7 +121,7 @@ func _build_env() -> void:
 	sun.rotation_degrees = Vector3(-58.0, 32.0, 0.0)
 	sun.light_energy = 0.8
 	sun.light_color = Color(0.88, 0.92, 1.0)
-	sun.shadow_enabled = true
+	sun.shadow_enabled = safe == 0
 	sun.directional_shadow_mode = DirectionalLight3D.SHADOW_ORTHOGONAL
 	sun.directional_shadow_max_distance = 38.0
 	sun.shadow_blur = 1.6
@@ -150,6 +157,9 @@ func _build_ui() -> void:
 
 func _process(dt: float) -> void:
 	dt = minf(dt, 0.1)
+	if not _f1:
+		_f1 = true
+		Trace.mark("frame1")
 	_t += dt
 	match st:
 		St.BOOT:
@@ -180,9 +190,11 @@ func _begin_intro() -> void:
 	Trace.mark("world.ready")
 	st = St.INTRO
 	_t = 0.0
-	props = Props.new()
-	add_child(props)
-	props.build()
+	if safe < 2:
+		props = Props.new()
+		add_child(props)
+		props.build()
+		Trace.mark("props")
 	if test_mode:
 		_start_drive()
 		return
